@@ -17,7 +17,7 @@ When every line of the ticket's "Done when" is met and the checks are green, bef
    - what was built, in two or three lines
    - the ticket's "Done when" and "How", copied (what not to touch is in there), the coding plan that was approved (in its comments), and what its TAD says about the requirements it covers
    - where the repo's conventions are: its `CLAUDE.md` and `claude-context/`, and any ADRs that touch the area; and the Definition of Done for the mode, in `${CLAUDE_PLUGIN_ROOT}/reference/modes.md` ("Definition of Done"). The reviewer's own checklist covers the twelve-factor rules, so don't send it all of relay's reference files
-   - the project's apps and shared folders (`apps` and `shared` in `.claude/relay.json`), the paths of the project's other code repos, and the context repo's `ARCHITECTURE.md` (which repo owns each contract, and where state lives)
+   - the project's apps and shared folders (`apps` and `shared` in `.claude/relay.json`), the paths of the project's other code repos, and where its architecture is written down (`claude-context/architecture.md`, or the context repo's `ARCHITECTURE.md`)
    - the project's mode (`mvp` or `professional`), since some rules differ by mode
    - the range: `<merge-base hash>..HEAD`
    - the folder to run git in: the ticket's lane (`repos/<repo>.worktrees/<key>`). The repo's main checkout stays on `<base>`, so its `HEAD` isn't the ticket's

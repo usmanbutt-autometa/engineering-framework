@@ -19,7 +19,7 @@ Each code repo has a `release_model` in `.claude/relay.json` (see config.md). He
 
 - A config without `release_model` uses `branches`, so existing projects work exactly as before. Everything marked "under `tags`" (the local gate in conventions.md, rc tags) applies only to repos on `tags`. The release rules ("Build, release and run") and the rule that release tags never move hold under both.
 - A new repo starts on `tags`. A repo that already has a `staging` branch stays on `branches` until it switches (see "Switching a repo to `tags`").
-- The company's guides still describe `branches`. A repo on `tags` records that choice as an ADR in the context repo's `decisions/`, so the difference is written down until the guides are updated.
+- The company's guides still describe `branches`. A repo on `tags` records that choice in its `decisions/`, so the difference is written down until the guides are updated.
 
 Why `tags`: it's trunk-based development. All work lands on one branch, and a release is a fixed, named commit that never changes (twelve-factor V: every release has a unique ID). So Production runs the same commit the product owner passed on Staging (for a container app, the same image), and rolling back means picking an earlier name. Twelve-factor I ("one codebase, many deploys") doesn't require it: a `staging` branch is in the same repo, and Factor I allows different deploys to run different commits. What Factor I does require is in twelve-factor/codebase.md, and it holds under both models.
 
@@ -77,8 +77,7 @@ When a release breaks an environment, roll back first, then fix forward. A hotfi
    - Tags don't move, and the database isn't rolled back: the previous release runs on the new schema because migrations stay backward compatible, and a bad migration is fixed with a new one.
 2. **After a rollback,** record it everywhere it shows:
    - the release goes to `rolled_back`, with what went wrong and what runs now (tickets.md, "A release"). That takes everything in it back to `ready_for_release`, and reopens the RDs it had finished.
-   - `NOW.md` says what Production (or Staging) runs now and why, by the light path (context-repo.md, "Updating NOW.md").
-   - `ENVIRONMENTS.md` gets a dated line under "Rolling back": the environment, from and to which release, and why. Fix the rollback step there if it didn't work as written. With no context repo, the same goes in `claude-context/environments/linking-map.md` through a docs lane (lanes.md, "Docs lane").
+   - The environments' notes get a dated line under "Rolling back": the environment, from and to which release, and why. Fix the rollback step there if it didn't work as written. That's `claude-context/environments/linking-map.md`, through a docs lane (lanes.md, "Docs lane"), or a context repo's `ENVIRONMENTS.md`, whose `NOW.md` then says what runs now, by the light path (context-repo.md, "Updating NOW.md").
    - Tell the other sessions a hosted environment changed, in the project room: the guard posts what it ran, and the rest is posted with `lane.py room say` (lanes.md, "The room and messages", moment 3).
 3. **Then fix forward through `<base>`,** as a normal ticket: a Bug ticket, fixed with `/relay:fix`, merged into `<base>` and shipped in the next release.
 4. **A hotfix, the exception.** When `<base>` holds merged work that hasn't passed yet, the next release would carry it out with the fix. Then the Dev Champ (the user, in a solo project) may allow a hotfix instead:
@@ -95,6 +94,6 @@ For a repo on `branches`, usually at V1. `/relay:init` walks through it. Relay l
 2. **Retarget open PRs:** `gh pr edit <n> --base main`, for each one. Until step 6 the guard holds PRs to `staging`, so in `mvp` mode give the user the commands to run with `!`; in `professional` mode they're the Dev Champ's.
 3. **Rewire the deploys:** Staging from `v*-rc.*` tags, Production from final tags only (`v*` with `v*-rc.*` excluded (in GitHub Actions, `tags: ['v*', '!v*-rc.*']`), since `v*` alone also matches every rc), and Dev (if there is one) from every push to `main`. Vercel and Supabase deploy from branches by default, so their settings change too: until they do, Vercel's git integration deploys every merge into `main` straight to Production, rc or not.
 4. **Tag what Production runs now** (for example `v0.4.0`), so there's a release to roll back to.
-5. **Write it down:** an ADR in the context repo's `decisions/`, and the "Runs" column in `ENVIRONMENTS.md`.
-6. **Set** `release_model` to `tags` for that repo in `.claude/relay.json`.
+5. **Write it down:** a decision in the notes, and the "Runs" column of the environments' table.
+6. **Set** `release_model` to `tags` for that repo in `.claude/relay.json`, last: from then on relay goes by `main`. It has to reach `main` itself, and until it does the guard holds PRs to `staging` and the main checkout to its branch, so these are the user's to run with `!`, or the Dev Champ's: `gh pr create --base main` for the branch that changes it, the merge, and in each main checkout `git switch main && git pull --ff-only`. (In a context repo it's a change there like any other.)
 7. **Retire `staging`** once nothing deploys from it. Deleting it on GitHub needs the user's explicit yes, and in `professional` mode it's the Dev Champ's call.

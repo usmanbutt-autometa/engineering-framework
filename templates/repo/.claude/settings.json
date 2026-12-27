@@ -1,0 +1,62 @@
+{
+  "permissions": {
+    "additionalDirectories": [
+      "../<repo>.worktrees"
+    ],
+    "allow": [
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git branch *)",
+      "Bash(git fetch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(gh pr view*)",
+      "Bash(gh pr list*)",
+      "Bash(gh pr diff*)",
+      "Bash(gh pr checks*)",
+      "Bash(gh run list*)",
+      "Bash(gh run view*)",
+      "Bash(gh run watch*)",
+      "Bash(python3 /*/hooks-handlers/lane.py *)",
+      "Bash(python3 \"/*/hooks-handlers/lane.py\" *)",
+      "Bash(python3 /*/hooks-handlers/tickets.py show *)",
+      "Bash(python3 \"/*/hooks-handlers/tickets.py\" show *)",
+      "Bash(python3 /*/hooks-handlers/tickets.py list*)",
+      "Bash(python3 \"/*/hooks-handlers/tickets.py\" list*)",
+      "Bash(python3 /*/hooks-handlers/tickets.py waiting*)",
+      "Bash(python3 \"/*/hooks-handlers/tickets.py\" waiting*)"
+    ],
+    "ask": [
+      "Bash(git push*)",
+      "Bash(git rebase*)",
+      "Bash(git reset --hard*)",
+      "Bash(git -C * push*)",
+      "Bash(git -C * rebase*)",
+      "Bash(git -C * reset --hard*)",
+      "Bash(git *--output*)",
+      "Bash(git *--upl*)",
+      "Bash(gh pr create*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh repo create*)",
+      "Bash(git branch -D*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git -C * branch -D*)",
+      "Bash(git -C * stash drop*)",
+      "Bash(git -C * stash clear*)",
+      "Bash(python3 * *hooks-handlers/lane.py*)",
+      "Bash(python3 * *hooks-handlers/tickets.py*)"
+    ]
+  },
+  "autoCompactWindow": 300000,
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "high"
+    },
+    "claude-sonnet-5-5": {
+      "effortLevel": "high"
+    }
+  }
+}

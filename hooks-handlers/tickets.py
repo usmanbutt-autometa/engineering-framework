@@ -6,8 +6,8 @@ by tracker.kind in the project's config (reference/tickets.md says how to add on
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   setup                              get the tool ready (once per project; safe to run again)
   create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]
-      kinds: rd, tad (one under its RD), ticket (under an RD whose TAD is approved), bug, ui (each may have no parent),
-      release (titled with its version)
+      kinds: rd, tad (one under its RD), ticket (under an RD whose TAD is approved), bug, ui and spike (a question to
+      research; each of these may have no parent), release (titled with its version)
       Refused when the same thing is already open under that parent
   show <id> [--notes]                one item: its stage, its parent and what's under it, its approval, its text
   list [--kind <k>] [--stage <s>] [--parent <id>] [--all]
@@ -18,7 +18,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       counts
   start <id> --file <plan>
       begin building a ticket, bug or UI change, with the coding plan the engineering owner approved: the plan is kept as
-      a comment, it goes to in_progress, and its RD to in_development. Refused while its TAD isn't approved
+      a comment, it goes to in_progress, and its RD to in_development. Refused while its TAD isn't approved. A spike
+      starts the same way, with the checks that will answer it
   move <id> <stage> [--text <t>] [--to <role>]
       change its stage, one step at a time (NEXT), with a comment when there's one to leave
   note <id> --text <t> | --file <f> [--to <role>]
@@ -54,28 +55,35 @@ STAGES = {
     "rd": ("draft", "ready", "in_development", "released", "on_hold", "rejected"),
     "tad": ("draft", "in_review", "approved"),
     "ticket": WORK, "bug": WORK, "ui": WORK,
+    "spike": ("todo", "in_progress", "answered", "cancelled"),
     "release": ("draft", "in_review", "approved", "released", "rolled_back", "cancelled"),
 }
-DONE = ("released", "cancelled", "rejected", "rolled_back")  # an item in one of these is closed
-KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change", "release": "release"}
+DONE = ("released", "answered", "cancelled", "rejected", "rolled_back")  # an item in one of these is closed
+KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change", "spike": "spike",
+         "release": "release"}
 # Whose approval each kind needs that needs one: every role here, each for itself.
 APPROVERS = {"tad": ("principal_engineer",), "release": ("product_owner", "engineering_owner")}
-WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner",
+WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner", "spike": "engineering_owner",
            "release": "engineering_owner"}  # who alone writes a kind
 # Which roles move a kind to a stage; one that isn't here, anyone does.
 _WORK_ROLES = {"in_progress": ("engineering_owner",), "in_review": ("engineering_owner",),
                "staging": ("engineering_owner",), "ready_for_release": ("product_owner",)}
 STAGE_ROLES = {"rd": dict.fromkeys(("draft", "ready", "on_hold", "rejected"), ("product_owner",)),
                "tad": dict.fromkeys(("draft", "in_review"), ("engineering_owner",)),
+               "spike": dict.fromkeys(("todo", "in_progress", "answered", "cancelled"), ("engineering_owner",)),
                "release": dict.fromkeys(("draft", "in_review", "released", "rolled_back", "cancelled"), ("engineering_owner",)),
                "ticket": _WORK_ROLES, "bug": _WORK_ROLES, "ui": _WORK_ROLES}
-FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review"), "release": ("draft", "in_review")}  # where a new one may start; work: backlog or todo
+FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review"), "spike": ("todo",),
+         "release": ("draft", "in_review")}  # where a new one may start; work: backlog or todo
+LOOSE = {"spike": ("todo", "in_progress")}  # the stages a text may lack things at; any other kind: draft
 # Where a ticket, bug or UI change goes from each stage. Only `start` takes one from backlog or todo to in_progress, so
 # one that a test sends back goes to todo: its lane is gone, and what's to change needs a plan of its own.
 NEXT = {"backlog": ("todo", "cancelled"), "todo": ("backlog", "cancelled"),
         "in_progress": ("in_review", "todo", "cancelled"), "in_review": ("staging", "in_progress", "cancelled"),
         "staging": ("ready_for_release", "todo"), "ready_for_release": ("todo",), "released": (),
         "cancelled": ("backlog", "todo")}
+RESEARCH = {"todo": ("cancelled",), "in_progress": ("answered", "todo", "cancelled"), "answered": ("todo",),
+            "cancelled": ("todo",)}  # and a spike
 VERSION_RE = re.compile(r"(?:[a-z0-9][a-z0-9._-]*/)?v\d+\.\d+\.\d+")  # a release's title, and its tag
 COMMIT_RE = re.compile(r"^\*\*Commit:\*\*\s*([0-9a-f]{40})\s*$", re.M)
 IN_RELEASE_RE = re.compile(r"^\s*[-*]\s+#?([\w-]+):", re.M)  # a line of "What's in it"
@@ -281,8 +289,9 @@ class Tickets:
 
     @staticmethod
     def need_complete(kind, body, stage, rd=None):
-        """Refuse a text that lacks something, once it's handed on: a draft may, and a ticket never."""
-        lacking = missing(kind, body, rd and rd.body) if stage != "draft" else []
+        """Refuse a text that lacks something, once it's handed on: a draft may, a spike until it's answered, and a ticket
+        never."""
+        lacking = missing(kind, body, rd and rd.body) if stage not in LOOSE.get(kind, ("draft",)) else []
         if lacking:
             raise Refused(f"the {KINDS[kind]} isn't complete yet: " + "; ".join(lacking))
 
@@ -298,11 +307,15 @@ class Tickets:
         stage = self.stage(kind, stage or STAGES[kind][0])
         if kind == "tad" and stage == "approved":
             raise Refused("a TAD becomes approved with `approve`, not when it's made")
+        if kind == "spike" and not sections(body).get("Question"):
+            raise Refused("a spike needs its question, under \u201cQuestion\u201d")
         if stage not in FIRST.get(kind, ("backlog", "todo")):
             raise Refused(f"a new {KINDS[kind]} starts at {' or '.join(FIRST.get(kind, ('backlog', 'todo')))}")
         above = self.tool.get(parent) if parent else None
         if kind == "rd" and above:
             raise Refused("an RD has nothing above it")
+        if kind == "spike" and above and above.kind != "rd":
+            raise Refused(f"a spike goes under an RD, or under nothing, and {above} isn't one")
         if kind in ("tad", "ticket"):
             if above is None:
                 raise Refused(f"a {KINDS[kind]} comes from an RD: name it with --parent")
@@ -379,9 +392,9 @@ class Tickets:
         return stage
 
     def need_startable(self, item):
-        """Refuse to start what can't be built yet: anything but a ticket, bug or UI change that nobody has started, and
-        a ticket whose RD is on hold or whose TAD isn't approved as both are now."""
-        if STAGES.get(item.kind) != WORK:
+        """Refuse to start what can't be begun yet: anything but a ticket, bug, UI change or spike that nobody has started,
+        and a ticket whose RD is on hold or whose TAD isn't approved as both are now."""
+        if STAGES.get(item.kind) != WORK and item.kind != "spike":
             raise Refused(f"{item} isn't built: its tickets are")
         if item.stage not in ("backlog", "todo", None):  # None: filed by hand in the app
             raise Refused(f"{item} is already at {item.stage}: see whose lane it has before you touch it")
@@ -397,11 +410,12 @@ class Tickets:
         item = self.tool.get(id)
         self.need_role(("engineering_owner",), f"starts {item}")
         self.need_startable(item)
+        what = "plan" if item.kind == "spike" else "coding plan"
         if not plan.strip():
-            raise Refused("the coding plan is empty")
-        self.tool.note(item.id, self.says(f"coding plan approved {self.today}", role="engineering_owner") + "\n\n" + plan.strip())
+            raise Refused(f"the {what} is empty")
+        self.tool.note(item.id, self.says(f"{what} approved {self.today}", role="engineering_owner") + "\n\n" + plan.strip())
         self.tool.update(item.id, stage="in_progress")
-        rd = self.above(item)
+        rd = self.above(item) if item.kind != "spike" else None
         if rd and rd.kind == "rd" and rd.stage == "ready":
             self.tool.update(rd.id, stage="in_development")
         return item
@@ -415,16 +429,17 @@ class Tickets:
             raise Refused(f"{item} becomes approved with `approve`, by the "
                           + " or ".join(ROLES[r] for r in APPROVERS[item.kind]))
         self.need_role(STAGE_ROLES[item.kind].get(stage, ()), f"moves {item} to {stage}")
-        if STAGES[item.kind] == WORK and item.stage:
+        steps = NEXT if STAGES[item.kind] == WORK else RESEARCH if item.kind == "spike" else None
+        if steps and item.stage:
             if stage == "in_progress" and item.stage in ("backlog", "todo"):
-                raise Refused(f"{item} is started with `start` and the coding plan that was approved")
-            if stage not in NEXT[item.stage]:
+                raise Refused(f"{item} is started with `start` and the plan that was approved")
+            if stage not in steps[item.stage]:
                 if stage == "released":
                     raise Refused(f"{item} goes out with a release: it's released when the release it's in is")
-                raise Refused(f"{item} is at {item.stage}, and goes from there to {' or '.join(NEXT[item.stage]) or 'nowhere'}")
+                raise Refused(f"{item} is at {item.stage}, and goes from there to {' or '.join(steps[item.stage]) or 'nowhere'}")
             if (item.stage == "staging" or item.stage == "ready_for_release" and stage == "todo") and not text.strip():
                 raise Refused("say what was tried and what was seen, with --text: that's the record of the test")
-        if (item.kind, stage) in (("rd", "ready"), ("tad", "in_review")):
+        if (item.kind, stage) in (("rd", "ready"), ("tad", "in_review"), ("spike", "answered")):
             self.need_complete(item.kind, item.body, stage, self.above(item))
         if item.kind == "release":
             self.move_release(item, stage, text)
@@ -461,7 +476,7 @@ class Tickets:
             self.tool.note(item.id, self.says(f"{stage.replace('_', ' ')} {self.today} with {release.title}"))
             self.tool.update(item.id, stage=to)
         for id in dict.fromkeys(i.parent for i in moved if i.parent):
-            rd, under = there.get(id), [i for i in self.tool.children(id) if i.kind != "tad"]
+            rd, under = there.get(id), [i for i in self.tool.children(id) if STAGES[i.kind] == WORK]
             done = all(i.stage in ("released", "cancelled") for i in under)
             if rd and rd.kind == "rd" and done != (rd.stage == "released"):
                 self.tool.update(rd.id, stage="released" if done else "in_development")
@@ -647,7 +662,8 @@ def run(args, tickets, out=print):
                                 "rd changed": "none now: its RD changed after it was approved"}.get(state, state)
                 + (f" ({who})" if who else ""))
             out("version: " + ".".join(tickets.versions(item)))
-        if item.kind in ("rd", "tad", "release") and item.stage in ("draft", "in_review"):
+        if item.kind in ("rd", "tad", "release") and item.stage in ("draft", "in_review") or \
+                item.kind == "spike" and item.stage == "in_progress":
             for reason in missing(item.kind, item.body, above and above.body):
                 out(f"still needs: {reason}")
         if item.kind == "release" and item.stage not in DONE:
@@ -657,7 +673,7 @@ def run(args, tickets, out=print):
                     out(f"not passed: {line(i)}")
                 elif i.id not in in_release(item.body) and i.stage == "ready_for_release":
                     out(f"passed, but not in it: {line(i)}")
-        if STAGES[item.kind] == WORK and item.stage in ("backlog", "todo", None):
+        if (STAGES[item.kind] == WORK or item.kind == "spike") and item.stage in ("backlog", "todo", None):
             try:
                 tickets.need_startable(item)
             except Refused as e:

@@ -78,10 +78,12 @@ Run `lane.py stage building`, then read `${CLAUDE_PLUGIN_ROOT}/reference/twelve-
 ## 6. Run the checks
 Run `lane.py stage checking`, then read `${CLAUDE_PLUGIN_ROOT}/reference/implement-steps.md`, "Step 6: the checks", and follow it: the `checks` of every app the diff touches (of every app when it touches a `shared` folder), green before you go on. Investigate unexpected failures with `relay:debugging`.
 
-## 7. Update the docs
-- If architecture, env vars, deployment or an integration changed, update the matching `claude-context/` file.
-- Add a dated line to `claude-context/changelog.md`.
-- A significant technical choice made while building (hard to reverse, or would surprise a reader) gets an ADR in the context repo's `decisions/`, committed there by path with the ticket key (`git add decisions/<file> && git commit -m "docs(context): …" -- decisions/<file> decisions/README.md`). Reserve its number first by committing a stub (`ADR-NNN-<slug>.md`, status proposed), then fill it in: another session may be numbering one too. With no context repo, it goes in the code repo's `claude-context/decisions/`, in this ticket's PR.
+## 7. Update the notes
+The project's notes, `claude-context/`, change in this PR (`${CLAUDE_PLUGIN_ROOT}/reference/notes.md`, "Keeping them true"; relay refuses a PR that changes code and nothing there):
+- A dated line at the top of `changelog.md`: what's different now, for whoever works here next.
+- Whatever this change made untrue or left out: a part, a setting, a command, an address, a service.
+- What the TAD settled that somebody at this code needs to know, in a line or two where it belongs, with the ticket that first builds it. The TAD itself stays with the tickets.
+- A choice that's hard to undo, or that would surprise a reader, whoever made it: a file in `decisions/` (notes.md, "A decision"). One that spans repos goes in the context repo's.
 
 ## 8. Verify yourself
 Go through each line of "Done when" with evidence, as `/relay:verify` does; every claim follows `relay:evidence`. When the project's config has `screens` and the ticket changes what a page looks like, compare its pages with their references too, with before/after pairs when the config names `screens.pairs_dir`, by sending the `relay:screen-checker` agent (verify's step 4b, `screens.md`). Then get an independent review with `relay:review`, and fix its Critical and Important issues before the PR. List any manual checks the user has to do (for example a live call). Don't open the PR with one unmet unless the user agrees, in which case say so in the PR.

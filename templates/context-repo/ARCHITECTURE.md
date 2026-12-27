@@ -42,7 +42,7 @@ Each app that takes requests brings its own server and listens on the port it's 
 
 ## Process types
 
-Each app's kinds of process, and how many copies of each run (twelve-factor VIII). More work means more copies of a type, never a bigger one. Timed work runs once, from one scheduler, never on a timer in server code, and anything that must happen once is decided in the database. The TAD's §11 gives the load each app is built for. "On stop" says who handles the host's `SIGTERM` and what happens to the work in hand, and "If killed" what finds and finishes that work when the process dies without warning (twelve-factor IX).
+Each app's kinds of process, and how many copies of each run (twelve-factor VIII). More work means more copies of a type, never a bigger one. Timed work runs once, from one scheduler, never on a timer in server code, and anything that must happen once is decided in the database. The TAD says what load each app is built for. "On stop" says who handles the host's `SIGTERM` and what happens to the work in hand, and "If killed" what finds and finishes that work when the process dies without warning (twelve-factor IX).
 
 | App | Process type | Run by | Copies | Limit that binds first | On stop | If killed |
 |---|---|---|---|---|---|---|

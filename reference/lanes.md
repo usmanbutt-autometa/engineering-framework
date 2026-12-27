@@ -57,10 +57,10 @@ Work from before lanes may sit on a branch in a main checkout. Move it into a la
 3. Switch the main checkout back to its base: `git -C repos/<repo> switch <base>`.
 4. Add the lane for the existing branch, `lane.py add repos/<repo> <key> <branch>`, then set it up as `/relay:implement` step 3 does.
 
-After a repo or its lanes folder moves on disk (`/relay:context create` step 3), give git each lane's new path, so it finds its worktrees again. From the context root: `git -C repos/<repo> worktree repair "$PWD"/repos/<repo>.worktrees/*` (the shell expands the folder before `-C` applies, hence the full path). In a single repo, from its root: `git worktree repair ../<repo>.worktrees/*`. A bare `git worktree repair` can't find lanes that moved, so they stay broken.
+After a repo or its lanes folder moves on disk (context-repo.md, "Creating one", step 3), give git each lane's new path, so it finds its worktrees again. From the context root: `git -C repos/<repo> worktree repair "$PWD"/repos/<repo>.worktrees/*` (the shell expands the folder before `-C` applies, hence the full path). In a single repo, from its root: `git worktree repair ../<repo>.worktrees/*`. A bare `git worktree repair` can't find lanes that moved, so they stay broken.
 
 ## Docs lane
-A change to a code repo that isn't a ticket's (a `claude-context/` edit, an ADR in a single repo, a "Config changes" row in `claude-context/environments/linking-map.md`, the `.gitattributes` line) goes through a short PR from a docs lane. In a single repo, every `claude-context/` edit goes this way, since its main checkout takes no edits.
+A change to a code repo that belongs to no ticket (a wrong line in the notes, a "Config changes" row in `claude-context/environments/linking-map.md`, a setting in `.claude/relay.json`, the `.gitattributes` line) goes through a short PR from a docs lane, since the main checkout takes no edits. What a ticket changes in the notes goes in the ticket's own PR (notes.md).
 1. `lane.py add <repo> docs-<slug> docs/<slug> --kind docs` (a `chore/<slug>` branch for a chore, such as the `.gitattributes` line), then set it up as `/relay:implement` step 3 does.
 2. Make the change in the lane, commit it (`docs(<scope>): …`), and push it: `git push -u origin docs/<slug>`.
 3. `gh pr create --base <base>` (with `-R <owner/repo>` from the context root), the PR template filled in.

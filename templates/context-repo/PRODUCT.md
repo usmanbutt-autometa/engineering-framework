@@ -16,13 +16,12 @@
 
 What must always stay true. Each links to where it was decided.
 
-- <invariant> ([source](<BRD, TAD or decisions/ADR-NNN link>))
+- <invariant> (<the RD, TAD or decision it comes from>)
 
 ## Not doing
 
-- <explicit non-goals, linked to the BRD that says so>
+- <explicit non-goals, with the RD that says so>
 
 ## Links
 
-- Product wiki: <Notion link>
-- Requirements: see `notion.md`
+- <The product's own pages, if it has any>

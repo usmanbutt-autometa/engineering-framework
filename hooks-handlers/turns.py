@@ -105,6 +105,8 @@ class Board:
         for item in self.items:
             if STAGES.get(item.kind) == WORK:
                 self.work(item)
+            elif item.kind == "spike":
+                self.spike(item)
         self.comments()
         self.turns.sort(key=lambda t: (t.rank, t.since, t.item.id))
 
@@ -124,7 +126,11 @@ class Board:
             found = next((i for i in self.under[rd.id] if i.kind == "tad"), None)
             if found is None:
                 self.held[rd.id] = f"RD {rd.id} has an approved TAD"
-                self.add(EO, 43, rd, "write its TAD", run)
+                asked = self.research(rd)
+                if asked:
+                    self.blocked.append((rd, f"{asked}: then its TAD"))
+                else:
+                    self.add(EO, 43, rd, "write its TAD", run)
                 return
             tad = self.tads[rd.id] = self.open.get(found.id) or found
             if tad.notes is None:  # closed by hand while its RD is open
@@ -134,7 +140,16 @@ class Board:
                 self.tickets_of(rd)
             else:
                 self.held[rd.id] = f"TAD {tad.id} is approved"
-                self.tad(rd, tad, state, who, run)
+                asked = self.research(rd) if tad.stage == "draft" else None
+                if asked:
+                    self.blocked.append((tad, asked))
+                else:
+                    self.tad(rd, tad, state, who, run)
+
+    def research(self, rd):
+        """What a TAD that isn't written yet, or is still a draft, waits for: the open spikes under its RD. None without."""
+        first = [i.id for i in self.items if i.kind == "spike" and i.parent == rd.id]
+        return f"{' and '.join(first)} {'are' if len(first) > 1 else 'is'} answered" if first else None
 
     def tad(self, rd, tad, state, who, run):
         """A TAD that isn't approved as it and its RD are now: the engineering owner's while there's something to do to it."""
@@ -219,6 +234,17 @@ class Board:
                 rank, what = {"bug": (35 if next_up else 38, "fix it"), "ticket": (39 if next_up else 48, "build it"),
                               "ui": (45 if next_up else 49, "make the change")}[item.kind]
                 self.add(EO, rank, item, what, run)
+
+    def spike(self, item):
+        """A question to research: the engineering owner's, except while its answer is written and a choice in it waits for
+        the product owner, on whose list the question to them is."""
+        run = f"/relay:spike {item.id}"
+        if item.stage != "in_progress":
+            self.add(EO, 40, item, "find the answer", run)
+        elif tickets.missing("spike", item.body):
+            self.add(EO, 30, item, "go on finding the answer", run)
+        elif not any(map(asking, unanswered(item).get(PO, []))):
+            self.add(EO, 30, item, "close it: its answer is written", run)
 
     def not_until(self, item):
         """What has to happen before an item can be started, or None."""

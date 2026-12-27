@@ -480,7 +480,7 @@ class SessionStart(unittest.TestCase):
         text = self.rules(dict(CLIENT, production={"env_files": [".env.production"]},
                                conventions=dict(CLIENT["conventions"], file="CONVENTIONS.md")))
         self.assertIn("in a lane of its own (feat/, fix/, perf/", text)
-        self.assertIn("written as the project's conventions say (CONVENTIONS.md", text)
+        self.assertIn("written as the project's conventions say (/nonexistent/client/CONVENTIONS.md: read it", text)
         self.assertIn("commit subjects in Conventional Commits (feat, fix, perf, chore, docs, test, ci, revert, "
                       "refactor), 100 characters or fewer; never change the ticket: its PR goes in the handoff note",
                       text)

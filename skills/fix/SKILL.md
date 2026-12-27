@@ -70,4 +70,4 @@ Follow `/relay:implement` steps 6 to 8 (checks, docs, self-verify and review), t
 - the fix and the PR link
 - the steps to try it again
 
-After a merge, update the context repo's `NOW.md` by the light path, as merge-steps.md step 11 does. With no context repo, skip it.
+In a product with a context repo, update its `NOW.md` after a merge, as merge-steps.md step 11 says.

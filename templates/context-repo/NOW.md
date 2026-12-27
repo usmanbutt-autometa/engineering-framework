@@ -1,6 +1,6 @@
 # Now
 
-Rewritten YYYY-MM-DD, <why: e.g. "RD #4 started">. 40 lines or fewer, never appended (the git guard refuses a longer one). A merge changes a line or two: the ticket leaves "In flight" and joins "Done lately". Build detail goes on the ticket's Notion note and in the code changelog; decisions to `AGENTS.md`'s working agreements; environment facts to `ENVIRONMENTS.md`. Re-read this file from disk before editing it. Ticket statuses live in Notion; this page says what Notion doesn't.
+Rewritten YYYY-MM-DD, <why: e.g. "RD #4 started">. 40 lines or fewer, never appended (the git guard refuses a longer one). A merge changes a line or two: the ticket leaves "In flight" and joins "Done lately". Build detail goes in a note on the ticket and in the code changelog; decisions to `AGENTS.md`'s working agreements; environment facts to `ENVIRONMENTS.md`. Re-read this file from disk before editing it. The tickets say whose turn everything is; this page says what they don't.
 
 ## Focus
 

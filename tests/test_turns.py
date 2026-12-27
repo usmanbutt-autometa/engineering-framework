@@ -15,7 +15,8 @@ sys.path.insert(0, HERE)
 import test_guard  # noqa: E402
 import test_tickets  # noqa: E402
 from test_guard import add_config, make_repo  # noqa: E402
-from test_tickets import EO, FAKE_GH, PE, PO, TRACKER, Shelf, ready_bug, ready_rd, ready_release, ready_tad, ready_ticket  # noqa: E402
+from test_tickets import (EO, FAKE_GH, PE, PO, TRACKER, Shelf, ready_bug, ready_rd, ready_release, ready_spike,  # noqa: E402
+                          ready_tad, ready_ticket)
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 import turns  # noqa: E402
@@ -210,6 +211,26 @@ class Rules(unittest.TestCase):
         self.assertEqual([(i.id, why) for i, why in turns.Board(self.tool).blocked], [("4", "RD 1 is taken off hold")])
         self.act(PO).move(rd.id, "draft")
         self.assertEqual(turns.Board(self.tool).blocked[0][1], "RD 1 is handed over")
+
+    def test_a_tad_waits_for_its_research(self):
+        rd = self.rd()
+        spike = self.act(EO).create("spike", "Two copies?", ready_spike(), parent=rd.id)
+        self.waits(eo=["2 find the answer"])
+        self.assertEqual([(i.id, why) for i, why in turns.Board(self.tool).blocked], [("1", "2 is answered: then its TAD")])
+        self.act(EO).start(spike.id, "Run two.")
+        self.waits(eo=["2 go on finding the answer"])
+        self.act(EO).revise(spike.id, ready_spike("Yes."), "the answer")
+        self.waits(eo=["2 close it: its answer is written"])
+        self.act(EO).note(spike.id, "It costs 20 a month. Is that all right?", to="product_owner")  # a choice of theirs in it
+        self.waits(po=["2 answer the Engineering owner: “It costs 20 a month. Is that all right?”"])
+        self.act(PO).note(spike.id, "Yes.", to="engineering_owner")
+        self.waits(eo=["2 close it: its answer is written"])
+        self.act(EO).move(spike.id, "answered")
+        self.waits(eo=["1 write its TAD"])
+        tad = self.tad(rd, stage="draft")
+        self.waits(eo=[f"{tad.id} send it for approval"])
+        self.act(EO).create("spike", "On two machines?", ready_spike(), parent=rd.id)  # a draft waits for one too
+        self.waits(eo=["4 find the answer"])
 
     def test_a_release_waits_for_what_was_sent_back(self):
         bugs = [self.act(PO).create("bug", f"Bug {n}", ready_bug()) for n in (1, 2, 3)]

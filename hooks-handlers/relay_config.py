@@ -285,15 +285,16 @@ def find_project(cwd, top=None, common=None):
     Inside a git repo, only these count, in this order:
       - the nearest config above the repo, but only if it lists this repo in `repos`: a code repo under a
         context repo always follows the context repo's config, and one it still holds itself is ignored;
-      - a config at the repo's root, or at the main checkout's root for a linked worktree.
+      - a config at the repo's root; for a linked worktree, the main checkout's comes first: the project's settings are
+        the ones on its base branch, never a ticket's own copy, and every lane is the same project.
     Outside a repo, the nearest ancestor folder with a config counts: a context repo when it lists `repos` (one not
     under git yet), else a plain "folder". The home folder never
     counts: its .claude/ is Claude Code's own settings folder. A config that doesn't parse is skipped
     (config_problem reports it), so while a context repo's config is broken, a repo's own config still holds.
     top and common (the checkout's root and its absolute common git dir, from checkout_of) spare the git calls;
     without them, a git that fails is replaced by checkout_of (_checkout).
-    A linked worktree of a context repo (Claude Code's own, <context>/.claude/worktrees/<name>, say) belongs to the
-    context repo's main checkout: config_root is that, so its lanes and presence are the project's own.
+    config_root is the main checkout then, for a code repo's lanes and for a worktree of a context repo (Claude Code's
+    own, <context>/.claude/worktrees/<name>, say), so its lanes and presence are the project's own.
     """
     if top is None:
         top, common = _checkout(cwd)
@@ -307,11 +308,10 @@ def find_project(cwd, top=None, common=None):
             return Project(cfg, d, "context" if isinstance(cfg.get("repos"), list) else "folder")
         if repo_dirs is None:
             kind = "context" if isinstance(cfg.get("repos"), list) else "code"
-            if kind == "context":
-                main = os.path.dirname(os.path.normpath(common)) if common else None
-                main_cfg = _read(main) if main and not same_dir(main, d) else None
-                if main_cfg is not None and isinstance(main_cfg.get("repos"), list):
-                    return Project(main_cfg, main, "context", repo_root=top)
+            main = os.path.dirname(os.path.normpath(common)) if common else None
+            main_cfg = _read(main) if main and not same_dir(main, d) else None
+            if main_cfg is not None and isinstance(main_cfg.get("repos"), list) == (kind == "context"):
+                return Project(main_cfg, main, kind, repo_root=top)
             return Project(cfg, d, kind, repo_root=top)
         entry = _listed(cfg, d, repo_dirs)
         if entry is not None:
@@ -604,10 +604,10 @@ def validate(cfg):
 def config_problem(cwd, top=None, common=None):
     """(path, problem) when the relay.json find_project reads for cwd, or would have read, can't be used as
     written: it doesn't parse (the problem names the line and column) or validate() finds something wrong.
-    None when it's fine or there is none. top and common, as for find_project, spare the git calls: then a folder
-    with no relay.json near it costs only a few file checks."""
+    None when it's fine or there is none. In a lane, the main checkout's decides, so both are looked at. top and common,
+    as for find_project, spare the git calls: then a folder with no relay.json near it costs only a few file checks."""
     try:
-        for d, repo_dirs, _ in _config_folders(cwd, top, common):
+        for d, repo_dirs, root in _config_folders(cwd, top, common):
             path = os.path.join(d, CONFIG_PATH)
             try:
                 with open(path, encoding="utf-8") as f:
@@ -632,6 +632,8 @@ def config_problem(cwd, top=None, common=None):
                 # A broken one counts if its text names the repo; a sound one that doesn't list it leaves the repo's own.
                 if listed is None and (problem is None or not any(r in text for r in rel if not r.startswith(".."))):
                     continue
+            if problem is None and repo_dirs is None and root:
+                continue  # a lane's own copy is fine: next, its main checkout's
             return problem
     except Exception:
         return None

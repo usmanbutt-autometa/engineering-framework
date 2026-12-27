@@ -15,6 +15,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -144,7 +145,7 @@ ALWAYS = (
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The Bash tool has no CLAUDE_PLUGIN_ROOT, so commands for Claude to run name relay's scripts by their full path.
 LANE_PY = os.path.join(PLUGIN_ROOT, "hooks-handlers", "lane.py")
-CHANGELOG = "claude-context/changelog.md"  # merged with merge=union (/relay:init step 6)
+CHANGELOG = "claude-context/changelog.md"  # merged with merge=union (notes.md)
 
 # Claude Code keeps at most 10,000 characters of a SessionStart hook's context.
 MAX_CONTEXT = 9500
@@ -153,15 +154,34 @@ LANES_SHOWN = 6  # lanes named at most, this session's own aside (they always ar
 
 # relay is switched on per project, so a session with no config is one the user means to set up.
 NOT_SET_UP = (
-    "relay is switched on here, but this folder has no .claude/relay.json yet. For a new project, offer "
-    "/relay:context create, which sets up the context repo Claude Code is started from. For a single code "
-    "repo with no context repo, offer /relay:init."
+    "relay is switched on here, but this folder has no .claude/relay.json, so it isn't a relay project yet. It may only be "
+    "behind: `git fetch`, and look for that file on the branch work merges into (origin/staging in a repo that works through "
+    "one, else the default branch). "
 )
+
+
+def start_command():
+    """How the user starts Claude Code with a role: with this plugin's folder too, where it isn't installed."""
+    installed = os.path.realpath(PLUGIN_ROOT).startswith(os.path.realpath(os.path.expanduser("~/.claude")) + os.sep)
+    return "RELAY_ROLE=<role> claude" + ("" if installed else f" --plugin-dir {shlex.quote(PLUGIN_ROOT)}")
+
+
+def settings_branch(cwd):
+    """The branch that work merges into when origin, as last fetched, has the project's settings, which say which it is;
+    None when it has none. Under branches that's staging, which a new clone isn't on."""
+    for branch in dict.fromkeys(("staging", relay_config.origin_head(cwd))):
+        try:
+            cfg = json.loads(relay_config.git(cwd, "show", f"origin/{branch}:.claude/relay.json", raw=True) or "null")
+        except ValueError:
+            continue
+        if isinstance(cfg, dict):
+            return branch if isinstance(cfg.get("repos"), list) else relay_config.Project(cfg, cwd, "code").base
+    return None
 
 
 def not_set_up(cwd):
     """What to offer where relay is on but finds no config: a repo inside a context repo that doesn't list
-    it yet is added there, not given a context repo of its own."""
+    it yet is added there, not given a context repo of its own. Setting up is the engineering owner's."""
     d, home = os.path.dirname(os.path.abspath(cwd)), os.path.realpath(os.path.expanduser("~"))
     while d != os.path.dirname(d) and os.path.realpath(d) != home:
         path = os.path.join(d, ".claude", "relay.json")
@@ -170,12 +190,22 @@ def not_set_up(cwd):
                 with open(path, encoding="utf-8") as f:
                     if isinstance(json.load(f).get("repos"), list):
                         return (f"relay is switched on here, but the context repo at {d} doesn't list this repo yet. "
-                                "Offer to add it there: run /relay:init from the context repo, which adds this repo to its config.")
+                                "Offer to add it there, from the context repo (/relay:context, \"A context repo\").")
             except (OSError, ValueError, AttributeError):
                 pass
             break
         d = os.path.dirname(d)
-    return NOT_SET_UP
+    mine = relay_config.session_roles()[0]
+    who = f"In this session the user is the {' and '.join(relay_config.SESSION_ROLES[r] for r in mine)}. " if mine else ""
+    base = settings_branch(cwd)
+    if base:
+        switch = "" if relay_config.git(cwd, "rev-parse", "--abbrev-ref", "HEAD") == base else f"git switch {base} && "
+        return who + (f"relay is switched on here, and this project is set up, but this checkout lacks its settings "
+                      f"(.claude/relay.json), which are on origin/{base}: offer `{switch}git pull --ff-only`, then start "
+                      "Claude Code here again.")
+    if mine and "engineering_owner" not in mine:
+        return who + NOT_SET_UP + "Otherwise it's the engineering owner who sets it up, in their session: tell the user so."
+    return who + NOT_SET_UP + "Otherwise offer /relay:init, which sets the project up for the whole team."
 
 
 def enclosing_context(repo_root):
@@ -282,7 +312,7 @@ def branch_rules(project):
     branches = own.convention("branch_types")
     branch_kinds = "" if branches == guide["branch_types"] else f" ({'/, '.join(branches)}/)"
     written = own.convention("file")
-    pr = (f"written as the project's conventions say ({written}, in the context repo: read it before the first "
+    pr = (f"written as the project's conventions say ({os.path.join(project.config_root, written)}: read it before the first "
           "commit and the PR)" if written else f"with the PR template and the {tracker} ticket linked")
     ticket = ("never change the ticket: its PR goes in the handoff note (tracker.md)" if developer else
               "move the ticket along with the work, with its PR on it (tickets.md)" if project.tracker == "github" else
@@ -306,7 +336,9 @@ def branch_rules(project):
         "timed work runs from one scheduler (pg_cron, the platform's cron), never a timer in server code",
         f"{releases}, and never move a release tag",
         "code two apps need lives in a shared folder as a declared dependency, never copied or imported across app folders",
-        "update claude-context/ in the same PR when architecture, env vars, deployment or integrations change",
+        "update claude-context/ in the same PR when architecture, env vars, deployment or integrations change" if developer
+        else "a PR that changes code says what's new in the notes, claude-context/: a line in its changelog.md at least, and "
+             "whatever the change made untrue",
     ]
     lines = [ALWAYS, "In the code repos, always:\n" + "\n".join(f"- {r}" for r in rules)]
     tagged = [label for label, p in repos if p.release_model == "tags"]
@@ -370,7 +402,7 @@ def role_line(project, mine, wrong):
     line = (f"In this session the user is the {names}: help with that role's work, and leave another role's decisions "
             "and approvals to them." if mine else
             "This session has no role, so it can't approve anything. The user sets one when starting Claude Code: "
-            f"RELAY_ROLE=<role> claude, with {', '.join(relay_config.SESSION_ROLES)}.")
+            f"{start_command()}, with {', '.join(relay_config.SESSION_ROLES)}.")
     if wrong:
         line += f" RELAY_ROLE also names {', '.join(wrong)}, which isn't a role: tell the user."
     if project.tracker == "github":
@@ -598,7 +630,7 @@ def upgrade_notes(project, made, current):
     if project.kind != "context":  # a code repo's is its git dir's exclude file, shared by its lanes: no PR needed
         ignored = (ignored or "") + "\n" + (common_exclude(top) or "")
     if not ignores_worktrees(ignored):
-        named = ".gitignore" if project.kind == "context" else ".git/info/exclude"
+        named = ".gitignore" if project.kind == "context" or project.tracker == "github" else ".git/info/exclude"
         missing.append(f"{named} lacks `.claude/worktrees/`, so a worktree made there shows as untracked files a "
                        "commit could sweep up.")
     return [head + "".join(f"\n- {m}" for m in missing) + f"\nMention this to the user once, on its own line, in "
@@ -619,7 +651,7 @@ def housekeeping(project, session=None, cwd=None, compact=False):
     if current and made and known and version_tuple(made) > version_tuple(current) and not compact:
         lines.append(f"This project was set up with relay {made}, newer than this relay ({current}), which may not "
                      "know all of its config. Tell the user, and suggest updating relay: "
-                     "`git -C ~/.claude/skills/relay pull --ff-only`, then /reload-plugins.")
+                     f"`git -C {shlex.quote(PLUGIN_ROOT)} pull --ff-only`, then /reload-plugins.")
     if project.kind != "code":
         counts = {}
         for name in ("AGENTS.md", "NOW.md"):
@@ -633,8 +665,8 @@ def housekeeping(project, session=None, cwd=None, compact=False):
             size = (f"NOW.md is {now} lines (the limit is 40, and the guard refuses to commit it longer)" if now > 40
                     else f"AGENTS.md and NOW.md run to {both} lines (keep them under about 150)")
             lines.append(f"{size}, and it loads into every session and after every compaction. Offer /relay:context "
-                         "now, which rewrites it whole and moves each thing to its home: a ticket's build detail to its "
-                         "Notion 'Added while building' note and the code changelog, standing decisions to AGENTS.md's "
+                         "now, which rewrites it whole and moves each thing to its home: a ticket's build detail to a note "
+                         "on the ticket and the code changelog, standing decisions to AGENTS.md's "
                          "Working agreements, environment facts to ENVIRONMENTS.md, product decisions to PRODUCT.md. "
                          "After a merge, change only a line or two of NOW.md, never append.")
     leftover = getattr(relay_config, "leftover_configs", None)
@@ -1002,13 +1034,16 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         )
     else:
         outer = enclosing_context(project.repo_root)
+        shared = project.tracker == "github"
         where = (
-            f"relay: this repo is the {name} project (mode: {mode}). Config and Notion links are in "
-            ".claude/relay.json. " + (
+            f"relay: this repo is the {name} project (mode: {mode}). " + (
+                "Its settings (.claude/relay.json) and its notes (claude-context/, from INDEX.md) are the team's, in the repo: a "
+                "change to either goes in a PR. " if shared else "Config and Notion links are in .claude/relay.json. ") + (
                 f"But the context repo at {outer} lists this repo, so this config is a leftover the hooks "
                 "ignore: offer /relay:context check from there, which merges anything useful in and deletes it." if outer else
-                "No context repo yet: /relay:context create sets one up.")
-        )
+                "" if shared and os.path.isdir(os.path.join(project.repo_root, "claude-context")) else
+                "It has no notes yet: offer /relay:context create." if shared else "")
+        ).strip()
 
     if mode == "professional":
         mode_line = (

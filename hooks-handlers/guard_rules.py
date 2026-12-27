@@ -1046,6 +1046,7 @@ class Session:
         self._once = {}  # an ask given once per session -> its key for relay_config.note_once (ask_once)
         self._denies = []  # why Claude should do something else instead, one reason per step (deny)
         self.added = {}  # repo root -> paths an earlier git add in this command stages
+        self.committed = {}  # repo root -> the files earlier git commits in this command take (check_commit)
         self.loaded = None  # a real env file an earlier step loaded into the shell (. .env)
         self._rtk = None  # whether rtk's hook rewrites grep to the system grep here
         self.word = None  # the program as the current step wrote it (supabase, ./node_modules/.bin/supabase)
@@ -1320,6 +1321,7 @@ def check_commit(args, repo):
                 raise Block(f"Commit message '{subject}' breaks the Conventional Commits rule: " + "; ".join(problems) + ".")
 
     files, from_tree = committed_files(args, repo)
+    repo.session.committed.setdefault(repo.root, set()).update(files)
     secrets = sorted({p for p in files if is_secret(p)})
     if secrets:
         raise Block(
@@ -1502,10 +1504,10 @@ def check_now_length(files, from_tree, repo):
         raise Block(
             f"NOW.md would be {lines} lines in this commit; the limit is {NOW_MAX_LINES}, because it loads into "
             "every session and after every compaction. Rewrite it whole from the file on disk, in its sections "
-            "(Focus, In flight, Next, Waiting on, Things to know): a ticket's build detail goes on its Notion "
-            "'Added while building' note and in the code repo's claude-context/changelog.md, standing decisions "
-            "in AGENTS.md's Working agreements, environment facts in ENVIRONMENTS.md, and lasting findings in "
-            "decisions/ or research/ (reference/context-repo.md, \"Updating NOW.md\")."
+            "(Focus, In flight, Next, Waiting on, Things to know): a ticket's build detail goes in a note "
+            "on the ticket and in the code repo's claude-context/changelog.md, standing decisions "
+            "in AGENTS.md's Working agreements, environment facts in ENVIRONMENTS.md, and technical choices in "
+            "decisions/ (reference/context-repo.md, \"Updating NOW.md\")."
         )
 
 
@@ -2339,16 +2341,49 @@ def gh_api_files(words, session):
     return "\n".join(texts)
 
 
-def check_role(words, at, session):
+# Files a shell reads as it starts, where a role would hold for every session from then on.
+STARTUP_RE = re.compile(r"(?:^|/)\.(?:zshrc|zshenv|zprofile|zlogin|bashrc|bash_profile|bash_login|profile|envrc)$")
+
+
+def check_role(words, at, outputs, texts, session):
     """A session's role is the user's to set, when they start it: a command that set it could approve as anyone. words
-    are one step's, at its program's place among them (None: only assignments)."""
+    are one step's, at its program's place among them (None: only assignments), outputs the files it writes and texts
+    what it's fed. Setting it for a command, for the shell, for another Claude Code or for every shell counts."""
     sets = [w for w in (words if at is None else words[:at]) if ASSIGNMENT_RE.match(w)]
+    program = os.path.basename(words[at]) if at is not None else None
+    if program == "claude":
+        sets += [ROLE_ENV + "=" for i, w in enumerate(words) if ROLE_ENV in w and "--settings" in (words[i - 1], w[:10])]
+    if any(STARTUP_RE.search(w) for w in [*outputs, *(words[at + 1:] if program == "tee" else [])]):
+        sets += re.findall(ROLE_ENV + "=", " ".join([*words, *texts]))
     if at is not None and os.path.basename(words[at]) in ("export", "declare", "typeset", "local", "readonly"):
         sets += words[at + 1:]
     if any(re.match(ROLE_ENV + r"\+?=", w) for w in sets) and \
             session.project(session.cwd if session.cwd != UNKNOWN else session.start) is not None:
         raise Block(f"a command can't set {ROLE_ENV}: a session's role is set by the user when they start Claude Code, so "
                     "that an approval is really that role's. If this needs another role, leave it to them.")
+
+
+CLAUDE_SETTINGS_RE = re.compile(r"(?:^|[\s\"'/=(])\.claude/settings(?:\.local)?\.json\b")
+
+
+def check_settings_write(path, session):
+    """Claude Code's settings may hold a session's role, which only the user sets. An edit shows whether it changes the
+    role (edits.role_refusal) and a command doesn't, so from a relay project, or in one, a command writes none of them."""
+    here = session.cwd if session.cwd != UNKNOWN else session.start
+    if session.project(here) is None and session.project(os.path.dirname(os.path.dirname(path))) is None:
+        return
+    raise Block(f"{os.path.join('.claude', os.path.basename(path))} may hold the session's role ({ROLE_ENV}), which is set by "
+                "the user, never by Claude, so a command doesn't write it: change it with Edit or Write, which leave the role "
+                "as it is.")
+
+
+def check_role_script(code, session):
+    """A script that writes files and whose code names the role and Claude Code's settings, however it names them:
+    check_writes sees only a path that's written out."""
+    if ROLE_ENV in code and ".claude" in code and re.search(r"settings(?:\.local)?\.json", code) and \
+            session.project(session.cwd if session.cwd != UNKNOWN else session.start) is not None:
+        raise Block(f"a session's role ({ROLE_ENV}) is set by the user, never by Claude, so that an approval is really that "
+                    "role's. Give them the command to run themselves (/relay:init, \"This machine\").")
 
 
 def check_team_pr(args, repo):
@@ -3881,6 +3916,8 @@ def check_writes(words, session, base=None, follow=True, removals=(), script=Non
                 if path in session.writes or path.startswith(TEMP_ROOTS) or path in ("/dev", "/tmp"):
                     continue
                 session.writes.add(path)
+                if CLAUDE_SETTINGS_RE.search(path) and named not in removals:
+                    check_settings_write(path, session)
                 targets.append((path, named))
     if len(targets) > 2 and session_id and not session.deny:
         batch_git([(p, follow and n not in removals) for p, n in targets[:WRITE_CHECKS - session.write_checks]])
@@ -4942,11 +4979,14 @@ def check_script_writes(program, args, session, inputs):
     checkout is refused, with how to read instead. A writing script run inside another session's lane is refused
     too."""
     found = interpreter(program, args)
-    if found is None or not session_id:
+    if found is None:
         return
     language, args = found
     code, from_file = script_code(language, args, session, inputs)
     if not code or not writes_files(code):
+        return
+    check_role_script(code, session)
+    if not session_id:
         return
     if session.cwd != UNKNOWN and keep_out(session, session.cwd, script=True):
         return
@@ -5484,6 +5524,37 @@ def check_pr_base(base, head, repo, api=False):
     )
 
 
+NOTES = "claude-context"  # a code repo's shared notes (notes.md)
+# What a change to doesn't need a word in the notes: documents, and how the repo itself is set up.
+NOT_CODE_RE = re.compile(r"^(?:claude-context|docs|\.github|\.claude|\.vscode)/|\.md$|"
+                         r"(?:^|/)(?:LICEN[CS]E(?:\.\w+)?|\.gitignore|\.gitattributes|\.editorconfig)$")
+
+
+def check_notes(base, head, repo):
+    """A PR that changes code says what's new in the project's notes, in the same PR, so that a person reads both
+    together and the next session knows. Refused while the notes are on the base branch and the PR changes code but
+    nothing in them; what the same command commits first counts. A PR whose changes can't be told from here passes, and
+    a client's repo has its own rules."""
+    if repo.project.role == "developer":
+        return
+    ref = next((r for r in [f"{r}/{base}" for r in repo.remotes()] + [base] if git(
+        repo.dir, "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}") is not None), None) if base and "$" not in base else None
+    if ref is None or git(repo.dir, "cat-file", "-t", f"{ref}:{NOTES}") != "tree":
+        return
+    if head and (CURRENT_BRANCH_TOKEN in head or "$" in head or "`" in head):
+        head = None  # the one that's checked out, as far as can be told
+    head = head.rpartition(":")[2] if head else None  # owner:branch
+    changed = (git(repo.dir, "diff", "--name-only", f"{ref}...{head or 'HEAD'}") or "").split("\n")
+    if not head or head == repo.branch():
+        changed += sorted(repo.session.committed.get(repo.root, ()))
+    code = [p for p in changed if p and not NOT_CODE_RE.search(p)]
+    if code and not any(p.startswith(NOTES + "/") for p in changed):
+        raise Block(f"This PR changes code ({', '.join(code[:3])}{', …' if len(code) > 3 else ''}) and nothing in {NOTES}/, so "
+                    "whoever works here next won't know. Say it in the same PR: a dated line in "
+                    f"{NOTES}/changelog.md, and architecture.md, environments/ or decisions/ where what they say is no longer "
+                    "true, or a choice was made. Commit it, push, and open the PR again.")
+
+
 def gh_release_write(cleaned, cwd=None):
     """True for a gh command that merges, pushes, tags, releases, starts a workflow run or changes the repo's
     Actions config."""
@@ -5778,6 +5849,7 @@ def handle_gh(args, repo):
         head = next((cleaned[j + 1] for j, a in enumerate(cleaned) if a in ("--head", "-H") and j + 1 < len(cleaned)),
                     next((a.split("=", 1)[1] for a in cleaned if a.startswith("--head=")), None))
         check_pr_base(base, head, repo)
+        check_notes(base, head, repo)
         note_pr_opened(base, cleaned, repo)
     if cleaned[:2] == ["pr", "edit"] and option_value(cleaned, "--base", "-B") is not None:  # retargeting a PR
         check_pr_base(option_value(cleaned, "--base", "-B"), None, repo)
@@ -5868,6 +5940,7 @@ def handle_gh(args, repo):
         elif method == "POST" and re.match(r"^/?repos/[^/]+/[^/]+/pulls$", endpoint) and \
                 ("--input" not in cleaned or "base" in fields):
             check_pr_base(fields.get("base"), fields.get("head"), repo, api=True)
+            check_notes(fields.get("base"), fields.get("head"), repo)
         elif method == "PATCH" and re.match(r"^/?repos/[^/]+/[^/]+/pulls/\d+$", endpoint) and "base" in fields:
             check_pr_base(fields["base"], None, repo, api=True)  # retargeting a PR
         config = GH_CONFIG_RE.match(endpoint)
@@ -10270,8 +10343,9 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
         at = command_position(words)
         if at is None and words and os.path.basename(words[-1]) == "env":
             at = len(words) - 1  # a bare env prints the environment
-        if ROLE_ENV in " ".join(words):
-            check_role(words, at, session)
+        texts = [t for kind, t in inputs + received if kind == "text"] + list(session.bodies)
+        if ROLE_ENV in " ".join([*words, *texts]):
+            check_role(words, at, outputs, texts, session)
         if at is None:
             if not header:
                 note_assignments(words, session)  # F=x: a later step's $F; f=… after a loop gives f another value
