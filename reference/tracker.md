@@ -39,6 +39,8 @@ In a developer-role project, `/relay:tad` and `/relay:tickets` work only on an R
 
 ### A TAD in Plane
 
+`/relay:tad` and `/relay:tickets` now go through the ticket actions (tickets.md), which have no connector for Plane yet. Until they do, this section and the next are for writing one by hand, when the user asks; where they name a skill's steps or a `§`, that's the skill as it was.
+
 With `tracker.kind` `plane` and `tracker.writes` `create` or `all`, `/relay:tad` writes the TAD to Plane instead of Notion:
 
 - **The RD is a work item.** Its description, comments, links and linked pages (`page` `list_workitem_pages`) hold the requirements and any BRD: read them all, as step 3 reads the BRD. The gate (step 2) reads its state through `status_map`; where that doesn't map the stage, ask the user whether the RD is ready.

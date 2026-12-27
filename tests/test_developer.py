@@ -502,11 +502,11 @@ class SessionStart(unittest.TestCase):
                      "write the handoff note for the user to send Sam on Slack", "reference/tracker.md",
                      "The repo's own CLAUDE.md rules hold too"):
             self.assertIn(text, line[0])
-        # 0.27.0: with tracker.writes create, Plane takes new items on the user's yes, and the TAD and tickets skills run
+        # 0.27.0: with tracker.writes create, Plane takes new items on the user's yes
         tracker = dict(CLIENT["tracker"], writes="create")
         line = session_start.roles(self.project(dict(CLIENT, tracker=tracker)), "Pat")[0]
         self.assertIn("and Plane takes new items only, each on the user's yes (tracker.writes: create)", line)
-        self.assertIn("/relay:tad and /relay:tickets run, only for an RD assigned to the user", line)
+        self.assertIn("/relay:tad and /relay:tickets don't reach this tracker yet", line)
         self.assertNotIn("read-only here", line)
 
     def test_another_projects_local_supabase_on_its_ports(self):

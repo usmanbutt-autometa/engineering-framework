@@ -115,8 +115,10 @@ class GitHub:
                 raise Refused(f"{item} was created ({item.url}) but isn't under {parent} yet, so don't create it again: {e}")
         return item
 
-    def update(self, id, body=None, stage=None):
+    def update(self, id, body=None, stage=None, open=None):
         n, change = self.number(id), {}
+        if open is not None:
+            change["state"] = "open" if open else "closed"
         if body is not None:
             self.fits(body)
             change["body"] = body
