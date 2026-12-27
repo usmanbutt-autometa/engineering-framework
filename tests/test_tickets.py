@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""relay's ticket actions (hooks-handlers/tickets.py) and their connectors (connectors/tickets/): the process holds
+whatever the tool is, the GitHub connector does what the actions ask, the guard keeps other ways in shut, and no skill
+names a tool."""
+import glob
+import inspect
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "hooks-handlers"))
+sys.path.insert(0, HERE)
+import test_guard  # noqa: E402
+from test_guard import GuardCase, add_config, make_repo  # noqa: E402
+import relay_config  # noqa: E402
+import session_start  # noqa: E402
+import tickets  # noqa: E402
+from tickets import Item, Note, Refused, Tickets  # noqa: E402
+
+SCRIPT = os.path.join(ROOT, "hooks-handlers", "tickets.py")
+PO, EO, PE = ["product_owner"], ["engineering_owner"], ["principal_engineer"]
+TRACKER = {"tracker": {"kind": "github", "repo": "someone/sample"}}
+
+
+def setUpModule():
+    test_guard.setUpModule()
+
+
+class Shelf:
+    """The smallest tool the actions can work on: a dict. It shows what a connector has to do, and nothing more."""
+
+    def __init__(self):
+        self.items, self.comments = {}, {}
+
+    def setup(self):
+        return "ready"
+
+    def get(self, id):
+        if str(id) not in self.items:
+            raise Refused(f"no item {id}")
+        return self.items[str(id)]
+
+    def children(self, id):
+        return [i for i in self.items.values() if i.parent == str(id)]
+
+    def find(self, kind=None):
+        return [i for i in self.items.values() if kind in (None, i.kind)]
+
+    def create(self, kind, title, body, stage, parent=None):
+        id = str(len(self.items) + 1)
+        self.items[id] = Item(id, kind, title, body, stage, f"shelf:{id}", parent)
+        return self.items[id]
+
+    def update(self, id, body=None, stage=None):
+        item = self.get(id)
+        item.body = item.body if body is None else body
+        item.stage = stage or item.stage
+        item.open = item.stage not in tickets.DONE
+
+    def note(self, id, text):
+        self.comments.setdefault(str(id), []).append(Note(text, "someone", "2027-01-01"))
+
+    def notes(self, id):
+        return self.comments.get(str(id), [])
+
+
+class Process(unittest.TestCase):
+    """The rules that hold whatever the tool is."""
+
+    def setUp(self):
+        self.tool = Shelf()
+        self.rd = self.act(PO).create("rd", "Forgot password", "A reset link by email.")
+
+    def act(self, roles):
+        return Tickets(self.tool, roles, today="2027-01-04")
+
+    def refused(self, text, fn, *args, **kw):
+        with self.assertRaises(Refused) as e:
+            fn(*args, **kw)
+        self.assertIn(text, str(e.exception))
+
+    def tad(self, body="Use the email service we have."):
+        return self.act(EO).create("tad", "Forgot password", body, parent=self.rd.id)
+
+    def test_no_ticket_before_the_tad_is_approved(self):
+        def ticket():
+            return self.act(EO).create("ticket", "Reset page", "Build it.", parent=self.rd.id)
+        self.refused("has no TAD", ticket)
+        tad = self.tad()
+        self.refused("is waiting for the Principal engineer's approval", ticket)
+        self.act(PE).answer(tad.id, False, "It never expires.")
+        self.refused("was sent back by the Principal engineer", ticket)
+        self.act(EO).revise(tad.id, "Use the email service we have. The link lasts an hour.", "expiry")
+        self.refused("is waiting", ticket)
+        self.act(PE).answer(tad.id, True)
+        self.assertEqual(self.tool.get(tad.id).stage, "approved")
+        self.assertEqual(ticket().parent, self.rd.id)
+
+    def test_changing_an_approved_text_ends_its_approval(self):
+        tad = self.tad()
+        self.act(PE).answer(tad.id, True)
+        _, was = self.act(EO).revise(tad.id, "Something else entirely.", "new idea")
+        self.assertEqual((was, self.tool.get(tad.id).stage), ("approved", "in_review"))
+        self.refused("changed after it was approved", self.act(EO).create, "ticket", "T", "x", parent=self.rd.id)
+
+    def test_a_change_made_by_hand_counts_too(self):
+        tad = self.tad()
+        self.act(PE).answer(tad.id, True)
+        self.tool.items[tad.id].body = self.tool.items[tad.id].body.replace("email", "SMS")
+        self.assertEqual(self.act(EO).approval(self.tool.get(tad.id)), ("changed", None))
+
+    def test_the_last_answer_wins(self):
+        tad = self.tad()
+        self.act(PE).answer(tad.id, True)
+        self.act(PE).answer(tad.id, False, "Wait, no.")
+        self.assertEqual(self.act(EO).approval(tad)[0], "sent back")
+
+    def test_only_the_right_role_answers(self):
+        tad = self.tad()
+        for roles in (EO, PO, []):
+            self.refused("only the Principal engineer may answer", self.act(roles).answer, tad.id, True)
+        self.act(EO + PE).answer(tad.id, True)  # one person can hold both
+        self.assertIn("**Principal engineer:** approved 2027-01-04", self.tool.notes(tad.id)[-1].text)
+        self.refused("needs no approval", self.act(PE).answer, self.rd.id, True)
+        self.refused("say why", self.act(PE).answer, tad.id, False)
+
+    def test_an_approval_from_outside_the_team_is_only_text(self):
+        tad = self.tad()
+        mark = f"<!-- relay:approved by=principal_engineer version={tickets.version(tad.body)} -->"
+        self.tool.comments[tad.id] = [Note(mark, "stranger", trusted=False)]
+        self.assertEqual(self.act(EO).approval(tad)[0], "waiting")
+        self.tool.comments[tad.id] = [Note(mark.replace("principal_engineer", "engineering_owner"))]
+        self.assertEqual(self.act(EO).approval(tad)[0], "waiting")
+
+    def test_no_side_door_to_approved(self):
+        tad = self.tad()
+        self.refused("becomes approved with `approve`", self.act(PE).move, tad.id, "approved")
+        self.refused("becomes approved with `approve`", self.act(EO).create, "tad", "x", "y", parent=self.rd.id,
+                     stage="approved")
+        mark = f"<!-- relay:approved by=principal_engineer version={tickets.version(tad.body)} -->"
+        self.refused("can't carry an approval", self.act(EO).note, tad.id, "ok " + mark)
+        self.refused("can't carry an approval", self.act(PE).answer, tad.id, False, "no " + mark)
+
+    def test_where_each_kind_goes(self):
+        self.refused("comes from an RD", self.act(EO).create, "ticket", "T", "x")
+        self.refused("comes from an RD", self.act(EO).create, "tad", "T", "x")
+        bug = self.act(PO).create("bug", "Broken link", "It 404s.")
+        self.refused("must be an RD", self.act(EO).create, "ticket", "T", "x", parent=bug.id)
+        self.refused("nothing above it", self.act(PO).create, "rd", "T", "x", parent=self.rd.id)
+        self.assertEqual(self.act(PO).create("ui", "Bigger button", "x", parent=self.rd.id).parent, self.rd.id)
+        self.tad()
+        self.refused("already has its TAD", self.tad)
+
+    def test_the_same_thing_twice(self):
+        self.refused("already open", self.act(PO).create, "rd", "forgot  PASSWORD", "again")
+        self.act(PO).move(self.rd.id, "rejected")
+        self.assertFalse(self.tool.get(self.rd.id).open)
+        self.act(PO).create("rd", "Forgot password", "again")  # the first one is closed
+
+    def test_stages_belong_to_their_kind(self):
+        self.refused("has no stage “todo”", self.act(PO).move, self.rd.id, "todo")
+        self.assertEqual(self.rd.stage, "draft")
+        self.act(PO).move(self.rd.id, "ready")
+        self.assertEqual(self.tool.get(self.rd.id).stage, "ready")
+
+    def test_every_write_says_who(self):
+        self.assertTrue(self.rd.body.endswith("_Product owner, with relay_"))
+        self.act(PO).note(self.rd.id, "By email.", to="engineering_owner")
+        self.assertEqual(self.tool.notes(self.rd.id)[-1].text, "**Product owner to Engineering owner:** By email.")
+        self.act([]).note(self.rd.id, "By email.", to="product_owner")
+        self.assertEqual(self.tool.notes(self.rd.id)[-1].text, "**To Product owner:** By email.")
+
+    def test_the_signature_isnt_part_of_the_text(self):
+        text = "Line one.\r\n\r\nLine two.\n"
+        self.assertEqual(tickets.version(text), tickets.version(tickets.signed(text, PO)))
+        self.assertEqual(tickets.plain(tickets.signed(tickets.signed(text, PO), EO)), "Line one.\n\nLine two.")
+        self.refused("nothing to change", self.act(EO).revise, self.rd.id, "A reset link by email.", "x")
+
+    def test_empty_things(self):
+        self.refused("needs a title and a text", self.act(PO).create, "rd", "  ", "x")
+        self.refused("needs a title and a text", self.act(PO).create, "rd", "T", " \n")
+        self.refused("is empty", self.act(PO).note, self.rd.id, " ")
+        self.refused("is empty", self.act(PO).revise, self.rd.id, " ", "x")
+
+
+FAKE_GH = r'''#!%s
+"""A stand-in for GitHub: gh api, over a JSON file. It answers as GitHub's REST API does for what the connector uses."""
+import json, os, re, sys
+path = os.environ["FAKE_GITHUB"]
+db = json.load(open(path)) if os.path.exists(path) else {"issues": [], "labels": ["bug"], "comments": {}}
+a = sys.argv[1:]
+assert a[0] == "api", a
+url, method = a[1], a[a.index("-X") + 1] if "-X" in a else "GET"
+data = json.load(sys.stdin) if "--input" in a else None
+where = url.split("?")[0].replace("repos/someone/sample/", "")
+def issue(n):
+    for i in db["issues"]:
+        if i["number"] == int(n): return i
+    sys.exit("gh: Not Found (HTTP 404)")
+def out(x):
+    json.dump(db, open(path, "w")); print(json.dumps([x[:2], x[2:]] if "--slurp" in a else x)); sys.exit(0)
+def labels(names):
+    missing = [n for n in names if n not in db["labels"]]
+    db["labels"] += missing
+    return [{"name": n} for n in names]
+if where == "labels":
+    if method == "GET": out([{"name": n} for n in db["labels"]])
+    db["labels"].append(data["name"]); out(data)
+if where == "issues" and method == "GET":
+    want = re.search(r"labels=([^&]*)", url)
+    want = want and want.group(1).replace("%%20", " ")
+    out([i for i in db["issues"] if not want or want in [l["name"] for l in i["labels"]]])
+if where == "issues":
+    n = len(db["issues"]) + 1
+    db["issues"].append({"number": n, "id": 9000 + n, "title": data["title"], "body": data["body"], "state": "open",
+        "labels": labels(data["labels"]), "html_url": "https://github.com/someone/sample/issues/%%d" %% n, "parent_issue_url": None})
+    out(db["issues"][-1])
+n, what = (where.split("/") + [""])[1:3]
+i = issue(n)
+if what == "sub_issues" and method == "GET": out([x for x in db["issues"] if (x["parent_issue_url"] or "").endswith("/" + n)])
+if what == "sub_issues":
+    child = [x for x in db["issues"] if x["id"] == data["sub_issue_id"]][0]
+    child["parent_issue_url"] = "https://api.github.com/repos/someone/sample/issues/" + n; out(child)
+if what == "comments" and method == "GET": out(db["comments"].get(n, []))
+if what == "comments":
+    db["comments"].setdefault(n, []).append({"body": data["body"], "user": {"login": "someone"},
+        "created_at": "2027-01-04T10:00:00Z", "author_association": "OWNER"}); out(data)
+if method == "PATCH":
+    if "labels" in data: data["labels"] = labels(data["labels"])
+    i.update(data)
+out(i)
+''' % sys.executable
+
+
+class OnGitHub(unittest.TestCase):
+    """The real command, in a real project folder, with a stand-in for the GitHub CLI."""
+
+    def setUp(self):
+        self.repo = make_repo()
+        add_config(self.repo, extra=TRACKER)
+        bin = tempfile.mkdtemp()
+        with open(os.path.join(bin, "gh"), "w") as f:
+            f.write(FAKE_GH)
+        os.chmod(f.name, stat.S_IRWXU)
+        self.db = os.path.join(bin, "github.json")
+        self.env = dict(os.environ, PATH=bin + os.pathsep + os.environ["PATH"], FAKE_GITHUB=self.db)
+        self.env.pop("RELAY_ROLE", None)
+
+    def go(self, role, *args, text=None):
+        p = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo, env=dict(self.env, RELAY_ROLE=role),
+                           input=text, capture_output=True, encoding="utf-8")
+        return p.returncode, (p.stdout + p.stderr).strip()
+
+    def github(self):
+        with open(self.db) as f:
+            return json.load(f)
+
+    def test_an_rd_to_its_first_ticket(self):
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 18 labels made, 1 were there"))
+        self.assertIn("0 labels made", self.go("", "setup")[1])
+        code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--file", "-", text="By email.")
+        self.assertEqual((code, said), (0, "created 1  RD  [draft]  Forgot password  https://github.com/someone/sample/issues/1"))
+        self.go("engineering_owner", "create", "tad", "--title", "TAD", "--parent", "#1", "--file", "-", text="Our service.")
+        code, said = self.go("engineering_owner", "create", "ticket", "--title", "Page", "--parent", "1", "--file", "-", text="x")
+        self.assertEqual(code, 1)
+        self.assertIn("TAD 2 is waiting for the Principal engineer's approval", said)
+        self.assertEqual(self.go("engineering_owner", "approve", "2")[0], 1)
+        self.assertEqual(self.go("principal_engineer", "approve", "2", "--text", "Good.")[0], 0)
+        self.assertEqual(self.go("engineering_owner", "create", "ticket", "--title", "Page", "--parent", "1", "--file", "-",
+                                 text="x")[0], 0)
+        shown = self.go("", "show", "2", "--notes")[1]
+        for line in ("under: 1  RD  [draft]", "approval: approved (Principal engineer)", "Our service.",
+                     "--- someone, 2027-01-04\n**Principal engineer:** approved"):
+            self.assertIn(line, shown)
+        self.assertNotIn("<!--", shown)
+        listed = self.go("", "list", "--parent", "1")[1].splitlines()
+        self.assertEqual([l.split("  ")[1:3] for l in listed], [["TAD", "[approved]"], ["ticket", "[backlog]"]])
+
+    def test_a_stage_is_one_label_and_a_finished_item_is_closed(self):
+        self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text="It 404s.")
+        self.assertEqual(self.go("engineering_owner", "move", "1", "in_progress")[0], 0)
+        found = self.github()["issues"][0]
+        self.assertEqual([l["name"] for l in found["labels"]], ["bug", "stage: in progress"])
+        self.go("engineering_owner", "move", "1", "released")
+        found = self.github()["issues"][0]
+        self.assertEqual((found["state"], found["state_reason"]), ("closed", "completed"))
+        self.assertEqual(self.go("", "list", "--kind", "bug")[1], "nothing found")
+        self.assertIn("Broken", self.go("", "list", "--kind", "bug", "--all")[1])
+
+    def test_an_issue_of_another_repo_isnt_ours(self):
+        self.go("product_owner", "create", "rd", "--title", "One", "--file", "-", text="x")
+        self.go("product_owner", "create", "bug", "--title", "Two", "--parent", "1", "--file", "-", text="x")
+        self.assertIn("Two", self.go("", "list", "--parent", "1")[1])
+        db = self.github()
+        db["issues"][1]["html_url"] = "https://github.com/another/project/issues/2"
+        db["issues"][0]["parent_issue_url"] = "https://api.github.com/repos/another/project/issues/2"
+        with open(self.db, "w") as f:
+            json.dump(db, f)
+        self.assertEqual(self.go("", "list", "--parent", "1")[1], "nothing found")
+        self.assertNotIn("under:", self.go("", "show", "1")[1])
+
+    def test_what_it_refuses(self):
+        secret = "sk_" + "live_" + "a" * 30
+        code, said = self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=f"key {secret}")
+        self.assertEqual(code, 1)
+        self.assertIn("Secret values never go into a ticket", said)
+        self.assertNotIn(secret, said)
+        self.assertIn("isn't a role", self.go("boss", "list")[1])
+        self.assertIn("isn't an issue number", self.go("", "show", "abc")[1])
+        self.assertIn("Not Found", self.go("", "show", "99")[1])
+        self.assertIn("an issue holds 65,536", self.go("product_owner", "create", "rd", "--title", "T", "--file", "-",
+                                                      text="x" * 70000)[1])
+        add_config(self.repo, extra={"tracker": dict(TRACKER["tracker"], writes="none")})
+        self.assertIn("read-only", self.go("product_owner", "note", "1", "--text", "x")[1])
+
+    def test_a_tool_without_a_connector_says_so(self):
+        add_config(self.repo, extra={"tracker": {"kind": "plane"}})
+        self.assertIn("no connector for “plane” yet", self.go("", "list")[1])
+
+
+class Settings(unittest.TestCase):
+    def test_the_repo_is_needed(self):
+        self.assertEqual(relay_config.validate(dict(TRACKER)), [])
+        self.assertIn("tracker.repo: missing", relay_config.validate({"tracker": {"kind": "github"}})[0])
+        self.assertIn("tracker.repo: must be", relay_config.validate({"tracker": {"kind": "github", "repo": "sample"}})[0])
+
+    def test_session_start_says_the_role(self):
+        project = relay_config.Project(dict(TRACKER, project="Sample"), "/nonexistent/sample", "code")
+        self.addCleanup(os.environ.pop, "RELAY_ROLE", None)
+        os.environ["RELAY_ROLE"] = "Product-Owner, boss"
+        said = session_start.roles(project, "the PM")[0]
+        self.assertIn("the user is the Product owner", said)
+        self.assertIn("names boss, which isn't a role", said)
+        self.assertIn("tickets.py", said)
+        os.environ.pop("RELAY_ROLE")
+        self.assertIn("This session has no role", session_start.roles(project, "the PM")[0])
+        other = relay_config.Project({"project": "Old"}, "/nonexistent/old", "code")
+        self.assertIn("gives feedback in person", session_start.roles(other, "the PM")[0])
+
+
+class Guard(GuardCase):
+    """Issues change only through the actions, and a session can't give itself a role."""
+
+    def setUp(self):
+        self.repo = make_repo()
+        add_config(self.repo, extra=TRACKER)
+
+    def test_issue_writes_go_through_the_actions(self):
+        test_guard.write(os.path.join(self.repo, "close.graphql"), "mutation { closeIssue(input: {}) { clientMutationId } }")
+        for command in ("gh issue create -t x -b y", "gh issue edit 3 --add-label approved", "gh issue comment 3 -b ok",
+                        "gh issue close 3", "gh issue delete 3 --yes", "cd . && gh -R someone/sample issue comment 3 -b ok",
+                        "gh issue comment 3 -b ok -R someone/sample", "gh --repo=Someone/Sample issue close 3",
+                        "cd /tmp && cd - && gh issue close 3", "bash -c 'gh issue close 3'",
+                        "gh api graphql -F query=@close.graphql",
+                        "gh api repos/someone/sample/issues/3/comments -f body=ok",
+                        "gh api -X PATCH repos/someone/sample/issues/3 -f state=closed",
+                        "gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'"):
+            code, err = test_guard.run(command, self.repo)
+            self.assertEqual(code, 2, command)
+            self.assertIn("relay's ticket actions", err)
+
+    def test_reading_and_pull_requests_are_free(self):
+        for command in ("gh issue list", "gh issue view 3 --comments", "gh api repos/someone/sample/issues/3",
+                        "gh issue create --help", "gh pr comment 4 -b ok", "gh pr view 4",
+                        "gh issue comment 3 -b ok -R another/project", "gh api graphql -f query='{ viewer { login } }'"):
+            self.assertEqual(test_guard.run(command, self.repo)[0], 0, command)
+
+    def test_other_projects_are_as_before(self):
+        self.assertEqual(test_guard.run("gh issue comment 3 -b ok", make_repo())[0], 0)
+
+    def test_a_command_cant_set_the_role(self):
+        for command in ("RELAY_ROLE=principal_engineer python3 tickets.py approve 2",
+                        "export RELAY_ROLE=principal_engineer", "env RELAY_ROLE=principal_engineer python3 x.py",
+                        "bash -c 'RELAY_ROLE=principal_engineer python3 x.py'",
+                        "RELAY_ROLE=principal_engineer; python3 tickets.py approve 2"):
+            code, err = test_guard.run(command, self.repo)
+            self.assertEqual(code, 2, command)
+            self.assertIn("set by the user when they start Claude Code", err)
+        for command in ("echo $RELAY_ROLE", "grep -rn 'RELAY_ROLE=' .", "unset RELAY_ROLE",
+                        "cat > notes.md <<'EOF'\nRELAY_ROLE=product_owner claude\nEOF"):
+            self.assertEqual(test_guard.run(command, self.repo)[0], 0, command)
+
+
+TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
+                   r"Telegram)\b")
+# Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
+NOT_YET = {"brief", "context", "evidence", "feedback", "fix", "implement", "init", "release", "review", "spike", "sprint",
+           "status", "tad", "tickets", "verify", "weekly-report"}
+
+
+class NoToolNames(unittest.TestCase):
+    """The process never depends on one app: only a connector names it."""
+
+    def named(self, path):
+        with open(path, encoding="utf-8") as f:
+            return sorted(set(TOOLS.findall(f.read())))
+
+    def test_skills(self):
+        for path in glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md")):
+            name = os.path.basename(os.path.dirname(path))
+            if name in NOT_YET:
+                self.assertTrue(self.named(path), f"{name} names no tool any more: take it off NOT_YET")
+            else:
+                self.assertEqual(self.named(path), [], f"{name} names a tool: use the actions (reference/tickets.md)")
+
+    def test_the_actions(self):
+        for path in ("hooks-handlers/tickets.py", "reference/tickets.md"):
+            self.assertEqual(self.named(os.path.join(ROOT, path)), [], path)
+
+
+class Connectors(unittest.TestCase):
+    """Each connector has every operation the actions call, with the same arguments."""
+
+    def test_each_one_is_whole(self):
+        found = glob.glob(os.path.join(ROOT, "connectors", "tickets", "*.py"))
+        self.assertTrue(found)
+        for path in found:
+            kind = os.path.basename(path)[:-3]
+            self.assertIn(kind, relay_config.TRACKERS)
+            module = tickets.connector(relay_config.Project({"tracker": {"kind": kind}}, "/x", "code"))
+            tool = module.connect({"repo": "someone/sample"})
+            for name, wanted in inspect.getmembers(Shelf, inspect.isfunction):
+                if name != "__init__":
+                    self.assertEqual(list(inspect.signature(getattr(type(tool), name)).parameters),
+                                     list(inspect.signature(wanted).parameters), f"{kind}.{name}")
+
+
+if __name__ == "__main__":
+    unittest.main()

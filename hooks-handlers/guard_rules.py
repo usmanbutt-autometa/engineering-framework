@@ -2292,6 +2292,65 @@ def team_merge_block(keeper):
                  "never merges it, in any mode. Leave the PR open and tell the user it's ready.")
 
 
+ISSUE_READS = {"list", "view", "status", "develop"}
+ISSUE_MUTATION_RE = re.compile(r"\b(?:create|update|close|reopen|delete|transfer)Issue\b|\b(?:add|remove)SubIssue\b|"
+                               r"\baddComment\b|\baddLabelsToLabelable\b|\bremoveLabelsFromLabelable\b")
+ROLE_ENV = "RELAY_ROLE"
+
+
+def check_issue_write(args, session):
+    """Where the project's tickets are GitHub issues, they change only through relay's ticket actions (tickets.py),
+    which say who acted, keep approvals, and refuse a ticket whose TAD isn't approved. An issue in a repo that isn't
+    the tickets' own, named in the command, is no ticket."""
+    project = session.project(session.cwd if session.cwd != UNKNOWN else session.start)
+    if project is None or project.tracker != "github":
+        return
+    target = gh_target(args)
+    own = (project.cfg.get("tracker") or {}).get("repo")
+    if target and "$" not in target and isinstance(own, str) and repo_slug(target) != repo_slug(own):
+        return
+    words = gh_words(args)
+    writes = words[:1] == ["issue"] and len(words) > 1 and words[1] not in ISSUE_READS and not words[1].startswith("-")
+    if words[:1] == ["api"]:
+        method, endpoint, fields = gh_api_request(words[1:])
+        path = (endpoint or "").split("?", 1)[0]
+        if path.strip("/") == "graphql":
+            writes = bool(ISSUE_MUTATION_RE.search(" ".join(words) + " " + gh_api_files(words, session)))
+        else:
+            writes = method != "GET" and bool(re.search(r"/issues(?:/|$)", path))
+    if writes:
+        raise Block("this project's tickets are changed only with relay's ticket actions, hooks-handlers/tickets.py "
+                    "(create, revise, move, note, approve, send-back): they record who acted and keep approvals honest. "
+                    "Run the one you need instead (tickets.md). For a pull request, use gh pr.")
+
+
+def gh_api_files(words, session):
+    """The text of the files a gh api call sends (-F query=@q.graphql, --input body.json), as far as they can be read."""
+    texts = []
+    for i, a in enumerate(words):
+        value = words[i + 1] if i + 1 < len(words) else ""
+        name = value.split("=@", 1)[1] if a in ("-F", "--field") and "=@" in value else value if a == "--input" else ""
+        if name and name != "-" and session.cwd != UNKNOWN:
+            try:
+                with open(os.path.join(session.cwd, os.path.expanduser(name)), encoding="utf-8", errors="replace") as f:
+                    texts.append(f.read(200_000))
+            except OSError:
+                pass
+    return "\n".join(texts)
+
+
+def check_role(words, at, session):
+    """A session's role is the user's to set, when they start it: a command that set it could approve as anyone. words
+    are one step's, at its program's place among them (None: only assignments)."""
+    sets = [w for w in (words if at is None else words[:at]) if ASSIGNMENT_RE.match(w)]
+    if at is not None and os.path.basename(words[at]) in ("export", "declare", "typeset", "local", "readonly"):
+        sets += words[at + 1:]
+    if any(re.match(ROLE_ENV + r"\+?=", w) for w in sets) and \
+            session.project(session.cwd if session.cwd != UNKNOWN else session.start) is not None:
+        raise Block(f"a command can't set {ROLE_ENV}: a session's role is set by the user when they start Claude Code, so "
+                    "that an approval is really that role's. If this needs another role, leave it to them.")
+
+
 def check_team_pr(args, repo):
     """In a team's own context repo, opening a PR asks the user (it's how a change reaches the team), and merging one
     is refused: the user merges it on GitHub."""
@@ -10177,6 +10236,8 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
         at = command_position(words)
         if at is None and words and os.path.basename(words[-1]) == "env":
             at = len(words) - 1  # a bare env prints the environment
+        if ROLE_ENV in " ".join(words):
+            check_role(words, at, session)
         if at is None:
             if not header:
                 note_assignments(words, session)  # F=x: a later step's $F; f=… after a loop gives f another value
@@ -10277,6 +10338,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
         elif program == "gh":
             if help_only("gh", args):
                 return  # gh secret set --help, gh pr merge -h: only the help
+            check_issue_write(args, session)
             sub, rest, d = "gh", args, session.cwd
             cleaned = gh_words(args)
             source = option_value(cleaned, "--source", "-s") if cleaned[:2] == ["repo", "create"] else None
@@ -10647,7 +10709,7 @@ def check_command(beat):
         if not isinstance(command, str):
             return 0
         low = re.sub(r"[\"'\\]", "", command.lower())  # g"it" and \git run git too
-        if not any(w in low for w in ("git", "gh") + DEPLOY_CLIS + INSTALLERS + SECRET_FILE_HINTS + RUN_HINTS +
+        if not any(w in low for w in ("git", "gh", "relay_role") + DEPLOY_CLIS + INSTALLERS + SECRET_FILE_HINTS + RUN_HINTS +
                    ROOM_HINTS) \
                 and "$'" not in command and not REMOVAL_RE.search(low) and not WRITE_RE.search(low) \
                 and not MORE_RE.search(low) and not names_production(command, cwd) and not may_name_secret(command, cwd):
