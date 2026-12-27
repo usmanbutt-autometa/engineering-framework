@@ -274,7 +274,7 @@ def branch_rules(project):
         releases = ("releases come from git, so deploy, roll back or change a host's config only when the user asks, "
                     "from a clean commit that's on GitHub's base or release branch")
     own = repos[0][1] if project.kind == "context" and repos else project  # whose conventions the lines give
-    tracker = "Plane" if project.tracker == "plane" else "Notion"
+    tracker = project.tracker_name
     developer = project.role == "developer"
     guide = relay_config.CONVENTION_DEFAULTS
     types = own.convention("commit_types")
@@ -335,6 +335,9 @@ def roles(project, pm, ask=True):
     questions about what the PM said. A developer-role project (tracker.md) says what the user's part is instead."""
     if project.role == "developer":
         return [developer_line(project, pm)]
+    mine, wrong = relay_config.session_roles()
+    if mine or wrong or project.tracker == "github":
+        return [role_line(project, mine, wrong)]
     people = project.cfg.get("people") if isinstance(project.cfg.get("people"), dict) else {}
     me = people.get("me") if isinstance(people.get("me"), dict) else {}
     pm_entry = people.get("pm") if isinstance(people.get("pm"), dict) else {}
@@ -360,6 +363,21 @@ def roles(project, pm, ask=True):
     return lines
 
 
+def role_line(project, mine, wrong):
+    """Who this session acts for (RELAY_ROLE), and how it reaches the tickets when tickets.py does that."""
+    names = " and ".join(relay_config.SESSION_ROLES[r] for r in mine)
+    line = (f"In this session the user is the {names}: help with that role's work, and leave another role's decisions "
+            "and approvals to them." if mine else
+            "This session has no role, so it can't approve anything. The user sets one when starting Claude Code: "
+            f"RELAY_ROLE=<role> claude, with {', '.join(relay_config.SESSION_ROLES)}.")
+    if wrong:
+        line += f" RELAY_ROLE also names {', '.join(wrong)}, which isn't a role: tell the user."
+    if project.tracker == "github":
+        line += (f" RDs, TADs and tickets are read and changed only with {os.path.join(PLUGIN_ROOT, 'hooks-handlers', 'tickets.py')}, "
+                 f"as {os.path.join(PLUGIN_ROOT, 'reference', 'tickets.md')} says.")
+    return line
+
+
 NOTES_CHARS = 2500  # of a shared context repo's .relay/NOW.md, given at session start
 
 
@@ -382,7 +400,7 @@ def own_notes(project):
 
 def developer_line(project, pm):
     """What a developer-role project means for this session (tracker.md, "The developer role")."""
-    tracker = "Plane" if project.tracker == "plane" else "Notion"
+    tracker = project.tracker_name
     handoff = project.cfg.get("handoff") if isinstance(project.cfg.get("handoff"), dict) else {}
     channel = handoff.get("channel") if isinstance(handoff.get("channel"), str) and handoff["channel"].strip() else None
     to = handoff.get("to") if isinstance(handoff.get("to"), str) and handoff["to"].strip() else pm

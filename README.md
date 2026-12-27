@@ -410,10 +410,12 @@ reference/                   shared knowledge the skills read, split by topic so
   context-check.md           /relay:context check's findings
   guard.md                   how the hooks apply the rules; no skill needs to load it
   notion.md                  how to read and write the Delivery databases
+  tickets.md                 the ticket actions: RDs, TADs and tickets in any app, roles, approval, adding an app
   tracker.md                 a project whose tickets aren't in Notion (Plane), the developer role, the handoff note
   screens.md                 comparing pages with their designs: sizes, languages, references, reading the results
   config.md                  .claude/relay.json schema, with a worked example
   context-repo.md            the context repo: layout, one-home rule, formats
+connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
 hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash; its rules are in guard_rules.py), secret_guard.py (Read,
@@ -425,7 +427,8 @@ hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash;
                              each prompt, and the user's room: prompts), room_events.py (PostToolUse and
                              PostToolUseFailure for Bash: posts what the guard noted once a command succeeds),
                              and lane.py, which the skills run to add, claim, list and release lanes, to name
-                             this session (lane.py name <name>), and for the room (room, stage, hold, who)
+                             this session (lane.py name <name>), and for the room (room, stage, hold, who);
+                             and tickets.py, the ticket actions, whatever app keeps the tickets
 tests/test_guard.py          guard tests
 tests/test_session_start.py  session-start tests
 tests/test_lanes.py          lane.py tests
@@ -434,6 +437,7 @@ tests/test_writes.py         the guard's 0.15.2 rules: script writes, main check
 tests/test_messages.py       the roster and the message check
 tests/test_stop.py           the turn-end note
 tests/test_sound.py          the sounds and banners when a session needs you, is done or stops on an error
+tests/test_tickets.py        the ticket actions and their connectors, and that no skill names an app
 tests/test_developer.py      a developer-role project: Plane read-only, its conventions, guardrails, a shared context repo
 tests/test_room.py           the project room: its log, delivery, mentions, holds and its hooks
 tests/test_room_guard.py     the guard's part in the room: noted events, holds, posting as someone else
