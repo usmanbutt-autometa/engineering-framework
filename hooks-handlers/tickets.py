@@ -6,7 +6,8 @@ by tracker.kind in the project's config (reference/tickets.md says how to add on
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   setup                              get the tool ready (once per project; safe to run again)
   create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]
-      kinds: rd, tad (one under its RD), ticket (under an RD whose TAD is approved), bug, ui (each may have no parent).
+      kinds: rd, tad (one under its RD), ticket (under an RD whose TAD is approved), bug, ui (each may have no parent),
+      release (titled with its version)
       Refused when the same thing is already open under that parent
   show <id> [--notes]                one item: its stage, its parent and what's under it, its approval, its text
   list [--kind <k>] [--stage <s>] [--parent <id>] [--all]
@@ -22,6 +23,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   approve <id> --version <v> [--text <t>]
       only a role that may (APPROVERS), and only the version that was read: `show` gives it
   send-back <id> --text <t>          the other answer to a request for approval
+Moving a release to released takes everything in it along, and so does rolled_back: nothing is released by itself.
 <f> is a file, or - for standard input. Exit 1 means it was refused or failed, with the reason on standard error.
 
 Who acts is the session's own role, RELAY_ROLE, set when the session is started (one or more of ROLES, with commas):
@@ -50,24 +52,31 @@ STAGES = {
     "rd": ("draft", "ready", "in_development", "released", "on_hold", "rejected"),
     "tad": ("draft", "in_review", "approved"),
     "ticket": WORK, "bug": WORK, "ui": WORK,
+    "release": ("draft", "in_review", "approved", "released", "rolled_back", "cancelled"),
 }
-DONE = ("released", "cancelled", "rejected")  # an item in one of these is closed
-KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change"}
-APPROVERS = {"tad": ("principal_engineer",)}  # who may approve each kind that needs it
-WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner"}  # who alone writes a kind
+DONE = ("released", "cancelled", "rejected", "rolled_back")  # an item in one of these is closed
+KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change", "release": "release"}
+# Whose approval each kind needs that needs one: every role here, each for itself.
+APPROVERS = {"tad": ("principal_engineer",), "release": ("product_owner", "engineering_owner")}
+WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner",
+           "release": "engineering_owner"}  # who alone writes a kind
 # Which roles move a kind to a stage; one that isn't here, anyone does.
 _WORK_ROLES = {"in_progress": ("engineering_owner",), "in_review": ("engineering_owner",),
                "staging": ("engineering_owner",), "ready_for_release": ("product_owner",)}
 STAGE_ROLES = {"rd": dict.fromkeys(("draft", "ready", "on_hold", "rejected"), ("product_owner",)),
                "tad": dict.fromkeys(("draft", "in_review"), ("engineering_owner",)),
+               "release": dict.fromkeys(("draft", "in_review", "released", "rolled_back", "cancelled"), ("engineering_owner",)),
                "ticket": _WORK_ROLES, "bug": _WORK_ROLES, "ui": _WORK_ROLES}
-FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review")}  # where a new one may start; work: backlog or todo
+FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review"), "release": ("draft", "in_review")}  # where a new one may start; work: backlog or todo
 # Where a ticket, bug or UI change goes from each stage. Only `start` takes one from backlog or todo to in_progress, so
 # one that a test sends back goes to todo: its lane is gone, and what's to change needs a plan of its own.
 NEXT = {"backlog": ("todo", "cancelled"), "todo": ("backlog", "cancelled"),
         "in_progress": ("in_review", "todo", "cancelled"), "in_review": ("staging", "in_progress", "cancelled"),
-        "staging": ("ready_for_release", "todo"), "ready_for_release": ("released", "todo"),
-        "released": ("ready_for_release",), "cancelled": ("backlog", "todo")}
+        "staging": ("ready_for_release", "todo"), "ready_for_release": ("todo",), "released": (),
+        "cancelled": ("backlog", "todo")}
+VERSION_RE = re.compile(r"(?:[a-z0-9][a-z0-9._-]*/)?v\d+\.\d+\.\d+")  # a release's title, and its tag
+COMMIT_RE = re.compile(r"^\*\*Commit:\*\*\s*([0-9a-f]{40})\s*$", re.M)
+IN_RELEASE_RE = re.compile(r"^\s*[-*]\s+#?([\w-]+):", re.M)  # a line of "What's in it"
 BUILDABLE = ("ready", "in_development")  # an RD's stages while a TAD and tickets may be made for it
 TEMPLATES = os.path.join(HERE, "..", "templates")  # <kind>.md: its ## headings are what one needs
 COVERS_RE = re.compile(r"^\*\*Covers:\*\*[ \t]*(\S.*)$", re.M)  # a ticket's first line
@@ -77,6 +86,10 @@ MARK_RE = re.compile(r"<!-- relay:(approved|sent-back) by=([a-z_]+) version=([0-
 
 class Refused(Exception):
     """An action that isn't allowed, or that failed: its text says what to do instead."""
+
+
+class Unreachable(Refused):
+    """The app didn't answer, so nothing is known: not the same as a no."""
 
 
 class Item:
@@ -168,10 +181,20 @@ def missing(kind, body, rd_body=None):
             out.append("it doesn't say which requirements it covers (**Covers:** R1, R2)")
         else:
             out += [f"{n} isn't one of the RD's requirements" for n in sorted(named(covers.group(1)) - {w[0] for w in wanted})]
+    elif kind == "release":
+        if not COMMIT_RE.search(plain(body)):
+            out.append("it doesn't name the commit that ships, by its full 40-character ID (**Commit:** \u2026)")
+        if said.get("What's in it") and not in_release(body):
+            out.append("\u201cWhat's in it\u201d names nothing (- 14: \u2026)")
     for question in re.findall(r"^\s*[-*] \[ \] *(.+)", said.get("Open questions", ""), re.M):
         if kind != "rd" or not question.lower().startswith("engineering owner:"):  # those are answered by the TAD
             out.append(f"a question is still open: {question.strip()}")
     return out
+
+
+def in_release(body):
+    """The ids of what a release's text says is in it, in order."""
+    return list(dict.fromkeys(IN_RELEASE_RE.findall(sections(body).get("What's in it", ""))))
 
 
 def uncovered(rd, children):
@@ -205,21 +228,30 @@ class Tickets:
         return version(item.body), version(rd.body) if rd else "none"
 
     def approval(self, item):
-        """(state, who) for an item that needs approval: "approved", "sent back", "changed" (approved, then its text
-        changed), "rd changed" (approved, then its RD's did) or "waiting"; (None, None) for a kind that needs none. Only
-        the team's own notes count, and the last answer to the texts as they are now wins."""
+        """(state, who) for an item that needs approval: "approved" and "sent back", by whom; "changed" (approved, then its
+        text changed), "rd changed" (approved, then its RD's did) and "waiting", for whom; (None, None) for a kind that
+        needs none. Only the team's own notes count, and each role's last answer to the texts as they are now."""
         if item.kind not in APPROVERS:
             return None, None
-        now, answer, earlier = self.versions(item), None, None
+        now, answers, earlier = self.versions(item), {}, None
         for note in self.tool.notes(item.id):
             m = MARK_RE.search(note.text) if note.trusted else None
             if not m or m.group(2) not in APPROVERS[item.kind]:
                 continue
             if m.groups()[2:] == now:
-                answer = "approved" if m.group(1) == "approved" else "sent back", ROLES[m.group(2)]
+                answers[m.group(2)] = m.group(1)
             elif m.group(1) == "approved":
                 earlier = "rd changed" if m.group(3) == now[0] else "changed"
-        return answer or (earlier or "waiting", None)
+
+        def names(roles):
+            return " and ".join(ROLES[r] for r in roles)
+        against = [r for r in APPROVERS[item.kind] if answers.get(r) == "sent-back"]
+        left = [r for r in APPROVERS[item.kind] if r not in answers]
+        if against:
+            return "sent back", names(against)
+        if left:
+            return earlier or "waiting", names(left)
+        return "approved", names(APPROVERS[item.kind])
 
     def need_role(self, may, doing):
         """Refuse what only some roles (may; none when anyone may) do."""
@@ -269,11 +301,48 @@ class Tickets:
                 raise Refused(f"{above} already has its TAD, {old.id} ({old.url}): revise that one")
         if kind == "ticket":
             self.need_approved_tad(above)
+        if kind == "release":
+            if not VERSION_RE.fullmatch(title):
+                raise Refused(f"a release's title is its version, such as v1.2.0, not \u201c{title}\u201d")
+            gone = next((i for i in beside if i.title == title and i.stage != "cancelled"), None)
+            if gone:
+                raise Refused(f"{gone} is there already, at {gone.stage}: {gone.url}")
+            if stage != "draft":
+                self.need_passed(body)
         self.need_complete(kind, body, stage, above)
         same = next((i for i in beside if i.open and i.kind == kind and i.title.casefold() == title.casefold()), None)
         if same:
             raise Refused(f"{same} is already open: {same.url}")
         return self.tool.create(kind, title, signed(body, self.roles), stage, above and above.id)
+
+    def need_passed(self, body):
+        """Refuse a release that holds something the product owner hasn't passed."""
+        there = {i.id: i for i in self.tool.find()}
+        wrong = [f"{there[n]} is at {there[n].stage}" if n in there else f"there's no {n}" for n in in_release(body)
+                 if n not in there or there[n].stage != "ready_for_release"]
+        if wrong:
+            raise Refused("a release holds only what the product owner has passed (ready_for_release): " + "; ".join(wrong))
+
+    def need_released(self, title, commit=None, same=None):
+        """The approved release with this version, or Refused: every owner has approved it as it is now, all that's in it
+        is still passed, and commit (when given) is the one it names, or same(its commit, commit) says it holds the same."""
+        release = next((i for i in self.tool.find("release") if i.title == title and i.stage != "cancelled"), None)
+        if release is None:
+            raise Refused(f"there's no release {title}: both owners approve one before it goes out (create release)")
+        self.need_approved_release(release)
+        planned = COMMIT_RE.search(plain(release.body)).group(1)
+        if commit and commit != planned and not (same and same(planned, commit)):
+            raise Refused(f"{release} was approved for commit {planned[:7]}, and this is {commit[:7]}")
+        return release
+
+    def need_approved_release(self, release):
+        self.need_complete("release", release.body, "approved")
+        state, who = self.approval(release)
+        if state != "approved":
+            raise Refused(f"{release} isn't approved by both owners: " + {
+                "waiting": f"it waits for the {who}", "sent back": f"the {who} sent it back",
+                "changed": f"it changed after it was approved, so the {who} has to look again"}[state] + f" ({release.url})")
+        self.need_passed(release.body)
 
     def need_approved_tad(self, rd, blocked="no tickets yet"):
         tad = self.tad_of(rd)
@@ -334,11 +403,15 @@ class Tickets:
             if stage == "in_progress" and item.stage in ("backlog", "todo"):
                 raise Refused(f"{item} is started with `start` and the coding plan that was approved")
             if stage not in NEXT[item.stage]:
-                raise Refused(f"{item} is at {item.stage}, and goes from there to {' or '.join(NEXT[item.stage])}")
+                if stage == "released":
+                    raise Refused(f"{item} goes out with a release: it's released when the release it's in is")
+                raise Refused(f"{item} is at {item.stage}, and goes from there to {' or '.join(NEXT[item.stage]) or 'nowhere'}")
             if (item.stage == "staging" or item.stage == "ready_for_release" and stage == "todo") and not text.strip():
                 raise Refused("say what was tried and what was seen, with --text: that's the record of the test")
         if (item.kind, stage) in (("rd", "ready"), ("tad", "in_review")):
             self.need_complete(item.kind, item.body, stage, self.above(item))
+        if item.kind == "release":
+            self.move_release(item, stage, text)
         if text.strip():
             self.note(item.id, text, to)
         self.tool.update(item.id, stage=stage)
@@ -348,6 +421,38 @@ class Tickets:
                 self.tool.update(tad.id, open=stage not in DONE)
         return item
 
+    def move_release(self, release, stage, text):
+        """What has to hold before a release moves, and what moves with it: everything in it, and each RD that's then
+        finished, or no longer is."""
+        allowed = {"draft": ("in_review", "cancelled"), "in_review": ("draft", "cancelled"),
+                   "approved": ("draft", "released", "cancelled"), "released": ("rolled_back",)}.get(release.stage, ())
+        if stage not in allowed:
+            raise Refused(f"{release} is at {release.stage}" + (f", and goes from there to {' or '.join(allowed)}" if allowed
+                                                               else ", and stays there: a new release takes its place"))
+        if stage == "in_review":
+            self.need_complete("release", release.body, stage)
+            self.need_passed(release.body)
+        if stage not in ("released", "rolled_back"):
+            return
+        if not text.strip():
+            raise Refused("say what was checked where it runs, with --text" if stage == "released" else
+                          "say what went wrong and what runs now, with --text")
+        if stage == "released":
+            self.need_approved_release(release)
+        there, to = {i.id: i for i in self.tool.find()}, "released" if stage == "released" else "ready_for_release"
+        moved = [there[n] for n in in_release(release.body) if n in there and there[n].stage != to]
+        for item in moved:
+            self.tool.note(item.id, self.says(f"{stage.replace('_', ' ')} {self.today} with {release.title}"))
+            self.tool.update(item.id, stage=to)
+        for id in dict.fromkeys(i.parent for i in moved if i.parent):
+            rd, under = there.get(id), [i for i in self.tool.children(id) if i.kind != "tad"]
+            done = all(i.stage in ("released", "cancelled") for i in under)
+            if rd and rd.kind == "rd" and done != (rd.stage == "released"):
+                self.tool.update(rd.id, stage="released" if done else "in_development")
+                tad = self.tad_of(rd)
+                if tad:
+                    self.tool.update(tad.id, open=not done)
+
     def revise(self, id, body, why, to=None):
         item = self.tool.get(id)
         self.need_writer(item.kind, f"changes {item}")
@@ -355,6 +460,8 @@ class Tickets:
             raise Refused("the new text is empty")
         if version(body) == version(item.body):
             raise Refused(f"that's already the text of {item}: nothing to change")
+        if item.kind == "release" and item.stage in DONE:
+            raise Refused(f"{item} is {item.stage.replace('_', ' ')}: what went out isn't rewritten")
         self.need_complete(item.kind, body, item.stage, self.above(item))
         # An approved text that changes needs approving again, and so does the TAD of an RD that changes.
         tad = self.tad_of(item) if item.kind == "rd" else item
@@ -380,25 +487,31 @@ class Tickets:
         may = APPROVERS.get(item.kind)
         if not may:
             raise Refused(f"{item} needs no approval")
-        role = next((r for r in may if r in self.roles), None)
-        if role is None:
+        mine_to_answer = [r for r in may if r in self.roles]
+        if not mine_to_answer:
             mine = " and ".join(ROLES[r] for r in self.roles) or "none"
-            raise Refused(f"only the {' or '.join(ROLES[r] for r in may)} may answer for {item}. This session's role: "
+            raise Refused(f"only the {' and the '.join(ROLES[r] for r in may)} may answer for {item}. This session's role: "
                           f"{mine}. A role is set when the session is started, so leave this to them")
         if not approved and not text.strip():
             raise Refused("say why it's sent back, with --text")
+        if item.kind == "release" and item.stage not in ("in_review", "approved"):
+            raise Refused(f"{item} is at {item.stage}, so there's nothing to answer")
         own, rd = self.versions(item)
         if approved and seen != f"{own}.{rd}":
             raise Refused(f"{item} or its RD has changed since that version: read it again with `show {item.id}`, and approve "
                           "the version it gives")
         if approved:
             self.need_complete(item.kind, item.body, "approved", self.above(item))
+            if item.kind == "release":
+                self.need_passed(item.body)
         word = "approved" if approved else "sent-back"
         said = f"{'approved' if approved else 'sent back'} {self.today}" + (f": {text.strip()}" if text.strip() else "")
         if MARK_RE.search(text):
             raise Refused("the text can't carry an approval of its own")
-        self.tool.note(item.id, f"{self.says(said, role=role)}\n\n<!-- relay:{word} by={role} version={own} rd={rd} -->")
-        self.tool.update(item.id, stage="approved" if approved else "draft")
+        for role in mine_to_answer:  # one person who holds two of the roles answers for both
+            self.tool.note(item.id, f"{self.says(said, role=role)}\n\n<!-- relay:{word} by={role} version={own} rd={rd} -->")
+        if not approved or self.approval(item)[0] == "approved":
+            self.tool.update(item.id, stage="approved" if approved else "draft")
         return item
 
 
@@ -515,9 +628,16 @@ def run(args, tickets, out=print):
                                 "rd changed": "none now: its RD changed after it was approved"}.get(state, state)
                 + (f" ({who})" if who else ""))
             out("version: " + ".".join(tickets.versions(item)))
-        if item.kind in ("rd", "tad") and item.stage in ("draft", "in_review"):
+        if item.kind in ("rd", "tad", "release") and item.stage in ("draft", "in_review"):
             for reason in missing(item.kind, item.body, above and above.body):
                 out(f"still needs: {reason}")
+        if item.kind == "release" and item.stage not in DONE:
+            there = [i for i in tool.find() if STAGES[i.kind] == WORK]
+            for i in there:
+                if i.id in in_release(item.body) and i.stage != "ready_for_release":
+                    out(f"not passed: {line(i)}")
+                elif i.id not in in_release(item.body) and i.stage == "ready_for_release":
+                    out(f"passed, but not in it: {line(i)}")
         if STAGES[item.kind] == WORK and item.stage in ("backlog", "todo"):
             try:
                 tickets.need_startable(item)
@@ -565,7 +685,8 @@ def run(args, tickets, out=print):
     else:
         no_secrets(args.text)
         item = tickets.answer(args.id, act == "approve", args.text, getattr(args, "version", None))
-        out(f"{'approved' if act == 'approve' else 'sent back'} {item}")
+        state, who = tickets.approval(item)
+        out(f"{'approved' if act == 'approve' else 'sent back'} {item}" + (f"; it still waits for the {who}" if state == "waiting" else ""))
 
 
 def main(argv=None):

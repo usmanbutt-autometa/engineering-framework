@@ -13,15 +13,15 @@ Each code repo has a `release_model` in `.claude/relay.json` (see config.md). He
 | Long-lived branches | `staging` and `main` | `main` only |
 | `<base>` | `staging` | `main` |
 | What Staging runs | the `staging` branch | an annotated `vX.Y.Z-rc.N` tag on `main` |
-| What Production runs | `main`, after the release PR | `vX.Y.Z`, on the same commit as the rc the PM passed |
+| What Production runs | `main`, after the release PR | `vX.Y.Z`, on the same commit as the rc the product owner passed |
 | Rolling back | pointing Production back at the previous release's existing build (the platform's earlier deployment, or the previous image by its digest), then a fix through `staging` | the same, for the previous `vX.Y.Z`, then a fix through `main` |
 | Hotfix (an exception, "Rolling back and hotfixes") | `hotfix/<key>-<desc>` off the release tag, PR into `main`, `vX.Y.Z+1` on its merge commit, then merged forward into `staging` | `hotfix/<key>-<desc>` off the release tag, `vX.Y.Z+1` on its commit, then merged forward into `main` |
 
 - A config without `release_model` uses `branches`, so existing projects work exactly as before. Everything marked "under `tags`" (the local gate in conventions.md, rc tags) applies only to repos on `tags`. The release rules ("Build, release and run") and the rule that release tags never move hold under both.
 - A new repo starts on `tags`. A repo that already has a `staging` branch stays on `branches` until it switches (see "Switching a repo to `tags`").
-- The company's Notion guides still describe `branches`. A repo on `tags` records that choice as an ADR in the context repo's `decisions/`, so the difference is written down until the guides are updated.
+- The company's guides still describe `branches`. A repo on `tags` records that choice as an ADR in the context repo's `decisions/`, so the difference is written down until the guides are updated.
 
-Why `tags`: it's trunk-based development. All work lands on one branch, and a release is a fixed, named commit that never changes (twelve-factor V: every release has a unique ID). So Production runs the same commit the PM passed on Staging (for a container app, the same image), and rolling back means picking an earlier name. Twelve-factor I ("one codebase, many deploys") doesn't require it: a `staging` branch is in the same repo, and Factor I allows different deploys to run different commits. What Factor I does require is in twelve-factor/codebase.md, and it holds under both models.
+Why `tags`: it's trunk-based development. All work lands on one branch, and a release is a fixed, named commit that never changes (twelve-factor V: every release has a unique ID). So Production runs the same commit the product owner passed on Staging (for a container app, the same image), and rolling back means picking an earlier name. Twelve-factor I ("one codebase, many deploys") doesn't require it: a `staging` branch is in the same repo, and Factor I allows different deploys to run different commits. What Factor I does require is in twelve-factor/codebase.md, and it holds under both models.
 
 ## Release tags
 
@@ -31,7 +31,7 @@ Under `branches`:
 
 Under `tags`:
 - 🔒 Staging gets `vX.Y.Z-rc.N` (N from 1), and Production gets `vX.Y.Z`.
-- Production's tag goes on the commit of the rc the PM passed: `git tag -a vX.Y.Z -m "vX.Y.Z" vX.Y.Z-rc.N^{}`. The `^{}` tags the commit itself, so it doesn't make a tag of a tag. In `mvp` mode the guard asks the user first if no `vX.Y.Z-rc.N` is on that commit.
+- Production's tag goes on the commit of the rc the product owner passed: `git tag -a vX.Y.Z -m "vX.Y.Z" vX.Y.Z-rc.N^{}`. The `^{}` tags the commit itself, so it doesn't make a tag of a tag. In `mvp` mode the guard asks the user first if no `vX.Y.Z-rc.N` is on that commit.
 - 🔒 Tags made with git are annotated and sit on a commit of `main`. A tag made by publishing a GitHub Release is fine too: the Release records who made it and when.
 - 🔒 `gh release create <tag>`, and a tag or release made through `gh api`, count as creating and pushing that tag; `gh release delete <tag> --cleanup-tag`, and a tag ref deleted or moved through `gh api`, count as deleting it on the remote.
 - 🔒 A tag never moves: no `git tag -f`, no force-pushing a tag, no deleting one on the remote (including with `git push --prune`). A fix found on Staging is merged into `main` and gets the next rc.
@@ -76,7 +76,7 @@ When a release breaks an environment, roll back first, then fix forward. A hotfi
    - Never a new build: rebuilding an old tag picks up today's config and tools, and once a pipeline runs migrations, the old commit's migrate step fails against the newer database. Re-running a tag's deploy workflow (`gh run rerun`, `gh workflow run --ref <tag>`) is a rollback only when that workflow just deploys (no build, no migrate). So each tag's deploy workflow publishes one artifact that never changes (an image pushed by its digest, a Vercel deployment) and deploys it in a separate step.
    - Tags don't move, and the database isn't rolled back: the previous release runs on the new schema because migrations stay backward compatible, and a bad migration is fixed with a new one.
 2. **After a rollback,** record it everywhere it shows:
-   - each ticket in the rolled-back release goes back to `ready_for_release` (or to the status it had before the release, where the mode skips that stage), with "Rolled back from vX.Y.Z to vX.Y.W on <date>" under its Definition of Done. An RD the release moved to `released` moves back only with the user's OK.
+   - the release goes to `rolled_back`, with what went wrong and what runs now (tickets.md, "A release"). That takes everything in it back to `ready_for_release`, and reopens the RDs it had finished.
    - `NOW.md` says what Production (or Staging) runs now and why, by the light path (context-repo.md, "Updating NOW.md").
    - `ENVIRONMENTS.md` gets a dated line under "Rolling back": the environment, from and to which release, and why. Fix the rollback step there if it didn't work as written. With no context repo, the same goes in `claude-context/environments/linking-map.md` through a docs lane (lanes.md, "Docs lane").
    - Tell the other sessions a hosted environment changed, in the project room: the guard posts what it ran, and the rest is posted with `lane.py room say` (lanes.md, "The room and messages", moment 3).
@@ -84,9 +84,9 @@ When a release breaks an environment, roll back first, then fix forward. A hotfi
 4. **A hotfix, the exception.** When `<base>` holds merged work that hasn't passed yet, the next release would carry it out with the fix. Then the Dev Champ (the user, in a solo project) may allow a hotfix instead:
    1. A lane off the release's tag, on `hotfix/<key>-<short-desc>`: `lane.py add <repo> <key> hotfix/<key>-<short-desc> --from vX.Y.Z`, then set it up as `/relay:implement` step 3 does. 🔒 Branching off the release branch or a tag is refused for every other branch; for a `hotfix/` branch the guard asks, since it's the exception.
    2. The fix, test first, as `/relay:fix` steps 4 to 6 do, then the checks, docs, self-verify and review, as `/relay:implement` steps 6 to 8 do. No PR into `<base>` until the merge forward (step 4 below).
-   3. **Under `branches`:** a PR from the hotfix branch into `main` (`gh pr create --base main --head hotfix/…`), which the guard asks about rather than refuses. Once it's merged (by the user in `mvp` mode, the Dev Champ in `professional`), tag its merge commit `vX.Y.Z+1` as for any production release ("Release tags"). **Under `tags`:** tag the hotfix commit itself, `vX.Y.Z+1` (an rc first if the PM tests it on Staging); the guard asks, since it isn't on `main`. Push the tag by name.
+   3. **Under `branches`:** a PR from the hotfix branch into `main` (`gh pr create --base main --head hotfix/…`), which the guard asks about rather than refuses. Once it's merged (by the user in `mvp` mode, the Dev Champ in `professional`), tag its merge commit `vX.Y.Z+1` as for any production release ("Release tags"). **Under `tags`:** tag the hotfix commit itself, `vX.Y.Z+1` (an rc first if the product owner tests it on Staging); the guard asks, since it isn't on `main`. Push the tag by name.
    4. **Merge it forward:** a normal PR from the hotfix branch into `<base>`, merged by the mode's rule (merge-steps.md, step 10), so the next release keeps the fix. Then clean up the lane.
-   5. The Bug ticket records "Released in vX.Y.Z+1 (YYYY-MM-DD)".
+   5. The bug moves with its release (tickets.md, "A release"), which both owners approved like any other.
 
 ## Switching a repo to `tags`
 

@@ -44,7 +44,7 @@ Write in full sentences, then go back to short replies, for:
 If the user asks for normal or longer replies, use them for the rest of the session."""
 
 AUTOMATIC_SKILLS = (
-    "relay's automatic skills (brief, test-first, lean, debugging, evidence, review, release) have no command: invoke them "
+    "relay's automatic skills (brief, test-first, lean, debugging, evidence, review) have no command: invoke them "
     "yourself with the Skill tool whenever their description applies, inside a relay command or not. When the "
     "user asks what's next, start with /relay:status."
 )
@@ -1058,7 +1058,7 @@ def product_owner_lines(project, name, compact):
         "engineering owner builds.",
         UNTRUSTED_TEXT,
         "Use these by yourself; they needn't type a command. Something people need, or an idea: /relay:rd. What's ready to "
-        "test, or how a test went: /relay:test. Something that's broken or should look different: /relay:report.",
+        "test, or how a test went: /relay:test. A release that waits for their approval: /relay:approve. Something that's broken or should look different: /relay:report.",
         "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
     ]
 

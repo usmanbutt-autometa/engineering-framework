@@ -2,7 +2,7 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't switch it on in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve`, `tickets`, `implement`, `fix`, `test` and `report` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve`, `tickets`, `implement`, `fix`, `test`, `report` and `release` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
 
 ## relay
 
@@ -113,6 +113,7 @@ The first interactive session in a new context repo asks you to trust the folder
 | `/relay:test` | Testing, with the product owner | What's waiting, the product running or its address, the steps in plain words, then passed or sent back with what was seen |
 | `/relay:report` | Anything broken or ugly, from any role | Checks it isn't filed, asks only what the fixer needs, and files a bug or a UI change |
 | `/relay:verify` | Before PR / done | "Done when" and the Definition of Done checked with evidence; flags scope creep |
+| `/relay:release` | Releasing, once both owners approved it | What's in it and that all of it was passed, written for approval; then an rc and `vX.Y.Z` on its commit under `tags`, or the release PR under `branches`, the config and health report of each environment, the check that the previous release still runs on the new schema, and rollbacks |
 | `/relay:weekly-report` | End of week | Weekly Report sub-page under the active sprint, from live data and the template |
 | `/relay:context` | Any time | Create, adopt or check the project's context repo (or, with none, a single code repo's tables), and rewrite its `NOW.md` |
 
@@ -126,7 +127,6 @@ The first interactive session in a new context repo asks you to trust the folder
 | `relay:debugging` | Root cause before any fix; stop after three failed fixes | fix, unexpected failures |
 | `relay:evidence` | No "done", "passing" or "fixed" (in chat, a ticket or a PR) without fresh proof | everything |
 | `relay:review` | The `relay:reviewer` agent, told to stay read-only (it has Bash), reviews the diff before the PR; feedback is checked, not just agreed with | implement, fix |
-| `relay:release` | Releases to Staging or Production on either model (under `tags` an rc, then `vX.Y.Z` on its commit; under `branches` the newest `staging`, then the release PR and `vX.Y.Z` on `main`), checks each environment's config and health report, tests that the previous release still runs before one with a migration, rolls back, and moves the tickets and RD in Notion | you, when you ask to release or roll back; `/relay:status` suggests it |
 
 `test-first`, `debugging`, `evidence` and `review` are adapted from [obra/superpowers](https://github.com/obra/superpowers) (MIT), fitted to the Autometa process: Notion tickets are the plan, PRs go to the repo's base branch, and nothing extra is committed. The reviewer agent also draws on [affaan-m/ecc](https://github.com/affaan-m/ecc) (MIT): it reports only issues it can tie to a line and a concrete failure, and it checks for silent failures. `lean` is adapted from [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT), without its levels, commands or status band, and with tests left to `test-first`. See `THIRD_PARTY.md`.
 
@@ -394,7 +394,7 @@ When filtered output hides something a check needs, relay's skills rerun the com
 ```
 .claude-plugin/plugin.json   manifest
 CLAUDE.md                    a short note for working on relay itself (not loaded in projects)
-skills/<name>/SKILL.md       one folder per skill: the 12 commands and the 5 automatic skills
+skills/<name>/SKILL.md       one folder per skill: the commands and the automatic skills
 agents/reviewer.md           the reviewer relay:review sends (relay:reviewer, Opus), told to stay read-only
 agents/briefer.md            the briefer relay:brief forks into (relay:briefer, Sonnet): reads a ticket and its context, returns a short brief
 agents/screen-checker.md     the screen checker relay:verify sends (relay:screen-checker, Sonnet): runs screens.mjs, looks at every image, returns a line per image
@@ -422,7 +422,7 @@ reference/                   shared knowledge the skills read, split by topic so
   config.md                  .claude/relay.json schema, with a worked example
   context-repo.md            the context repo: layout, one-home rule, formats
 connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
-templates/rd.md, tad.md, ticket.md, bug.md, ui.md  what each says; their headings are what one needs before it's handed on
+templates/rd.md, tad.md, ticket.md, bug.md, ui.md, release.md  what each says; their headings are what one needs before it's handed on
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
 hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash; its rules are in guard_rules.py), secret_guard.py (Read,

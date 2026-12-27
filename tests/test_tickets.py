@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -93,6 +94,14 @@ def ready_tad(met="- **R1:** a link, sent with the email service.", **changes):
 def ready_bug(what="It 404s."):
     return f"## What happens\n\n{what}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in (
         "What should happen", "Steps", "Where and how often", "How much it matters"))
+
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def ready_release(*ids, commit=COMMIT):
+    return f"**Commit:** {commit}\n\n## What's in it\n\n" + "\n".join(f"- {i}: a thing" for i in ids) + "\n\n" + "\n\n".join(
+        f"## {k}\n\nx" for k in ("What people will notice", "Not tried", "How to undo it"))
 
 
 def ready_ui():
@@ -221,7 +230,8 @@ class Process(unittest.TestCase):
         self.assertEqual(tickets.missing("ticket", ready_ticket("R1, R2, R9"), rd),
                          ["R2 isn't one of the RD's requirements", "R9 isn't one of the RD's requirements"])
         self.assertIn("which requirements it covers", "; ".join(tickets.missing("ticket", "## How\n\nx", rd)))
-        for kind, whole in (("tad", ready_tad()), ("ticket", ready_ticket()), ("bug", ready_bug()), ("ui", ready_ui())):
+        for kind, whole in (("tad", ready_tad()), ("ticket", ready_ticket()), ("bug", ready_bug()), ("ui", ready_ui()),
+                            ("release", ready_release("1"))):
             self.assertEqual(tickets.missing(kind, whole, ready_rd()), [])
             with open(os.path.join(tickets.TEMPLATES, f"{kind}.md"), encoding="utf-8") as f:
                 self.assertEqual(list(tickets.sections(f.read())), list(tickets.sections(whole)))
@@ -299,8 +309,99 @@ class Process(unittest.TestCase):
         self.refused("say what was tried", self.act(PO).move, bug.id, "ready_for_release", " ")
         self.act(PO).move(bug.id, "ready_for_release", "Passed. Tried: the link.")
         self.refused("say what was tried", self.act(PO).move, bug.id, "todo")
-        self.act(EO).move(bug.id, "released")
-        self.assertFalse(self.tool.get(bug.id).open)
+        self.refused("goes out with a release", self.act(EO).move, bug.id, "released")
+
+    def passed(self, title="Broken link", parent=None):
+        """A bug taken all the way to ready_for_release."""
+        bug = self.act(PO).create("bug", title, ready_bug(), parent=parent)
+        self.act(EO).start(bug.id, "x")
+        self.act(EO).move(bug.id, "in_review")
+        self.act(EO).move(bug.id, "staging")
+        self.act(PO).move(bug.id, "ready_for_release", "Tried it.")
+        return bug
+
+    def release(self, *items, title="v0.1.0", **kw):
+        return self.act(EO).create("release", title, ready_release(*[i.id for i in items], **kw), stage="in_review")
+
+    def test_a_release_needs_both_owners(self):
+        bug = self.passed()
+        out = self.release(bug)
+        self.refused("isn't approved by both owners: it waits for the Product owner and Engineering owner",
+                     self.act(EO).need_released, "v0.1.0", COMMIT)
+        self.refused("goes from there to draft or cancelled", self.act(EO).move, out.id, "released", "x")
+        self.refused("only the Product owner and the Engineering owner may answer", self.approve, out, PE)
+        self.approve(out, PO)
+        self.assertEqual((self.tool.get(out.id).stage, self.act(EO).approval(out)), ("in_review", ("waiting", "Engineering owner")))
+        self.approve(out, EO)
+        self.assertEqual(self.tool.get(out.id).stage, "approved")
+        self.assertEqual(self.act(EO).need_released("v0.1.0", COMMIT).id, out.id)
+        self.refused("was approved for commit 0123456, and this is fffffff", self.act(EO).need_released, "v0.1.0", "f" * 40)
+        self.act(EO).need_released("v0.1.0", "f" * 40, same=lambda a, b: True)  # a merge commit with the same files
+        self.refused("there's no release v0.2.0", self.act(EO).need_released, "v0.2.0", COMMIT)
+        self.refused("say what was checked", self.act(EO).move, out.id, "released")
+        self.act(EO).move(out.id, "released", "It answers, on v0.1.0.")
+        self.assertEqual((self.tool.get(bug.id).stage, self.tool.get(bug.id).open), ("released", False))
+        self.assertIn("released 2027-01-04 with v0.1.0", self.tool.notes(bug.id)[-1].text)
+        self.refused("isn't rewritten", self.act(EO).revise, out.id, ready_release("9"), "x")
+
+    def test_one_person_with_both_roles_answers_for_both(self):
+        out = self.release(self.passed())
+        self.approve(out, PO + EO)
+        self.assertEqual(self.act(EO).approval(out), ("approved", "Product owner and Engineering owner"))
+
+    def test_changing_a_release_ends_its_approvals(self):
+        one, two = self.passed(), self.passed("Broken button")
+        out = self.release(one)
+        self.approve(out, PO)
+        self.act(EO).revise(out.id, ready_release(one.id, two.id), "the button too")
+        self.assertEqual(self.act(EO).approval(self.tool.get(out.id))[0], "changed")
+        self.approve(out, PO)
+        self.approve(out, EO)
+        self.act(EO).revise(out.id, ready_release(one.id, two.id, commit="f" * 40), "a newer commit")
+        self.assertEqual(self.tool.get(out.id).stage, "in_review")
+        self.refused("changed after it was approved", self.act(EO).need_released, "v0.1.0", "f" * 40)
+
+    def test_a_release_holds_only_what_was_passed(self):
+        bug = self.passed()
+        other = self.act(PO).create("bug", "Not fixed", ready_bug())
+        self.refused("“Not fixed” is at backlog", self.release, bug, other)
+        self.refused("there's no 99", self.act(EO).create, "release", "v0.1.0", ready_release("99"), stage="in_review")
+        out = self.release(bug)
+        self.approve(out, PO + EO)
+        self.act(PO).move(bug.id, "todo", "It's back.")  # sent back after the approval: the release can't go
+        self.refused("“Broken link” is at todo", self.act(EO).need_released, "v0.1.0", COMMIT)
+        self.refused("“Broken link” is at todo", self.act(EO).move, out.id, "released", "x")
+
+    def test_what_a_release_needs(self):
+        self.refused("title is its version", self.act(EO).create, "release", "The big one", ready_release("1"))
+        self.refused("only the Engineering owner writes a release", self.act(PO).create, "release", "v0.1.0", ready_release("1"))
+        self.assertIn("doesn't name the commit", tickets.missing("release", ready_release("1", commit="0123456"))[0])
+        self.assertIn("names nothing", tickets.missing("release", ready_release("1").replace("- 1:", "Something:"))[0])
+        bug = self.passed()
+        self.release(bug)
+        self.refused("is there already", self.release, bug)
+
+    def test_a_finished_rd_is_released_with_its_last_ticket_and_back_with_it(self):
+        tad = self.tad()
+        self.approve(tad)
+        ticket = self.ticket()
+        self.act(EO).start(ticket.id, "x")
+        self.act(EO).move(ticket.id, "in_review")
+        self.act(EO).move(ticket.id, "staging")
+        self.act(PO).move(ticket.id, "ready_for_release", "Tried it.")
+        first = self.release(self.passed(parent=self.rd.id))
+        self.approve(first, PO + EO)
+        self.act(EO).move(first.id, "released", "x")
+        self.assertEqual(self.tool.get(self.rd.id).stage, "in_development")  # its ticket hasn't gone out yet
+        second = self.release(ticket, title="v0.2.0")
+        self.approve(second, PO + EO)
+        self.act(EO).move(second.id, "released", "x")
+        self.assertEqual((self.tool.get(self.rd.id).stage, self.tool.get(tad.id).open), ("released", False))
+        self.refused("say what went wrong", self.act(EO).move, second.id, "rolled_back")
+        self.act(EO).move(second.id, "rolled_back", "Nobody could log in. v0.1.0 runs.")
+        self.assertEqual((self.tool.get(ticket.id).stage, self.tool.get(self.rd.id).stage, self.tool.get(tad.id).open),
+                         ("ready_for_release", "in_development", True))
+        self.refused("stays there", self.act(EO).move, second.id, "released", "x")
 
     def test_a_tad_and_tickets_are_the_engineering_owners(self):
         self.refused("only the Engineering owner writes a TAD", self.act(PO).create, "tad", "T", ready_tad(), parent=self.rd.id)
@@ -483,7 +584,7 @@ class OnGitHub(unittest.TestCase):
             return json.load(f)
 
     def test_an_rd_to_its_first_ticket(self):
-        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 18 labels made, 1 were there"))
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 20 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
         code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
                              text=ready_rd())
@@ -535,8 +636,15 @@ class OnGitHub(unittest.TestCase):
         self.assertEqual((code, said), (0, "started bug 1 “Broken”: it's at in_progress, with its plan in the comments"))
         self.assertEqual(self.github()["issues"][0]["labels"], ["bug", "stage: in progress"])
         for role, stage in (("engineering_owner", "in_review"), ("engineering_owner", "staging"),
-                            ("product_owner", "ready_for_release"), ("engineering_owner", "released")):
+                            ("product_owner", "ready_for_release")):
             self.assertEqual(self.go(role, "move", "1", stage, "--text", f"now {stage}")[0], 0)
+        self.assertEqual(self.go("engineering_owner", "create", "release", "--title", "v0.1.0", "--stage", "in_review", "--file",
+                                 "-", text=ready_release("1"))[0], 0)
+        version = re.search(r"^version: (\S+)$", self.go("", "show", "2")[1], re.M).group(1)
+        self.assertIn("it still waits for the Engineering owner", self.go("product_owner", "approve", "2", "--version", version)[1])
+        self.assertIn("approval: waiting (Engineering owner)", self.go("", "show", "2")[1])
+        self.assertEqual(self.go("engineering_owner", "approve", "2", "--version", version)[0], 0)
+        self.assertEqual(self.go("engineering_owner", "move", "2", "released", "--text", "It answers.")[0], 0)
         found = self.github()["issues"][0]
         self.assertEqual((found["state"], found["state_reason"]), ("closed", "completed"))
         self.assertEqual(self.go("", "list", "--kind", "bug")[1], "nothing found")
@@ -653,14 +761,65 @@ class Guard(GuardCase):
             self.assertEqual(test_guard.run(command, self.repo)[0], 0, command)
 
 
+class ReleaseTag(GuardCase):
+    """A production tag is refused until both owners have approved that release, for that commit."""
+
+    def setUp(self):
+        self.repo = make_repo()
+        test_guard.sh(self.repo, "git", "checkout", "-q", "main")
+        add_config(self.repo, extra=dict(TRACKER, repo={"base_branch": "main", "release_branch": "main", "release_model": "tags"}))
+        self.sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True).stdout.strip()
+        test_guard.sh(self.repo, "git", "tag", "-a", "v0.1.0-rc.1", "-m", "rc", self.sha)
+        bin = tempfile.mkdtemp()
+        with open(os.path.join(bin, "gh"), "w") as f:
+            f.write(FAKE_GH)
+        os.chmod(f.name, stat.S_IRWXU)
+        self.db = os.path.join(bin, "github.json")
+        self.env = dict(os.environ, PATH=bin + os.pathsep + os.environ["PATH"], FAKE_GITHUB=self.db)
+
+    def tag(self, name="v0.1.0", env=None):
+        return test_guard.outcome(f"git tag -a {name} -m {name} {self.sha}", self.repo, env or self.env)
+
+    def test_it_waits_for_both(self):
+        code, err = self.tag()[:2]
+        self.assertEqual(code, 2)
+        self.assertIn("there's no release v0.1.0", err)
+        project = relay_config.Project(dict(TRACKER), self.repo, "code")
+        with unittest.mock.patch.dict(os.environ, self.env):
+            tool = tickets.connector(project).connect(TRACKER["tracker"])
+            po, eo = Tickets(tool, PO), Tickets(tool, EO)
+            bug = po.create("bug", "Broken", ready_bug())
+            eo.start(bug.id, "x")
+            eo.move(bug.id, "in_review")
+            eo.move(bug.id, "staging")
+            po.move(bug.id, "ready_for_release", "Tried it.")
+            out = eo.create("release", "v0.1.0", ready_release(bug.id, commit=self.sha), stage="in_review")
+            seen = ".".join(po.versions(tool.get(out.id)))
+            po.answer(out.id, True, seen=seen)
+            self.assertIn("it waits for the Engineering owner", self.tag()[1])
+            eo.answer(out.id, True, seen=seen)
+        self.assertEqual(self.tag(), (0, "", None, ""))
+        self.assertIn("there's no release v0.2.0", self.tag("v0.2.0")[1])
+
+    def test_an_rc_is_free_and_silence_is_asked_about(self):
+        self.assertEqual(self.tag("v0.1.0-rc.2")[0], 0)
+        dead = tempfile.mkdtemp()
+        with open(os.path.join(dead, "gh"), "w") as f:
+            f.write("#!/bin/sh\necho 'error connecting to api.github.com' >&2\nexit 1\n")
+        os.chmod(f.name, stat.S_IRWXU)
+        code, _, decision, reason = self.tag(env=dict(self.env, PATH=dead + os.pathsep + os.environ["PATH"]))
+        self.assertEqual((code, decision), (0, "ask"))
+        self.assertIn("couldn't be checked", reason)
+
+
 TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
-NOT_YET = {"context", "feedback", "init", "release", "spike", "sprint", "status", "weekly-report"}
+NOT_YET = {"context", "feedback", "init", "spike", "sprint", "status", "weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
 MOVED = ("hooks-handlers/tickets.py", "reference/tickets.md", "reference/merge-steps.md", "reference/implement-steps.md",
          "reference/modes.md", "reference/conventions.md", "reference/lanes.md", "reference/twelve-factor.md", "agents/briefer.md",
-         "agents/reviewer.md", "templates/rd.md", "templates/tad.md", "templates/ticket.md", "templates/bug.md", "templates/ui.md")
+         "agents/reviewer.md", "reference/release-models.md", "reference/release-steps.md", "templates/rd.md", "templates/tad.md", "templates/ticket.md", "templates/bug.md", "templates/ui.md", "templates/release.md")
 
 
 class NoToolNames(unittest.TestCase):

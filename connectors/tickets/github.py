@@ -7,12 +7,14 @@ Items and notes are read with GraphQL, never with REST's lists: those show a new
 2026-12-27), so a check for a duplicate, or for an approval just withdrawn, would miss it.
 """
 import json
+import re
 import subprocess
 
-from tickets import DONE, KINDS, STAGES, Item, Note, Refused
+from tickets import DONE, KINDS, STAGES, Item, Note, Refused, Unreachable
 
-KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change"}
-KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04"}
+KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "release": "release"}
+KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04",
+                "release": "0052cc"}
 STAGE = "stage: "
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
 ISSUE = "number title body state url labels(first: 100) { nodes { name } } parent { number url }"
@@ -34,18 +36,20 @@ def stage_label(stage):
 class GitHub:
     def __init__(self, repo):
         self.repo = repo
+        self.seconds = 60  # how long one call may take
 
     def gh(self, args, data=None):
         """gh api's answer, read from JSON."""
         try:
             p = subprocess.run(["gh", "api", *args], input=json.dumps(data) if data is not None else None,
-                               capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+                               capture_output=True, encoding="utf-8", errors="replace", timeout=self.seconds)
         except FileNotFoundError:
-            raise Refused("the GitHub CLI (gh) isn't installed")
+            raise Unreachable("the GitHub CLI (gh) isn't installed")
         except subprocess.TimeoutExpired:
-            raise Refused("GitHub didn't answer within a minute. Look before trying again: the change may have been made")
+            raise Unreachable("GitHub didn't answer in time. Look before trying again: the change may have been made")
         if p.returncode:
-            raise Refused(f"GitHub said no: {(p.stderr or p.stdout).strip()[:400]}")
+            said = (p.stderr or p.stdout).strip()[:400]
+            raise (Unreachable if re.search(r"error connecting|dial tcp|HTTP 5\d\d|gh auth login", said) else Refused)(f"GitHub said no: {said}")
         return json.loads(p.stdout) if p.stdout.strip() else None
 
     def send(self, path, data, method="POST"):
