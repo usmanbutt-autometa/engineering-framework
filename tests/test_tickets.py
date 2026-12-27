@@ -233,6 +233,52 @@ class Process(unittest.TestCase):
         self.act(PO).move(self.rd.id, "ready")
         self.assertTrue(self.tool.get(tad.id).open)
 
+    def test_a_ticket_starts_with_a_plan_and_an_approved_tad(self):
+        tad = self.tad()
+        self.approve(tad)
+        ticket = self.ticket()
+        self.refused("is started with `start`", self.act(EO).move, ticket.id, "in_progress")
+        self.refused("the coding plan is empty", self.act(EO).start, ticket.id, " ")
+        self.refused("only the Engineering owner starts", self.act(PO).start, ticket.id, "1. The table.")
+        self.act(PO).revise(self.rd.id, ready_rd(**{"What we want": "Sooner."}), "x")  # ends the TAD's approval
+        self.refused("can't start: TAD 2 was approved for an earlier RD 1", self.act(EO).start, ticket.id, "1. The table.")
+        self.approve(tad)
+        self.act(EO).start(ticket.id, "1. The table.")
+        self.assertEqual((self.tool.get(ticket.id).stage, self.tool.get(self.rd.id).stage), ("in_progress", "in_development"))
+        self.assertEqual(self.tool.notes(ticket.id)[-1].text,
+                         "**Engineering owner:** coding plan approved 2027-01-04\n\n1. The table.")
+        self.refused("is already at in_progress", self.act(EO).start, ticket.id, "1. The table.")
+        self.refused("isn't built: its tickets are", self.act(EO).start, self.rd.id, "x")
+
+    def test_nothing_starts_under_an_rd_on_hold(self):
+        self.approve(self.tad())
+        ticket = self.ticket()
+        self.act(PO).move(self.rd.id, "on_hold")
+        self.refused("can't start: RD 1 “Forgot password” is at on_hold", self.act(EO).start, ticket.id, "x")
+
+    def test_a_bug_needs_a_plan_but_no_tad(self):
+        bug = self.act(PO).create("bug", "Broken link", "It 404s.")
+        self.act(EO).start(bug.id, "The route is misspelt.")
+        self.assertEqual(self.tool.get(bug.id).stage, "in_progress")
+
+    def test_work_goes_one_stage_at_a_time(self):
+        bug = self.act(PO).create("bug", "Broken link", "It 404s.", stage="todo")
+        self.refused("starts at backlog or todo", self.act(PO).create, "bug", "Another", "x", stage="released")
+        self.refused("goes from there to backlog or cancelled", self.act(EO).move, bug.id, "staging")
+        self.act(EO).start(bug.id, "x")
+        self.refused("goes from there to in_review or todo", self.act(EO).move, bug.id, "staging")
+        self.act(EO).move(bug.id, "in_review", "PR: https://example.com/7")
+        self.assertEqual(self.tool.notes(bug.id)[-1].text, "**Engineering owner:** PR: https://example.com/7")
+        self.act(EO).move(bug.id, "staging", "Open the link.", to="product_owner")
+        self.assertIn("**Engineering owner to Product owner:** Open the link.", self.tool.notes(bug.id)[-1].text)
+        self.refused("only the Product owner moves", self.act(EO).move, bug.id, "ready_for_release")
+        self.act(PO).move(bug.id, "in_progress", "It still 404s.")  # not fixed: back, with no new plan needed
+        self.act(EO).move(bug.id, "in_review")
+        self.act(EO).move(bug.id, "staging")
+        self.act(PO).move(bug.id, "ready_for_release")
+        self.act(EO).move(bug.id, "released")
+        self.assertFalse(self.tool.get(bug.id).open)
+
     def test_a_tad_and_tickets_are_the_engineering_owners(self):
         self.refused("only the Engineering owner writes a TAD", self.act(PO).create, "tad", "T", ready_tad(), parent=self.rd.id)
         tad = self.tad()
@@ -442,6 +488,7 @@ class OnGitHub(unittest.TestCase):
         shown = self.go("", "show", "2")[1]
         self.assertIn("approval: none now: its RD changed after it was approved", shown)
         self.assertIn("still needs: R2. Expire isn't in", shown)
+        self.assertIn("not yet: ticket 3 “Page” can't start: TAD 2 was approved for an earlier", self.go("", "show", "3")[1])
         said = self.go("product_owner", "move", "1", "rejected")[1]
         self.assertIn("still open under it: 3  ticket", said)
         self.assertEqual([i["state"] for i in self.github()["issues"]], ["closed", "closed", "open"])
@@ -461,10 +508,12 @@ class OnGitHub(unittest.TestCase):
 
     def test_a_stage_is_one_label_and_a_finished_item_is_closed(self):
         self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text="It 404s.")
-        self.assertEqual(self.go("engineering_owner", "move", "1", "in_progress")[0], 0)
-        found = self.github()["issues"][0]
-        self.assertEqual(found["labels"], ["bug", "stage: in progress"])
-        self.go("engineering_owner", "move", "1", "released")
+        code, said = self.go("engineering_owner", "start", "1", "--file", "-", text="The route.")
+        self.assertEqual((code, said), (0, "started bug 1 “Broken”: it's at in_progress, with its plan in the comments"))
+        self.assertEqual(self.github()["issues"][0]["labels"], ["bug", "stage: in progress"])
+        for role, stage in (("engineering_owner", "in_review"), ("engineering_owner", "staging"),
+                            ("product_owner", "ready_for_release"), ("engineering_owner", "released")):
+            self.assertEqual(self.go(role, "move", "1", stage, "--text", f"now {stage}")[0], 0)
         found = self.github()["issues"][0]
         self.assertEqual((found["state"], found["state_reason"]), ("closed", "completed"))
         self.assertEqual(self.go("", "list", "--kind", "bug")[1], "nothing found")
@@ -582,8 +631,11 @@ class Guard(GuardCase):
 TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
-NOT_YET = {"brief", "context", "evidence", "feedback", "fix", "implement", "init", "release", "review", "spike", "sprint",
-           "status", "verify", "weekly-report"}
+NOT_YET = {"context", "feedback", "init", "release", "spike", "sprint", "status", "weekly-report"}
+# What the skills that are moved over send Claude to read, which names no tool either.
+MOVED = ("hooks-handlers/tickets.py", "reference/tickets.md", "reference/merge-steps.md", "reference/implement-steps.md",
+         "reference/modes.md", "reference/conventions.md", "reference/lanes.md", "reference/twelve-factor.md", "agents/briefer.md",
+         "agents/reviewer.md", "templates/rd.md", "templates/tad.md", "templates/ticket.md")
 
 
 class NoToolNames(unittest.TestCase):
@@ -602,7 +654,7 @@ class NoToolNames(unittest.TestCase):
                 self.assertEqual(self.named(path), [], f"{name} names a tool: use the actions (reference/tickets.md)")
 
     def test_the_actions(self):
-        for path in ("hooks-handlers/tickets.py", "reference/tickets.md"):
+        for path in MOVED:
             self.assertEqual(self.named(os.path.join(ROOT, path)), [], path)
 
 

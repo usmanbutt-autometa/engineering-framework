@@ -23,7 +23,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `show <id> [--notes]` | One item: stage, parent, what's under it, its approval and the version to approve, what it still needs, the requirements no ticket covers, its text, and with `--notes` its comments. |
 | `list [--kind <k>] [--stage <s>] [--parent <id>] [--all]` | One line each; `--all` adds the finished ones. |
 | `revise <id> --file <f> --why <t> [--to <role>]` | Replaces the whole text, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
-| `move <id> <stage>` | Changes the stage. |
+| `start <id> --file <f>` | Begins a ticket, bug or UI change with the coding plan the user approved. Keeps the plan as a comment, and moves the item to `in_progress` and its RD to `in_development`. |
+| `move <id> <stage> [--text <t>] [--to <role>]` | Changes the stage, with a comment when there's one to leave. |
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. |
 | `approve <id> --version <v>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
 
@@ -39,7 +40,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `bug` | something that doesn't work | an RD, or nothing | as a ticket's |
 | `ui` | a change to how it looks | an RD, or nothing | as a ticket's |
 
-A bug or UI change needs no TAD. Moving an item to `released`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
+A bug or UI change needs no TAD. An RD, a bug or a UI change may start at its first or second stage, and nothing starts further on.
+
+**Work goes one stage at a time.** `start` is the only way from `backlog` or `todo` to `in_progress`, and it's refused while a ticket's TAD isn't approved as it is now, or its RD is on hold; `show` says "not yet" and why. From there it goes to `in_review` with its PR, `staging` once it's merged and works, `ready_for_release` once the product owner has passed it, and `released`. From any of the middle ones it can go back to `in_progress`, for changes. A skipped stage is refused.
+
+Moving an item to `released`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
 
 ## Who's acting
 
@@ -47,8 +52,8 @@ A session acts for one role or more, set by the user when they start it: `RELAY_
 
 | Role | What only it does |
 |---|---|
-| Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected` |
-| Engineering owner | writes and changes a TAD and tickets, and moves a TAD to `draft` or `in_review` |
+| Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected`; passes work that was tested (`ready_for_release`) |
+| Engineering owner | writes and changes a TAD and tickets, and moves a TAD to `draft` or `in_review`; starts work, and moves it to `in_review` and `staging` |
 | Principal engineer | approves a TAD, or sends it back |
 
 Anyone can leave a note on anything.

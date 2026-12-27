@@ -11,14 +11,13 @@
 
 ## Step 3: claiming a lane
 
-- **Take it in Notion.** Move the ticket to `in_progress` (routine, `notion.md` rule 1). If it's the first of its RD's tickets to start, move the RD to `in_development` too, if the project has that stage.
 - **This session's name:** relay reads it from Claude Code, and claims take it from there. Only if session start asked you to record it: run `ListAgents` (its first line says "This session is <name> [ref]"), then `python3 <relay>/hooks-handlers/lane.py name <name>`. Without messaging, skip this.
 - **Make and claim the lane** in one step, from the context root:
   ```
   git -C repos/<repo> fetch origin
   python3 <relay>/hooks-handlers/lane.py add repos/<repo> <key> <type>/<key>-<short-desc>
   ```
-  It makes `repos/<repo>.worktrees/<key>` on a new branch from `origin/<base>`, with `--no-track`, and claims it as this ticket's. In a single repo, run it from its root as `lane.py add . <key> …`: the lane is `../<repo>.worktrees/<key>`. The type comes from the ticket (conventions.md, "Branch names"); the name is lowercase apart from the key, ≤ 50 chars, e.g. `feature/VA-8-agent-settings`. If it fails because the lane or branch exists or another session holds it, that session may have just taken the ticket: go back to step 0.
+  It makes `repos/<repo>.worktrees/<key>` on a new branch from `origin/<base>`, with `--no-track`, and claims it as this ticket's. In a single repo, run it from its root as `lane.py add . <key> …`: the lane is `../<repo>.worktrees/<key>`. The type comes from the ticket (conventions.md, "Branch names"); the name is lowercase, ≤ 50 chars, e.g. `feature/14-agent-settings`. If it fails because the lane or branch exists or another session holds it, that session may have just taken the ticket: go back to step 0.
 - **A ticket in two repos** gets a lane in each, with the same key (lanes.md, "A ticket in two repos").
 - **Set it up.** `lane.py add` links each app folder's env files that git ignores from the main checkout (relative links, never copies) and copies its Vercel link (`.vercel/project.json`), then prints what it did and one install line per app from its lockfile (`npm ci`, `uv sync --locked`, …). It doesn't install: run those lines in the lane, so every app's checks can run when a `shared` folder changes (step 6). If it says a setup step failed, do that step by hand (an env link is `ln -s <main checkout>/<dir>/<file> <lane>/<dir>/<file>`, with full paths). An env file it names as not ignored stays unlinked: ask the user before ignoring or linking it.
 - **Mark its stage**, from the lane: `python3 <relay>/hooks-handlers/lane.py stage planning` (the claim itself posted "picked <key>").

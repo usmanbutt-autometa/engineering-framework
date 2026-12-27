@@ -14,13 +14,13 @@ Sections: "The mode table" · "Definition of Done" · "Going professional".
 | CI (runs on push to `<base>`) | Must pass if it exists. Under `tags`, Claude checks the merge commit's run and fixes forward if it's red | Required: green after every merge, and nothing is released while it's red (Lint, Type-check, Test, Build, E2E, Secret Scan) |
 | "Verified" means | Works locally, end to end | Works on the Staging deployment |
 | Ticket status after merge | `staging` = merged into `<base>` and verified locally (under `tags`, also `main`'s CI green). Under `tags` with a hosted Staging (a Staging row in `ENVIRONMENTS.md`), the ticket stays `in_review` until an rc containing it is deployed there | `staging` = deployed to Staging and verified there: the `staging` branch under `branches`, its `vX.Y.Z-rc.N` under `tags` |
-| Tickets before RD is Locked (Spike tickets excepted) | Warn; if the PM approved in person, record it first (`/relay:feedback`), then continue; in a solo project the user's own go is the approval, recorded as theirs | Blocked |
+| Tickets before the TAD is approved, and starting one while it isn't | 🔒 Refused | 🔒 Refused |
 | Migrations | Local (`supabase migration up`; a reset only after a migration is renamed, since every lane shares the local database); on a hosted database, applied from the release's commit when no pipeline does: by `relay:release` before the app, or under `branches` by `/relay:implement` right after each merge into a hosted Staging; backward compatible, with the rollback check before a production release that includes one | Staging → verify → production, applied by CI or the Dev Champ before the Production release; the rollback check is required |
 | Production release | `branches`: once the PM passes Staging, the user opens the release PR `staging` → `main` and merges it, then Claude tags `vX.Y.Z` on `main` when asked (`relay:release`). `tags`: once the PM passes the rc, the user asks and Claude tags `vX.Y.Z` on the rc's commit | `branches`: the Dev Champ's release PR `staging` → `main`, approved by a collaborator, with a semver tag. `tags`: the Dev Champ tags `vX.Y.Z` on the commit of the rc that passed |
 | Releases from this machine (twelve-factor V, both models) | 🔒 Asked about first, with what differs from git; blocked if they'd upload an untracked env or key file | 🔒 Blocked |
 | Config changes on a host (twelve-factor V) | 🔒 Asked about first | 🔒 Blocked: each environment's config is the Dev Champ's |
 | Dependencies (twelve-factor II) | 🔒 Declared and locked in the same commit; the `deps` check runs locally with the other checks | The same, and CI and deploys install only from the lockfile |
-| Config (twelve-factor III) | 🔒 No secret values in commits, PRs or Notion; a settings module and `.env.example` kept in step with the code; gitleaks offered as a `secrets` check | The same, plus separate keys per environment in the host's secret store, each with an owner and a rotation plan |
+| Config (twelve-factor III) | 🔒 No secret values in commits, PRs or tickets; a settings module and `.env.example` kept in step with the code; gitleaks offered as a `secrets` check | The same, plus separate keys per environment in the host's secret store, each with an owner and a rotation plan |
 | Backing services (twelve-factor IV) | Attached by env vars through one client module per service; a local or test copy, and a Staging copy once Staging is hosted; 🔒 commands that would reach Production ask | The same, plus separate Staging and Production copies or accounts, each with an owner, and Production's credentials only in the host's secret store |
 | Processes (twelve-factor VI) | State that outlasts a request or job lives in a backing service; an app that runs as one process on one machine may keep pending work on its disk, and in memory a value handed from one request to the next, while `ARCHITECTURE.md` lists it as "until hosted" | Nothing that must last is kept only in a process or on its disk; each deployed app with long jobs has passed the restart check on Staging |
 | Port binding (twelve-factor VII) | Each app that takes requests listens on the port its config gives it, and finds other apps by addresses in env vars; each lane runs its servers on its own ports | The same |
@@ -30,7 +30,7 @@ Sections: "The mode table" · "Definition of Done" · "Going professional".
 | Admin processes (twelve-factor XII) | One-off tasks are scripts committed in the app, run from the release with a dry run, recorded in `ENVIRONMENTS.md`; 🔒 SQL that can write, run by hand on a hosted database, is asked about first | 🔒 Blocked by hand; one-off tasks on Staging and Production are the Dev Champ's |
 
 ## Definition of Done
-A ticket's §9 (a bug's §11) is the current mode's list, never the template's own.
+What holds for every ticket, bug and UI change, on top of its own "Done when". It isn't copied onto each one: `/relay:verify` and the reviewer check it from here.
 
 ### The full list (professional)
 
@@ -50,7 +50,7 @@ A ticket's §9 (a bug's §11) is the current mode's list, never the template's o
 - One-off tasks it needs on existing data are committed scripts with a dry run, safe to run twice, run on Staging then Production from the release and recorded in `ENVIRONMENTS.md` (if the ticket has a backfill or data fix)
 - (Under `tags`) the local gate passed and is recorded in the PR
 - No secrets, credentials or debug code committed
-- PR opened against `<base>` using the PR template, its link in the ticket's PR property (the main PR, or the latest one) and every PR listed under the ticket's "PRs:" line
+- PR opened against `<base>` using the PR template, and its link on the ticket
 - `<base>`'s CI green after the merge
 - Reviewed and approved
 - Merged by the Dev Champ
@@ -83,6 +83,6 @@ The checklist for switching a project from `mvp`. `/relay:init professional` wal
 13. The staging environment exists: a pinned staging deploy with a stable alias and its own database. The Dev Champ sets the env vars.
 14. `claude-context/environments/staging.md`, `production.md` and `linking-map.md` are written; `linking-map.md` links to the context repo's `ENVIRONMENTS.md` rather than repeating it (with no context repo, it holds those tables).
 15. The PR template is on the default branch, so GitHub pre-fills it.
-16. Open tickets get the full professional Definition of Done in place of the V0 lines.
+16. Open tickets are held to the full professional Definition of Done from here on, in place of the V0 lines.
 17. Decide whether the product now needs a current-state spec in the context repo (see context-repo.md, "A product spec").
 18. `mode` is set to `professional` in `.claude/relay.json` (re-run `/relay:init`).

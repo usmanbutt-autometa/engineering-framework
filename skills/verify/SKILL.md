@@ -1,17 +1,15 @@
 ---
 name: verify
-description: Check work on a ticket against its Acceptance Criteria and Definition of Done. Runs the checks, maps each criterion to evidence, and flags scope creep. Use when the user says "verify", "check this against the ticket", "is VA-8 done", "ready for PR?", or before opening a PR or marking a ticket done.
-argument-hint: "[ticket ID, name or URL]"
+description: Check work on a ticket against its "Done when" and the Definition of Done. Runs the checks, maps each line to evidence, and flags scope creep. Use when the user says "verify", "check this against the ticket", "is 14 done", "ready for PR?", or before opening a PR or calling a ticket done.
+argument-hint: "[ticket's number]"
 ---
 
 # Verify a ticket
 
-**When the project's tracker isn't Notion or its role is `developer`** (`tracker.kind` and `role` in its `.claude/relay.json`), read `${CLAUDE_PLUGIN_ROOT}/reference/tracker.md` first, and follow it wherever this skill says Notion. Read the acceptance criteria from the tracker there, and write nothing to it.
-
-Read `${CLAUDE_PLUGIN_ROOT}/reference/notion.md` and `${CLAUDE_PLUGIN_ROOT}/reference/modes.md` ("Definition of Done"), with the Read tool, one file per call. Load the project's `.claude/relay.json` (in the context repo when there is one; session start gives its path).
+Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` and `${CLAUDE_PLUGIN_ROOT}/reference/modes.md` ("Definition of Done"), with the Read tool, one file per call. This only checks: it changes no code and moves no ticket. Load the project's `.claude/relay.json` (in the context repo when there is one; session start gives its path).
 
 ## 1. Find the work
-Resolve the ticket from `$ARGUMENTS`, or from the lane's branch: in this session's lane (`python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/lane.py" list repos/<repo>`; in a single repo, from its root with no folder), `git branch --show-current` names it, and the key leads it (`<type>/<key>-<short-desc>`, or a bug's `fix/<ticket id>-…`). Find its branch or PR (the ticket's PR property and its "PRs:" line). If the ticket has no PR and no lane's branch carries its key, stop and ask which branch holds the work: don't verify unrelated changes against it. Run every step below in the ticket's lane, where its branch is checked out; the main checkout stays on `<base>`. From the context root, name the lane: `git -C repos/<repo>.worktrees/<key> …`.
+Resolve the ticket from `$ARGUMENTS`, or from the lane's branch: in this session's lane (`python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/lane.py" list repos/<repo>`; in a single repo, from its root with no folder), `git branch --show-current` names it, and the key, the ticket's number, leads it (`<type>/<key>-<short-desc>`). `show <ticket> --notes` gives its "Done when", the plan that was approved and its PR (tickets.md). If the ticket has no PR and no lane's branch carries its key, stop and ask which branch holds the work: don't verify unrelated changes against it. Run every step below in the ticket's lane, where its branch is checked out; the main checkout stays on `<base>`. From the context root, name the lane: `git -C repos/<repo>.worktrees/<key> …`.
 
 ## 2. Run the checks
 In this session's own lane, mark its stage first: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/lane.py" stage checking`. Run the `checks` of every app the diff touches, including `deps`, or of every app when it touches a `shared` folder (under `tags`, as "The local gate" in `${CLAUDE_PLUGIN_ROOT}/reference/conventions.md` runs them). Before an app's checks, install it from its lockfile if nothing is installed in its folder in the lane yet (no `node_modules` or `.venv`: `npm ci`, `uv sync --locked`, or the line `lane.py add` printed). Include `audit`, `integration` and `e2e` where the config has them, on the Node version its `node` names, as `/relay:implement` step 6 says. Record pass or fail, with the failing output, and each check not run, with why.
@@ -20,8 +18,9 @@ For each app the diff changes that takes requests, start it on this lane's own p
 
 ## 3. Check the scope
 Run `git diff --stat origin/<base>...HEAD`.
-- Files outside the ticket's "Files / modules likely touched" → flag them for a look.
-- Anything under "Explicitly do NOT touch" → fail.
+- Files that neither the ticket nor its plan names → flag them for a look.
+- Anything the ticket says not to touch → fail.
+- A difference from the approved plan that isn't noted on the ticket → flag it.
 - Unrelated changes bundled in → flag them.
 - Code copied from one app into another instead of living in a `shared` folder → flag it.
 - An app importing from another app's folder by relative path, instead of from its `shared` home as a declared dependency → flag it.
@@ -36,9 +35,9 @@ Run `git diff --stat origin/<base>...HEAD`.
 - Admin processes: a one-off script without a dry run, not safe to run twice, with a hard-coded address or key instead of the app's settings, or printing personal data → flag it. Run its dry run locally against the seeded database, then run it twice and show the second run changes nothing.
 - Config: env vars read outside the app's settings module, a var the code reads that's missing from `.env.example` (or one listed there that nothing reads), branching on the environment's name, a secret in a `NEXT_PUBLIC_` var, or a hard-coded key or per-environment URL → flag it.
 
-## 4. Check the acceptance criteria
+## 4. Check "Done when"
 Apply `relay:evidence` to every mark.
-Mark each criterion **met**, **not met** or **needs human check**, with evidence: a test name and result, command output, or a manual step you actually performed. For checks you can't do yourself, such as a live voice call or a phone, give the exact steps.
+Mark each line **met**, **not met** or **needs human check**, with evidence: a test name and result, command output, or a manual step you actually performed. For checks you can't do yourself, such as a live voice call or a phone, give the exact steps.
 
 ## 4b. Compare the screens
 When the project's config has `screens` and the ticket changes what a page looks like, read `${CLAUDE_PLUGIN_ROOT}/reference/screens.md` and compare each page it changes with its reference, at every size and in every language the config lists. When the config also names `screens.pairs_dir`, make a before/after pair of each change as well (screens.md, "Before and after pairs"). Send the `relay:screen-checker` agent for both (screens.md, "The screen checker"), and don't open the images here: it returns a line per image, and you open one only when its line flags something. Fix what the ticket owns and compare again; list what's left, and every size seen only in Playwright, as needs human check (the user's real devices). Give the pairs folder's path in the report.
@@ -49,6 +48,4 @@ Use the current mode's list from modes.md, "Definition of Done", including docs 
 ## 6. Report
 Give a checklist table and a one-line verdict: ready, ready with human checks, or not ready.
 
-In a developer-role project, tick nothing: the ticket is the PM's, and the verdict goes in the handoff note (tracker.md).
-
-Tick boxes in the Notion ticket only after a preview the user agrees to (`notion.md`, rule 1; `/relay:implement` proposes the same ticks when it opens the PR), and only for items shown as met. Never tick an unverified item.
+Leave the verdict on the ticket as a `note` only when the user wants it there. Never call an unverified line met.
