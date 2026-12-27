@@ -10,7 +10,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       Refused when the same thing is already open under that parent
   show <id> [--notes]                one item: its stage, its parent and what's under it, its approval, its text
   list [--kind <k>] [--stage <s>] [--parent <id>] [--all]
-  revise <id> --file <f> --why <t>   replace its text and note why; an approval given to the old text no longer counts
+  revise <id> --file <f> --why <t> [--to <role>]
+      replace its text and note why, and print the lines that changed; an approval given to the old text no longer
+      counts
   move <id> <stage>                  change its stage
   note <id> --text <t> | --file <f> [--to <role>]
   approve <id> [--text <t>]          only a role that may (APPROVERS), and only for the text as it is now
@@ -18,10 +20,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
 <f> is a file, or - for standard input. Exit 1 means it was refused or failed, with the reason on standard error.
 
 Who acts is the session's own role, RELAY_ROLE, set when the session is started (one or more of ROLES, with commas):
-every write says it, and an approval needs it. The guard refuses a command that sets it.
+every write says it, and an approval needs it. The guard refuses a command that sets it. An RD is the product owner's:
+only that role writes one, and it's ready for the engineering owner only when it's complete (missing).
 """
 import argparse
 import datetime
+import difflib
 import hashlib
 import importlib.util
 import os
@@ -45,6 +49,9 @@ STAGES = {
 DONE = ("released", "cancelled", "rejected")  # an item in one of these is closed
 KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change"}
 APPROVERS = {"tad": ("principal_engineer",)}  # who may approve each kind that needs it
+WRITERS = {"rd": "product_owner"}  # who alone writes a kind, and moves it to OWN_STAGES
+OWN_STAGES = ("draft", "ready", "on_hold", "rejected")
+RD_TEMPLATE = os.path.join(HERE, "..", "templates", "rd.md")  # its ## headings are what an RD needs before it's ready
 FOOTER_RE = re.compile(r"\n+---\n_[^\n]*, with relay_\s*\Z")
 MARK_RE = re.compile(r"<!-- relay:(approved|sent-back) by=([a-z_]+) version=([0-9a-f]{12}) -->")
 
@@ -88,6 +95,40 @@ def signed(body, roles):
     return f"{plain(body)}\n\n---\n_{who}, with relay_" if who else plain(body)
 
 
+# ---------- what an RD still needs ----------
+
+def sections(body):
+    """{heading: text} of a text's ## headings, those inside a code block aside."""
+    found, name, fenced = {}, None, False
+    for line in plain(body).split("\n"):
+        fenced ^= line.lstrip().startswith("```")
+        if line.startswith("## ") and not fenced:
+            name = line[3:].strip().replace("\u2019", "'")
+            found[name] = ""
+        elif name:
+            found[name] += line + "\n"
+    return {k: v.strip() for k, v in found.items()}
+
+
+def missing(body):
+    """What an RD's text still needs before it's ready: a list of reasons, empty when it's complete."""
+    said, template = sections(body), read_text(RD_TEMPLATE)
+    out = [f"\u201c{name}\u201d is {'empty' if name in said else 'missing'}" for name in sections(template) if not said.get(name)]
+    out += [f"the template's {hint} is still in it" for hint in re.findall(r"<[^<>\n]+>", template) if hint in body]
+    wanted = said.get("What it must do")
+    parts = re.split(r"^### +", wanted or "", flags=re.M)[1:]
+    if wanted and not parts:
+        out.append("\u201cWhat it must do\u201d has no numbered requirement (### R1. \u2026)")
+    for part in parts:
+        title, _, text = part.partition("\n")
+        if "(removed" not in title.lower() and not re.search(r"^\s*[-*] .*\bthen\b", text, re.M | re.I):
+            out.append(f"\u201c{title.strip()}\u201d has no check (- Given \u2026, when \u2026, then \u2026)")
+    for question in re.findall(r"^\s*[-*] \[ \] *(.+)", said.get("Open questions", ""), re.M):
+        if not question.lower().startswith("engineering owner:"):  # those are answered while the TAD is written
+            out.append(f"a question is still open: {question.strip()}")
+    return out
+
+
 # ---------- the actions ----------
 
 class Tickets:
@@ -118,6 +159,19 @@ class Tickets:
                 earlier = True
         return answer or (("changed", None) if earlier else ("waiting", None))
 
+    def need_writer(self, kind, doing):
+        role = WRITERS.get(kind)
+        if role and role not in self.roles:
+            mine = " and ".join(ROLES[r] for r in self.roles) or "none"
+            raise Refused(f"only the {ROLES[role]} {doing}. This session's role: {mine}. A role is set when the session is "
+                          "started; to say something about it, leave them a note")
+
+    @staticmethod
+    def need_complete(body):
+        lacking = missing(body)
+        if lacking:
+            raise Refused("the RD isn't ready yet: " + "; ".join(lacking))
+
     def tad_of(self, rd):
         found = [i for i in self.tool.children(rd.id) if i.kind == "tad"]
         return self.tool.get(found[0].id) if found else None
@@ -126,12 +180,15 @@ class Tickets:
         title = " ".join(title.split())
         if not title or not plain(body):
             raise Refused(f"a {KINDS[kind]} needs a title and a text")
+        self.need_writer(kind, f"writes an {KINDS[kind]}")
         stage = self.stage(kind, stage or STAGES[kind][0])
         if kind == "tad" and stage == "approved":
             raise Refused("a TAD becomes approved with `approve`, not when it's made")
         above = self.tool.get(parent) if parent else None
         if kind == "rd" and above:
             raise Refused("an RD has nothing above it")
+        if kind == "rd" and stage != "draft":
+            self.need_complete(body)
         if kind in ("tad", "ticket"):
             if above is None:
                 raise Refused(f"a {KINDS[kind]} comes from an RD: name it with --parent")
@@ -171,20 +228,27 @@ class Tickets:
         if item.kind in APPROVERS and stage == "approved":
             raise Refused(f"{item} becomes approved with `approve`, by the "
                           + " or ".join(ROLES[r] for r in APPROVERS[item.kind]))
+        if stage in OWN_STAGES:
+            self.need_writer(item.kind, f"moves an RD to {stage}")
+        if item.kind == "rd" and stage == "ready":
+            self.need_complete(item.body)
         self.tool.update(item.id, stage=stage)
         return item
 
-    def revise(self, id, body, why):
+    def revise(self, id, body, why, to=None):
         item = self.tool.get(id)
+        self.need_writer(item.kind, f"changes {item}")
         if not plain(body):
             raise Refused("the new text is empty")
         if version(body) == version(item.body):
             raise Refused(f"that's already the text of {item}: nothing to change")
+        if item.kind == "rd" and item.stage != "draft":
+            self.need_complete(body)
         state, _ = self.approval(item)
         # An approved text that changes needs approving again, so it goes back to waiting for that.
         self.tool.update(item.id, body=signed(body, self.roles),
                          stage="in_review" if item.kind in APPROVERS and state in ("approved", "changed") else None)
-        self.tool.note(item.id, self.says(f"revised {self.today}: {why.strip()}"))
+        self.tool.note(item.id, self.says(f"revised {self.today}: {why.strip()}", to))
         return item, state
 
     def note(self, id, text, to=None):
@@ -243,10 +307,12 @@ def connector(project):
 
 def read_text(path):
     try:
-        text = sys.stdin.read() if path == "-" else open(path, encoding="utf-8").read()
+        if path == "-":
+            return sys.stdin.read()
+        with open(path, encoding="utf-8") as f:
+            return f.read()
     except (OSError, UnicodeDecodeError) as e:
         raise Refused(f"can't read {path}: {e}")
-    return text
 
 
 def no_secrets(*texts):
@@ -278,6 +344,7 @@ def parser():
     c.add_argument("id")
     c.add_argument("--file", required=True)
     c.add_argument("--why", required=True)
+    c.add_argument("--to", choices=list(ROLES))
     c = sub.add_parser("move")
     c.add_argument("id")
     c.add_argument("stage")
@@ -318,6 +385,8 @@ def run(args, tickets, out=print):
         state, who = tickets.approval(item)
         if state:
             out(f"approval: {state}" + (f" ({who})" if who else ""))
+        for reason in missing(item.body) if item.kind == "rd" and item.stage == "draft" else []:
+            out(f"before it's ready: {reason}")
         out("\n" + plain(item.body))
         if args.notes:
             for note in tool.notes(item.id):
@@ -333,8 +402,12 @@ def run(args, tickets, out=print):
     elif act == "revise":
         body = read_text(args.file)
         no_secrets(body, args.why)
-        item, state = tickets.revise(args.id, body, args.why)
+        item, state = tickets.revise(args.id, body, args.why, args.to)
         out(f"revised {item}" + ("; its approval no longer counts, so it needs approving again" if state == "approved" else ""))
+        out("what changed, line by line; every other line is as it was:")
+        for changed in difflib.ndiff(plain(item.body).split("\n"), plain(body).split("\n")):
+            if changed[:2] in ("- ", "+ ") and changed[2:].strip():
+                out(changed)
     elif act == "move":
         out(f"moved {tickets.move(args.id, args.stage)} to {args.stage}")
     elif act == "note":

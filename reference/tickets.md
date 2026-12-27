@@ -20,9 +20,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 |---|---|
 | `setup` | Gets the app ready for the kinds and stages below. Once per project; running it again changes nothing. |
 | `create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]` | Makes one item. Refused when the same title is already open there. |
-| `show <id> [--notes]` | One item: stage, parent, what's under it, approval, text, and with `--notes` its comments. |
+| `show <id> [--notes]` | One item: stage, parent, what's under it, approval, what a draft RD still needs, text, and with `--notes` its comments. |
 | `list [--kind <k>] [--stage <s>] [--parent <id>] [--all]` | One line each; `--all` adds the finished ones. |
-| `revise <id> --file <f> --why <t>` | Replaces the text, and notes why. |
+| `revise <id> --file <f> --why <t> [--to <role>]` | Replaces the whole text, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
 | `move <id> <stage>` | Changes the stage. |
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. |
 | `approve <id>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
@@ -43,9 +43,19 @@ A bug or UI change needs no TAD. Moving an item to `released`, `cancelled` or `r
 
 ## Who's acting
 
-A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude`, with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read and write, but not approve.
+A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude`, with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read, comment, and write what belongs to nobody in particular, but not an RD or an approval.
+
+**An RD is the product owner's.** Only that role writes or changes one, and moves it to `draft`, `ready`, `on_hold` or `rejected`. Anyone can leave a note on it.
 
 A command that sets `RELAY_ROLE` is refused. If a step needs another role, stop, and tell the user whose it is.
+
+## When an RD is ready
+
+`ready` hands the RD to the engineering owner. It's refused while the RD lacks something, and so is a change that would leave a handed-over RD lacking it:
+
+- every heading of `templates/rd.md`, each with something under it, and none of the template's own hints
+- a check for each numbered requirement: `- Given …, when …, then …`. One that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`
+- an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which are answered while the TAD is written
 
 ## Approval
 

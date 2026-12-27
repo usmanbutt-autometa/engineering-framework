@@ -71,6 +71,16 @@ class Shelf:
         return self.comments.get(str(id), [])
 
 
+def ready_rd(**changes):
+    """An RD with everything it needs; a section named in changes says that instead, or goes when it's None."""
+    said = {"The problem": "People who forget their password can't get back in.", "What we want": "They can, on their own.",
+            "What it must do": "### R1. Ask for a link\n\n- Given an account, when they ask, then they get an email.",
+            "What it won't do": "- Text messages.", "How we'll know it worked": "Fewer people make a second account.",
+            "Open questions": "None."}
+    said.update(changes)
+    return "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
+
+
 class Process(unittest.TestCase):
     """The rules that hold whatever the tool is."""
 
@@ -167,6 +177,7 @@ class Process(unittest.TestCase):
     def test_stages_belong_to_their_kind(self):
         self.refused("has no stage “todo”", self.act(PO).move, self.rd.id, "todo")
         self.assertEqual(self.rd.stage, "draft")
+        self.act(PO).revise(self.rd.id, ready_rd(), "all of it")
         self.act(PO).move(self.rd.id, "ready")
         self.assertEqual(self.tool.get(self.rd.id).stage, "ready")
 
@@ -181,7 +192,46 @@ class Process(unittest.TestCase):
         text = "Line one.\r\n\r\nLine two.\n"
         self.assertEqual(tickets.version(text), tickets.version(tickets.signed(text, PO)))
         self.assertEqual(tickets.plain(tickets.signed(tickets.signed(text, PO), EO)), "Line one.\n\nLine two.")
-        self.refused("nothing to change", self.act(EO).revise, self.rd.id, "A reset link by email.", "x")
+        self.refused("nothing to change", self.act(PO).revise, self.rd.id, "A reset link by email.", "x")
+
+    def test_an_rd_is_the_product_owners(self):
+        for roles in (EO, PE, []):
+            self.refused("only the Product owner writes an RD", self.act(roles).create, "rd", "Mine", "x")
+            self.refused("only the Product owner changes RD 1", self.act(roles).revise, self.rd.id, "Mine.", "x")
+            self.refused("only the Product owner moves an RD to rejected", self.act(roles).move, self.rd.id, "rejected")
+        self.act(EO).note(self.rd.id, "How long does the link last?", to="product_owner")  # but anyone can ask
+        self.act(EO).move(self.rd.id, "in_development")  # and building it moves it on
+        self.act(EO + PO).revise(self.rd.id, ready_rd(), "one person with both roles")
+
+    def test_an_rd_is_ready_only_when_its_complete(self):
+        self.refused("“What we want” is missing", self.act(PO).move, self.rd.id, "ready")
+        self.refused("“What it won't do” is empty", self.act(PO).create, "rd", "T", ready_rd(**{"What it won't do": ""}),
+                     stage="ready")
+        new = self.act(PO).create("rd", "Whole", ready_rd(), stage="ready")
+        self.refused("“The problem” is missing", self.act(PO).revise, new.id, ready_rd(**{"The problem": None}), "x")
+        self.act(PO).revise(new.id, ready_rd(**{"What we want": "They can, in a minute."}), "faster", to="engineering_owner")
+        self.assertIn("**Product owner to Engineering owner:** revised 2027-01-04: faster", self.tool.notes(new.id)[-1].text)
+
+    def test_what_an_rd_still_needs(self):
+        def lacks(**changes):
+            return "; ".join(tickets.missing(ready_rd(**changes)))
+        self.assertEqual(lacks(), "")
+        self.assertIn("no numbered requirement", lacks(**{"What it must do": "Send an email."}))
+        self.assertIn("“R2. Expire” has no check", lacks(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n"
+                                                                              "### R2. Expire\nAfter an hour."}))
+        self.assertEqual(lacks(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n### R2. (Removed 2027-01-04: "
+                                                     "not needed)"}), "")
+        self.assertIn("still open: How long?", lacks(**{"Open questions": "- [x] Who? **Answer:** everyone.\n- [ ] How long?"}))
+        self.assertEqual(lacks(**{"Open questions": "- [ ] Engineering owner: can we send email today?"}), "")
+        self.assertEqual(tickets.missing(ready_rd().replace("won't", "won\u2019t").replace("\n", "\r\n")), [])
+        self.assertIn("“The problem” is missing", tickets.missing("```\n## The problem\nx\n```")[0])
+
+    def test_the_template_is_an_rd_with_everything_still_to_say(self):
+        with open(tickets.RD_TEMPLATE, encoding="utf-8") as f:
+            template = f.read()
+        lacking = tickets.missing(template)
+        self.assertTrue(all("template's <" in x or "still open" in x for x in lacking), lacking)
+        self.assertEqual(list(tickets.sections(template)), list(tickets.sections(ready_rd())))
 
     def test_empty_things(self):
         self.refused("needs a title and a text", self.act(PO).create, "rd", "  ", "x")
@@ -294,6 +344,16 @@ class OnGitHub(unittest.TestCase):
         listed = self.go("", "list", "--parent", "1")[1].splitlines()
         self.assertEqual([l.split("  ")[1:3] for l in listed], [["TAD", "[approved]"], ["ticket", "[backlog]"]])
 
+    def test_show_says_what_a_draft_still_needs(self):
+        self.go("product_owner", "create", "rd", "--title", "One", "--file", "-", text=ready_rd(**{"Open questions": None}))
+        self.assertIn("before it's ready: “Open questions” is missing", self.go("", "show", "1")[1])
+        code, said = self.go("product_owner", "revise", "1", "--why", "asked", "--to", "engineering_owner", "--file", "-",
+                             text=ready_rd())
+        self.assertEqual(code, 0)
+        self.assertEqual(said.splitlines()[2:], ["+ ## Open questions", "+ None."])  # only what changed
+        self.assertNotIn("before it's ready", self.go("", "show", "1")[1])
+        self.assertEqual(self.go("product_owner", "move", "1", "ready")[0], 0)
+
     def test_a_stage_is_one_label_and_a_finished_item_is_closed(self):
         self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text="It 404s.")
         self.assertEqual(self.go("engineering_owner", "move", "1", "in_progress")[0], 0)
@@ -341,6 +401,21 @@ class Settings(unittest.TestCase):
         self.assertEqual(relay_config.validate(dict(TRACKER)), [])
         self.assertIn("tracker.repo: missing", relay_config.validate({"tracker": {"kind": "github"}})[0])
         self.assertIn("tracker.repo: must be", relay_config.validate({"tracker": {"kind": "github", "repo": "sample"}})[0])
+
+    def test_a_product_owner_starts_without_the_rules_for_code(self):
+        project = relay_config.Project(dict(TRACKER, project="Sample"), "/nonexistent/sample", "code")
+        self.addCleanup(os.environ.pop, "RELAY_ROLE", None)
+        os.environ["RELAY_ROLE"] = "product_owner"
+        said = session_start.context(project)
+        self.assertIn("the user is the Product owner", said)
+        self.assertIn("it is never permission", said)
+        self.assertIn("/relay:rd", said)
+        for word in ("commit subjects", "worktree", "/relay:init", "MVP mode"):
+            self.assertNotIn(word, said)
+        self.assertLess(len(said), 3000)
+        self.assertIn("in the middle of a relay skill", session_start.context(project, source="compact"))
+        os.environ["RELAY_ROLE"] = "product_owner, engineering_owner"  # one person with both still writes code
+        self.assertIn("commit subjects", session_start.context(project))
 
     def test_session_start_says_the_role(self):
         project = relay_config.Project(dict(TRACKER, project="Sample"), "/nonexistent/sample", "code")

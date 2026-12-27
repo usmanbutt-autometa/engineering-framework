@@ -101,6 +101,7 @@ The first interactive session in a new context repo asks you to trust the folder
 | `/relay:status` | Any time | Read-only: where every RD and ticket stands, new bugs, open PRs, Notion/git drift, what each environment runs and whether Staging is attached to Production, env vars missing on Staging, PM feedback since it was last recorded, requirement changes the BRD is missing, what to do next |
 | `/relay:feedback` | After talking to the PM | Writes what the PM said in person into Notion: TAD §14/§15, ticket revisions, approvals (→ Locked, → Ready for Release), bug reports |
 | `/relay:spike` | Research | Build-vs-buy or feasibility, verified hands-on; recommendation into the BRD and the ticket |
+| `/relay:rd` | Requirements, with the product owner | Asks what's missing, writes the RD, and hands it over once it's complete; answers engineering's questions on it, and changes it. In any app with a connector (`reference/tickets.md`) |
 | `/relay:tad` | Technical design | Writes the TAD from the template, grounded in the BRD and the repo; revision mode when the BRD changes |
 | `/relay:tickets` | Decomposition | TAD §12 → Ticket-Template-2.0 tickets linked to the RD (once it's Locked; in mvp, after a warning and your go) |
 | `/relay:sprint` | Monday planning | Plan, start or close a sprint; carry unfinished work over |
@@ -416,6 +417,7 @@ reference/                   shared knowledge the skills read, split by topic so
   config.md                  .claude/relay.json schema, with a worked example
   context-repo.md            the context repo: layout, one-home rule, formats
 connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
+templates/rd.md              what an RD says; its headings are what one needs before it's ready
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
 hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash; its rules are in guard_rules.py), secret_guard.py (Read,
