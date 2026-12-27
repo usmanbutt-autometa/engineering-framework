@@ -20,6 +20,7 @@ Take `$ARGUMENTS`, or `list --kind rd --stage ready` and ask which. Then `show <
 
 ## 2. Read before you write
 - **The code this touches:** `CLAUDE.md`, `claude-context/INDEX.md` and what it links, the structure, the closest thing that already exists, and its tests. Run it when you're not sure what it does.
+- **What's been found out already:** the spikes under this RD (`show` lists them), and any other on the subject (`list --kind spike --all`). One that's still open comes first: say so, and stop.
 - **The context repo,** when there is one: `PRODUCT.md`, `ARCHITECTURE.md` and `decisions/`.
 - **What running it well asks:** `${CLAUDE_PLUGIN_ROOT}/reference/twelve-factor.md` is an index. Read only the files for what this adds: a dependency, a setting or secret, a service, state that has to last, an app that takes requests, slow or timed work, a task on existing data, logs. When it changes how something ships, read `release-models.md`, "Build, release and run", too.
 
@@ -50,8 +51,6 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" create tad --parent <r
 TAD_ENDS
 ```
 If it's refused, fix what it names; a requirement you can't meet is a question for Product, not a line to fill in. A draft that's finished later goes with `move <id> in_review`.
-
-With a context repo, offer to record each choice that's hard to undo as an ADR there, `proposed` (`${CLAUDE_PLUGIN_ROOT}/reference/context-repo.md`).
 
 Finish with its link and what's next: the principal engineer answers with `/relay:approve <id>` in their session, and then `/relay:tickets <rd>` makes the tickets. Never approve it from here on your own; when the user holds both roles and asks for it, follow `/relay:approve`.
 

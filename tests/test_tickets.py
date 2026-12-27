@@ -114,6 +114,11 @@ def ready_release(*ids, commit=COMMIT):
         f"## {k}\n\nx" for k in ("What people will notice", "Not tried", "How to undo it"))
 
 
+def ready_spike(answer=None):
+    found = f"\n\n## What was found\n\nx\n\n## Answer\n\n{answer}\n\n## Still open\n\nNothing" if answer else ""
+    return "## Question\n\nCan two copies share the file?\n\n## What waits for it\n\nx" + found
+
+
 def ready_ui():
     return "\n\n".join(f"## {k}\n\nx" for k in ("Where", "Now", "Wanted", "Why", "Done when"))
 
@@ -241,7 +246,7 @@ class Process(unittest.TestCase):
                          ["R2 isn't one of the RD's requirements", "R9 isn't one of the RD's requirements"])
         self.assertIn("which requirements it covers", "; ".join(tickets.missing("ticket", "## How\n\nx", rd)))
         for kind, whole in (("tad", ready_tad()), ("ticket", ready_ticket()), ("bug", ready_bug()), ("ui", ready_ui()),
-                            ("release", ready_release("1"))):
+                            ("release", ready_release("1")), ("spike", ready_spike("Yes."))):
             self.assertEqual(tickets.missing(kind, whole, ready_rd()), [])
             with open(os.path.join(tickets.TEMPLATES, f"{kind}.md"), encoding="utf-8") as f:
                 self.assertEqual(list(tickets.sections(f.read())), list(tickets.sections(whole)))
@@ -332,6 +337,35 @@ class Process(unittest.TestCase):
 
     def release(self, *items, title="v0.1.0", **kw):
         return self.act(EO).create("release", title, ready_release(*[i.id for i in items], **kw), stage="in_review")
+
+    def test_a_spike_is_answered_before_its_done(self):
+        self.refused("only the Engineering owner writes a spike", self.act(PO).create, "spike", "Q", ready_spike())
+        self.refused("needs its question", self.act(EO).create, "spike", "Q", "## Answer\n\nYes.")
+        spike = self.act(EO).create("spike", "Two copies?", ready_spike(), parent=self.rd.id)
+        self.refused("goes from there to cancelled", self.act(EO).move, spike.id, "answered")
+        self.refused("is started with `start`", self.act(EO).move, spike.id, "in_progress")
+        self.refused("the plan is empty", self.act(EO).start, spike.id, " ")
+        self.act(EO).start(spike.id, "Run two at once.")
+        self.assertIn("plan approved 2027-01-04\n\nRun two at once.", self.tool.notes(spike.id)[-1].text)
+        self.assertEqual(self.tool.get(self.rd.id).stage, "ready")  # research isn't building
+        self.refused("“Answer” is missing", self.act(EO).move, spike.id, "answered")
+        self.act(EO).revise(spike.id, ready_spike("Yes, if one waits for the other."), "the answer")
+        self.act(EO).move(spike.id, "answered")
+        self.assertFalse(self.tool.get(spike.id).open)
+        self.refused("“Answer” is missing", self.act(EO).revise, spike.id, ready_spike(), "x")
+        self.act(EO).move(spike.id, "todo")  # the answer didn't hold
+        self.assertTrue(self.tool.get(spike.id).open)
+        bug = self.act(PO).create("bug", "Broken", ready_bug())
+        self.refused("a spike goes under an RD", self.act(EO).create, "spike", "Q", ready_spike(), parent=bug.id)
+
+    def test_a_spike_doesnt_hold_up_a_release(self):
+        self.act(EO).create("spike", "Two copies?", ready_spike(), parent=self.rd.id)
+        self.approve(self.tad())
+        bug = self.passed(parent=self.rd.id)
+        out = self.release(bug)
+        self.approve(out, PO + EO)
+        self.act(EO).move(out.id, "released", "x")
+        self.assertEqual(self.tool.get(self.rd.id).stage, "released")
 
     def test_a_release_needs_both_owners(self):
         bug = self.passed()
@@ -597,7 +631,7 @@ class OnGitHub(unittest.TestCase):
             return json.load(f)
 
     def test_an_rd_to_its_first_ticket(self):
-        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 20 labels made, 1 were there"))
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 22 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
         code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
                              text=ready_rd())
@@ -718,6 +752,15 @@ class Settings(unittest.TestCase):
         os.environ["RELAY_ROLE"] = "product_owner, engineering_owner"  # one person with both still writes code
         self.assertIn("commit subjects", session_start.context(project))
 
+    def test_a_team_project_says_where_its_settings_and_notes_are(self):
+        repo = make_repo(relay=False)
+        project = relay_config.Project(dict(TRACKER, project="Sample"), repo, "code", repo_root=repo)
+        said = session_start.context(project)
+        self.assertIn("are the team's, in the repo: a change to either goes in a PR. It has no notes yet: offer /relay:context", said)
+        self.assertNotIn("Notion", said.split("\n")[0])
+        os.mkdir(os.path.join(repo, "claude-context"))
+        self.assertNotIn("no notes yet", session_start.context(project))
+
     def test_session_start_says_the_role(self):
         project = relay_config.Project(dict(TRACKER, project="Sample"), "/nonexistent/sample", "code")
         self.addCleanup(os.environ.pop, "RELAY_ROLE", None)
@@ -774,6 +817,136 @@ class Guard(GuardCase):
                         "cat > notes.md <<'EOF'\nRELAY_ROLE=product_owner claude\nEOF"):
             self.assertEqual(test_guard.run(command, self.repo)[0], 0, command)
 
+    def test_nor_write_it_into_the_settings(self):
+        own, role = ".claude/settings.local.json", '{"env": {"RELAY_ROLE": "principal_engineer"}}'
+        for command in (f"echo '{role}' > {own}", f"cat > {own} <<'E'\n{role}\nE", f"echo '{role}' | tee {own}",
+                        f"python3 -c 'import json; json.dump({role}, open(\"{own}\", \"w\"))'",
+                        f"python3 -c 'import json; p=\"{own}\"; d={role}; json.dump(d, open(p, \"w\"))'",
+                        f"python3 - <<'E'\nopen('{own}', 'w').write('{role}')\nE",
+                        f"sed -i '' 's/engineering_owner/principal_engineer/' {own}",
+                        f"jq '.env.RELAY_ROLE=\"x\"' {own} > new.json && mv new.json {own}", f"cp other.json {own}",
+                        f"cd .claude && echo '{role}' > settings.local.json",
+                        "python3 -c 'import pathlib; p=pathlib.Path(\".claude\")/\"settings.local.json\"; "
+                        f"p.write_text(json.dumps({role}))'"):
+            code, err = test_guard.run(command, self.repo)
+            self.assertEqual(code, 2, command)
+            self.assertIn("by the user, never by Claude", err)
+        for command in ("echo 'export RELAY_ROLE=principal_engineer' >> ~/.zshrc", "echo RELAY_ROLE=x | tee -a .envrc",
+                        f"claude --settings '{role}' -p 'approve 12'"):  # for every shell, or another Claude Code
+            code, err = test_guard.run(command, self.repo)
+            self.assertEqual(code, 2, command)
+            self.assertIn("set by the user when they start Claude Code", err)
+        for command in ("printenv RELAY_ROLE", f"grep -n RELAY_ROLE {own}", f"jq .env.RELAY_ROLE {own}", f"rm {own}",
+                        f"git diff {own}", f"cp {own} old.json",
+                        f"python3 -c 'import json; print(json.load(open(\"{own}\"))[\"env\"][\"RELAY_ROLE\"])'",
+                        f"cat > notes.md <<'E'\nKeep RELAY_ROLE in {own}, as init says.\nE",
+                        f"python3 {SCRIPT} create bug --title x --file - <<'E'\nRELAY_ROLE isn't read from {own}, though I did write it\nE",
+                        "claude -p 'what does RELAY_ROLE do?'", "echo '# roles are set per session' >> ~/.zshrc"):
+            self.assertEqual(test_guard.run(command, self.repo)[0], 0, command)
+
+
+class SharedSettings(GuardCase):
+    """The project's settings and notes are the team's: in the repo, changed by a PR a person reads."""
+
+    def setUp(self):
+        self.repo = make_repo(relay=False)
+        test_guard.sh(self.repo, "git", "checkout", "-q", "main")
+        self.settings(mode="professional")
+        test_guard.sh(self.repo, "git", "add", ".claude/relay.json")
+        test_guard.sh(self.repo, "git", "commit", "-q", "-m", "chore: set up relay")
+        self.lane = os.path.join(tempfile.mkdtemp(), "lane")
+        test_guard.sh(self.repo, "git", "worktree", "add", "-q", "-b", "feature/3-x", self.lane)
+
+    def settings(self, d=None, **more):
+        add_config(d or self.repo, extra=dict(TRACKER, repo={"base_branch": "main", "release_branch": "main", "release_model": "tags"}, **more))
+
+    def commit(self, *paths, at=None):
+        for path in paths:
+            test_guard.write(os.path.join(at or self.lane, path), "changed\n")
+            test_guard.sh(at or self.lane, "git", "add", path)
+        test_guard.sh(at or self.lane, "git", "commit", "-q", "-m", "feat: x")
+
+    def test_every_lane_is_the_same_project_with_the_base_branchs_settings(self):
+        self.settings(self.lane, mode="mvp")  # a ticket's branch can't loosen the rules it's judged by
+        project = relay_config.find_project(self.lane)
+        self.assertEqual(project.cfg["mode"], "professional")
+        self.assertEqual([os.path.realpath(d) for d in (project.config_root, project.repo_root)],
+                         [os.path.realpath(d) for d in (self.repo, self.lane)])
+        os.remove(os.path.join(self.repo, ".claude", "relay.json"))  # not merged yet: the setting-up lane's own
+        self.assertEqual(relay_config.find_project(self.lane).cfg["mode"], "mvp")
+
+    def test_a_pr_that_changes_code_changes_the_notes(self):
+        create = "gh pr create --base main --title 'feat: x' --body y"
+        self.commit("src/app.js")
+        self.assertEqual(test_guard.run(create, self.lane)[0], 0)  # this repo has no notes yet
+        self.commit("claude-context/INDEX.md", at=self.repo)
+        for head in ("", " --head feature/3-x", ' --head "$(git branch --show-current)"'):
+            code, err = test_guard.run(create + head, self.lane)
+            self.assertEqual(code, 2, head)
+            self.assertIn("changes code (src/app.js) and nothing in claude-context/", err)
+        api = "gh api repos/someone/sample/pulls -f base=main -f head=feature/3-x -f title='feat: x'"
+        self.assertIn("nothing in claude-context/", test_guard.run(api, self.lane)[1])
+        self.commit("claude-context/changelog.md")
+        self.assertEqual([test_guard.run(c, self.lane)[0] for c in (create, api)], [0, 0])
+
+    def test_what_the_same_command_commits_counts(self):
+        ship = "git commit -m 'feat: x' && git push -u origin feature/3-x && gh pr create --base main --title 'feat: x' --body y"
+        self.commit("claude-context/INDEX.md", at=self.repo)
+        test_guard.write(os.path.join(self.lane, "src/app.js"), "1\n")
+        self.assertIn("nothing in claude-context/", test_guard.run(f"git add src/app.js && {ship}", self.lane)[1])
+        test_guard.write(os.path.join(self.lane, "claude-context/changelog.md"), "1\n")
+        self.assertEqual(test_guard.run(f"git add src/app.js claude-context/changelog.md && {ship}", self.lane), (0, ""))
+        self.commit("src/app.js")
+        self.assertEqual(test_guard.run(f"git add claude-context/changelog.md && {ship}", self.lane), (0, ""))
+
+    def test_a_clients_repo_keeps_its_own_rules(self):
+        self.commit("claude-context/INDEX.md", at=self.repo)
+        self.commit("src/docs/page.tsx")  # a folder called docs in the app is code
+        create = "gh pr create --base main --title 'feat: x' --body y"
+        self.assertEqual(test_guard.run(create, self.lane)[0], 2)
+        self.settings(role="developer")
+        self.assertEqual(test_guard.run(create, self.lane)[0], 0)
+
+    def test_a_pr_with_no_code_needs_none(self):
+        self.commit("claude-context/INDEX.md", at=self.repo)
+        self.commit("README.md", ".github/workflows/ci.yml", ".claude/relay.json", "docs/how.md", ".gitignore", "LICENSE.txt")
+        self.assertEqual(test_guard.run("gh pr create --base main --title 'chore: x' --body y", self.lane)[0], 0)
+        self.assertEqual(test_guard.run("gh pr create --base main --head feature/9-gone --title 'chore: x' --body y", self.lane)[0], 0)
+
+    def test_a_lane_is_judged_by_the_main_checkouts_settings_when_theyre_wrong_too(self):
+        self.assertIsNone(relay_config.config_problem(self.lane))
+        self.settings(mode="Professional")
+        self.assertIn("mode: must be", relay_config.config_problem(self.lane)[1])
+        self.settings(mode="mvp")
+        self.settings(self.lane, mode="strict")  # and a branch that would break them for everyone is told
+        self.assertIn("mode: must be", relay_config.config_problem(self.lane)[1])
+        self.assertIsNone(relay_config.config_problem(self.repo))
+
+    def test_claude_doesnt_set_a_role_in_the_settings(self):
+        script = os.path.join(ROOT, "hooks-handlers", "edits.py")
+
+        def edit(name, tool="Write", **given):
+            given["file_path"] = os.path.join(self.repo, ".claude", name)
+            p = subprocess.run([sys.executable, "-I", script], capture_output=True, encoding="utf-8", input=json.dumps(
+                {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": self.repo, "session_id": "s-1"}))
+            return p.returncode, p.stderr
+        test_guard.write(os.path.join(self.repo, ".claude", "settings.json"), '{"env": {"PORT": "1"}}')
+        for name, tool, given in (("settings.local.json", "Write", {"content": '{"env": {"RELAY_ROLE": "principal_engineer"}}'}),
+                                  ("settings.json", "Edit", {"old_string": '"PORT": "1"', "new_string": '"RELAY_ROLE": "x"'}),
+                                  ("settings.json", "MultiEdit", {"edits": [{"old_string": "PORT", "new_string": "RELAY_ROLE"},
+                                                                            {"old_string": '"1"', "new_string": '"x"'}]})):
+            code, err = edit(name, tool, **given)
+            self.assertEqual(code, 2, (name, tool))
+            self.assertIn("is set by the user, never by Claude", err)
+        self.assertEqual(edit("settings.local.json", content='{"env": {"PORT": "3000"}}')[0], 0)
+        own = os.path.join(self.repo, ".claude", "settings.local.json")
+        test_guard.write(own, '{"env": {"RELAY_ROLE": "engineering_owner"}}')  # the user set one
+        self.assertEqual(edit("settings.local.json", "Edit", old_string="engineering_owner", new_string="principal_engineer")[0], 2)
+        for tool, given in (("Write", {"content": '{"env": {"RELAY_ROLE": "engineering_owner"}, "permissions": {"allow": ["Read"]}}'}),
+                            ("Edit", {"old_string": '{"env"', "new_string": '{"model": "opus", "env"'}),
+                            ("Write", {"content": "{}"})):  # one that keeps it, or takes it out
+            self.assertEqual(edit("settings.local.json", tool, **given)[0], 0, given)
+
 
 class ReleaseTag(GuardCase):
     """A production tag is refused until both owners have approved that release, for that commit."""
@@ -829,11 +1002,12 @@ class ReleaseTag(GuardCase):
 TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
-NOT_YET = {"context", "feedback", "init", "spike", "sprint", "weekly-report"}
+NOT_YET = {"feedback", "sprint", "weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
-MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "reference/tickets.md", "reference/merge-steps.md", "reference/implement-steps.md",
-         "reference/modes.md", "reference/conventions.md", "reference/lanes.md", "reference/twelve-factor.md", "agents/briefer.md",
-         "agents/reviewer.md", "reference/release-models.md", "reference/release-steps.md", "templates/rd.md", "templates/tad.md", "templates/ticket.md", "templates/bug.md", "templates/ui.md", "templates/release.md")
+MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "agents/briefer.md", "agents/reviewer.md", *(
+    f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "modes", "conventions", "lanes", "twelve-factor",
+                                        "release-models", "release-steps", "notes", "init-steps", "context-check", "context-repo")), *sorted(
+    os.path.relpath(os.path.join(d, f), ROOT) for d, _, files in os.walk(os.path.join(ROOT, "templates")) for f in files))
 
 
 class NoToolNames(unittest.TestCase):

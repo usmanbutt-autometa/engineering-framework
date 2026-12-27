@@ -114,7 +114,7 @@ class Upkeep(unittest.TestCase):
         write(os.path.join(ctx, "NOW.md"), "x\n" * 41)  # NOW.md alone over its limit
         text = context_for(ctx)
         self.assertIn("NOW.md is 41 lines (the limit is 40", text)
-        self.assertIn("Notion 'Added while building' note", text)
+        self.assertIn("build detail to a note on the ticket", text)
         self.assertIn("AGENTS.md's Working agreements", text)
         write(os.path.join(ctx, "NOW.md"), "x\n" * 30)
         write(os.path.join(ctx, "AGENTS.md"), "x\n" * 130)  # together over 150
@@ -143,7 +143,7 @@ class InvalidConfig(unittest.TestCase):
         text = context_for(repo)
         self.assertIn("relay.json at", text)
         self.assertIn("is invalid: line 1", text)
-        self.assertNotIn("has no .claude/relay.json yet", text)
+        self.assertNotIn("it isn't a relay project yet", text)
 
     def test_wrong_types_and_values_are_reported_and_dont_silence_the_rules(self):
         text = context_for(single_repo(mode="Professional", people="Priya"))
@@ -166,15 +166,48 @@ class InvalidConfig(unittest.TestCase):
 class Shape(unittest.TestCase):
     def test_a_folder_with_no_config_is_offered_setup(self):
         folder = init_repo(tempfile.mkdtemp())
-        self.assertIn("has no .claude/relay.json yet", context_for(folder))
-        self.assertIn("/relay:context create", context_for(folder))
+        text = context_for(folder)
+        self.assertIn("it isn't a relay project yet", text)
+        self.assertIn("It may only be behind: `git fetch`", text)  # a teammate who cloned before it was set up
+        self.assertIn("offer /relay:init", text)
+        for role, said in (("engineering_owner", "offer /relay:init"), ("product_owner", "it's the engineering owner who sets it up")):
+            text = context_for(folder, env={"RELAY_ROLE": role})
+            self.assertIn(said, text)
+            self.assertIn("In this session the user is the " + role.replace("_", " ").capitalize(), text)
+
+    def test_a_new_clone_is_told_where_the_teams_settings_are(self):
+        """Under branches they're on staging, which a new clone isn't on."""
+        for base, model in (("staging", "branches"), ("main", "tags")):
+            bare, repo = tempfile.mkdtemp(), init_repo(tempfile.mkdtemp())
+            sh(repo, "git", "commit", "-q", "--allow-empty", "-m", "chore: start")
+            sh(repo, "git", "branch", "-M", "main")
+            clone = os.path.join(tempfile.mkdtemp(), "clone")
+            sh(repo, "git", "checkout", "-q", "-B", base)
+            write(os.path.join(repo, ".claude", "relay.json"), json.dumps(
+                {"project": "Test", "mode": "mvp", "repo": {"release_model": model, "base_branch": base, "release_branch": "main"}}))
+            sh(bare, "git", "init", "-q", "--bare", "-b", "main", bare)
+            sh(repo, "git", "remote", "add", "origin", bare)
+            sh(repo, "git", "push", "-q", "origin", "main")
+            sh(bare, "git", "clone", "-q", bare, clone)
+            self.assertIn("It may only be behind: `git fetch`", context_for(clone))
+            sh(repo, "git", "add", ".claude/relay.json")
+            sh(repo, "git", "commit", "-q", "-m", "chore: set up relay")
+            sh(repo, "git", "push", "-q", "origin", base)
+            sh(clone, "git", "fetch", "-q", "origin")
+            text = context_for(clone)
+            self.assertIn(f"this checkout lacks its settings (.claude/relay.json), which are on origin/{base}", text)
+            self.assertIn("offer `git switch staging && git pull --ff-only`" if base == "staging" else "offer `git pull --ff-only`", text)
+
+    def test_the_start_command_loads_this_plugin(self):
+        self.assertIn(f"RELAY_ROLE=<role> claude --plugin-dir {os.path.dirname(HERE)}, with product_owner",
+                      context_for(single_repo(tracker={"kind": "github", "repo": "someone/sample"})))
 
     def test_a_project_made_by_a_newer_relay_says_to_update_relay(self):
         """A relay_version newer than this relay (a teammate's, say) gets one line, not the upgrade notes."""
         text = context_for(single_repo(relay_version="99.0.0"))
         self.assertIn(f"This project was set up with relay 99.0.0, newer than this relay ({VERSION}), which may not "
                       "know all of its config. Tell the user, and suggest updating relay: "
-                      "`git -C ~/.claude/skills/relay pull --ff-only`, then /reload-plugins.", text)
+                      f"`git -C {os.path.dirname(HERE)} pull --ff-only`, then /reload-plugins.", text)
         self.assertNotIn("Mention this to the user once", text)
         self.assertNotIn("newer than this relay", context_for(single_repo(relay_version="99.0.0"), source="compact"))
         self.assertNotIn("newer than this relay", context_for(single_repo(relay_version=VERSION)))

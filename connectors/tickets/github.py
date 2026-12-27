@@ -12,9 +12,10 @@ import subprocess
 
 from tickets import DONE, KINDS, STAGES, Item, Note, Refused, Unreachable
 
-KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "release": "release"}
+KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "spike": "spike",
+               "release": "release"}
 KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04",
-                "release": "0052cc"}
+                "spike": "c5def5", "release": "0052cc"}
 STAGE = "stage: "
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
 ISSUE = "number title body state url createdAt labels(first: 100) { nodes { name } } parent { number url }"
@@ -141,7 +142,7 @@ class GitHub:
             change["labels"] = [name for name in now if not name.startswith(STAGE)] + [stage_label(stage)]
             change["state"] = "closed" if stage in DONE else "open"
             if stage in DONE:
-                change["state_reason"] = "completed" if stage == "released" else "not_planned"
+                change["state_reason"] = "completed" if stage in ("released", "answered") else "not_planned"
         self.send(f"issues/{n}", change, "PATCH")
 
     def note(self, id, text):

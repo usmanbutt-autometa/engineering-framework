@@ -559,7 +559,7 @@ class ContextRepos(Checks):
         code, err = run('git add NOW.md && git commit -m "docs(context): record VA-8"', self.ctx)
         self.assertEqual(code, 2)
         self.assertIn("NOW.md would be 41 lines in this commit; the limit is 40", err)
-        self.assertIn("'Added while building'", err)
+        self.assertIn("goes in a note on the ticket", err)
         self.assertEqual(run('git commit -am "docs(context): record VA-8"', self.ctx)[0], 2)  # -a takes it too
         self.assertEqual(run('git commit -m "docs(context): record VA-8" -- NOW.md', self.ctx)[0], 2)
         sh(self.ctx, "git", "add", "NOW.md")
@@ -644,10 +644,23 @@ class ContextRepos(Checks):
 class ContextTemplate(Checks):
     SETTINGS = os.path.join(HERE, "..", "templates", "context-repo", ".claude", "settings.json")
 
-    def test_relay_and_rtk_are_switched_on_per_project(self):
+    def test_a_code_repos_settings(self):
+        with open(os.path.join(HERE, "..", "templates", "repo", ".claude", "settings.json")) as f:
+            cfg = json.load(f)
+        rules = cfg["permissions"]
+        self.assertEqual(rules["additionalDirectories"], ["../<repo>.worktrees"])  # the lanes', beside the repo
+        for script in ("lane.py", "tickets.py"):  # another script passed off as relay's still asks
+            self.assertIn(f"Bash(python3 * *hooks-handlers/{script}*)", rules["ask"])
+        asks = [r for r in rules["allow"] if "tickets.py" in r and not re.search(r"tickets\.py\"? (?:show |list|waiting)", r)]
+        self.assertEqual(asks, [])  # what writes to the tickets asks
+        for rule in ("Bash(git push*)", "Bash(gh pr create*)", "Bash(gh pr merge*)"):
+            self.assertIn(rule, rules["ask"])
+        self.assertNotIn("env", cfg)  # a role is one person's
+
+    def test_a_context_repos_settings(self):
         with open(self.SETTINGS) as f:
             cfg = json.load(f)
-        self.assertIs(cfg["enabledPlugins"]["relay@skills-dir"], True)
+        self.assertEqual([p for p in cfg["enabledPlugins"] if p.startswith("relay@")], [])  # it would be another relay
         self.assertIs(cfg["enabledPlugins"]["typescript-lsp@claude-plugins-official"], True)  # 0.25.0: code intelligence
         self.assertNotIn("pyright-lsp@claude-plugins-official", cfg["enabledPlugins"])  # false import errors from the root
         # 0.27.0: build sessions at high, not xhigh; TAD, spike and debugging raise it through their skills' effort

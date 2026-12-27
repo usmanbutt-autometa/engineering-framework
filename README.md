@@ -2,13 +2,11 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't switch it on in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve`, `tickets`, `implement`, `fix`, `test`, `report`, `release` and `status` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `implement`, `fix`, `test`, `report`, `release` and `status` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. `feedback`, `sprint` and `weekly-report` still work the way relay does, with Notion or Plane.
 
 ## relay
 
 A personal Claude Code workflow for Autometa projects. It runs the engineer's side of the company process, from the PM's RD and BRD through spike, TAD, tickets, build, PM testing and fixes to release and the weekly report. It keeps the project's Notion Delivery databases in step with git, enforces the Autometa git rules, and builds in the twelve-factor practices (all but factor X so far).
-
-It's installed at `~/.claude/skills/relay` as `relay@skills-dir`, and developed in a separate clone (see "Developing relay"). After installing a release, run `/reload-plugins` in every open session: a session keeps the hooks it started with, and relay tells a session whose hooks are older than the installed relay.
 
 ## How it flows
 
@@ -43,66 +41,58 @@ Both images are generated: after changing relay's flow, run `python3 docs/workfl
 
 ## Before you start
 
-- **Notion MCP** connected (`/mcp`), signed in with an account that can see the project's Delivery page. Most commands read or write Notion, and they stop if it isn't connected.
-- **`gh`** signed in as you (`gh auth status`), for PRs and for creating the context repo.
+- **The app that keeps the tickets,** signed in as yourself: for GitHub Issues, `gh` (`gh auth status`), which opens the PRs too. `feedback`, `sprint` and `weekly-report` still need the Notion MCP connected (`/mcp`).
 - **`git`** 2.28 or newer (`/relay:context create` runs `git init -b main`) and **`python3`** 3.9 or newer (standard library only) for the hooks.
-- **Searching code:** Claude Code's own `rg` and `grep` are enough. A search that would print a real `.env` asks first, and from the context repo's root `grep` sees no code unless you name the folder (`rg` does).
+- **Searching code:** Claude Code's own `rg` and `grep` are enough. A search that would print a real `.env` asks first, and from a context repo's root `grep` sees no code unless you name the folder (`rg` does).
 - **Optional:** `uv` and `npm` for the dependency checks; the Supabase CLI for a local database copy.
-- **rtk** is optional. Without it, the context repo's rtk hook does nothing.
 
 ## Install
 
-1. Clone relay where Claude Code finds it as `relay@skills-dir`:
-   ```
-   git clone https://github.com/usmanbutt-autometa/engineering-framework.git ~/.claude/skills/relay
-   ```
-2. Switch it off for every project, so only relay projects see it (see "Only in relay projects" below):
-   ```
-   claude plugin disable relay@skills-dir --scope user
-   ```
-3. Switch it on per project. A context repo's `.claude/settings.json` does this; for the first session in a new one, see "Starting a new project" below. A single code repo without a context repo uses `--scope local` ("Per-project setup").
-4. In every session that's already open, run `/reload-plugins`, or start a new session. Do the same after each `git -C ~/.claude/skills/relay pull --ff-only`: relay tells a session whose hooks are older than the installed relay.
-5. Check it's working: start Claude Code in a relay project and type `/relay:`, which lists the commands; in any other folder it lists none. `/relay:status` then reports where the project stands. `claude plugin validate ~/.claude/skills/relay` checks the plugin itself.
+It's under development, so for now it's loaded one session at a time, from a clone, with the role you have in that session:
 
-## Developing relay
+```
+git clone https://github.com/usmanbutt-autometa/engineering-framework.git ~/code/engineering-framework
+cd <your project>
+RELAY_ROLE=engineering_owner claude --plugin-dir ~/code/engineering-framework
+```
 
-relay is developed in a separate clone, `~/code/relay`, never in the installed copy:
-- **Outside `~/.claude/skills`.** Every folder there with a `.claude-plugin/plugin.json` loads as a plugin when a session starts, so a clone there would be a second `relay`.
-- **Tests and checks run in the clone:** `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_guard tests.test_session_start tests.test_robustness tests.test_lanes tests.test_presence tests.test_writes tests.test_messages tests.test_stop tests.test_room tests.test_room_guard tests.test_developer tests.test_sound tests.test_screens` (about 4–8 minutes; run it under a newer Python too, `"$(uv python find 3.12)" -m unittest …`, since the hooks support 3.9 and later), and `claude plugin validate ~/code/relay`.
-- **A release is pushed from the clone,** then installed with `git -C ~/.claude/skills/relay pull --ff-only` and `/reload-plugins` in every open session. Project sessions only ever run released relay.
-- **A live trial.** `claude --plugin-dir ~/code/relay` loads the clone for one session, as `relay@inline`; run `/reload-plugins` after each edit. Claude Code's plugin loading reference ("Name conflicts") says a `--plugin-dir` plugin takes precedence over a skills-directory plugin of the same name: the installed relay doesn't load in that session, and `/plugin`'s **Errors** tab says the name is "already taken by a session-only plugin". The trial copy is on for that session whatever the project's settings say, and its hooks act there, so use a throwaway project (a scratch context repo with its own test config), never a real one.
+Where relay itself is installed, this copy takes its place for that session. Never clone it into `~/.claude/skills`: every plugin there loads in every session, and relay's own folder is relay's. Installing it for a whole team, as a plugin, comes later.
 
-## Only in relay projects
+## Setting up a project
 
-relay and rtk are off globally and on only where a project switches them on, so your other projects never see them:
-- **relay** is disabled at user level: `claude plugin disable relay@skills-dir --scope user`. A context repo's `.claude/settings.json` turns it back on with `"enabledPlugins": {"relay@skills-dir": true}`. Project settings beat user settings, so it's on there and off everywhere else.
-- **rtk** has no global hook: remove it with `rtk init -g --uninstall`. The context repo's `.claude/settings.json` adds the hook, guarded so it does nothing if rtk isn't installed. The rtk program itself stays installed and inert.
-- **TypeScript code intelligence** (Anthropic's `typescript-lsp` plugin) gives Claude the `LSP` tool: exact definitions, references and types, and, once its server is running, the type errors it finds in files Claude touches. The context repo's `.claude/settings.json` switches it on, and it takes two one-time steps:
+Once per project, by its engineering owner: start Claude in the code repo as above, and run `/relay:init`. It reads the repo, asks only what it can't see (how strict to be, where the tickets live, where the product runs), and opens one PR with what everybody shares:
+- `.claude/relay.json`, the project's settings (`reference/config.md`), and `.claude/settings.json`, Claude Code's own for this repo: what runs without asking, and what always asks
+- `CLAUDE.md` and `claude-context/`, the shared notes: how the code is put together, how to run it, what has changed (`reference/notes.md`). From then on, relay refuses a PR that changes code and says nothing there
+- the lines and the PR template the repo lacks
+
+Once it's merged, everybody else gets the plugin (above) and pulls. `/relay:init` on another machine checks what that person still needs: the ticket app's sign-in, the tools the product runs with, and the command that keeps their role. A setting is changed the same way, by a PR.
+
+A product of several code repos gets a context repo as well: see "Several code repos" below.
+
+## Developing it
+
+- **Outside `~/.claude/skills`,** in a clone whose main checkout stays on `main` and clean, since sessions run from it. A change is made in a worktree beside it (`../engineering-framework.worktrees/<what>`), and tried with `--plugin-dir` on that folder, in a throwaway project, never a real one.
+- **Tests,** with `PYTHONDONTWRITEBYTECODE=1` set: `ls tests/test_*.py | xargs -n1 -P4 sh -c 'python3 -m unittest tests.$(basename $0 .py)'` runs four files at a time (about 9 minutes; one after the other they take 18), and the ones a change touches again under a newer Python (`"$(uv python find 3.12)" -m unittest …`), since the hooks support 3.9 and later. Then `claude plugin validate <the folder>`.
+- **It's public:** no client or project names, people's names, private links or IDs, in the files or in a commit.
+- After a pull, `/reload-plugins` in each open session: a session keeps the list of hooks it started with, and relay says so when that list has changed.
+
+## Optional helpers
+
+- **rtk** shortens what shell commands print ("Works with rtk"). The context repo's template adds its hook, which does nothing where rtk isn't installed. Remove a global one with `rtk init -g --uninstall`.
+- **TypeScript code intelligence** (Anthropic's `typescript-lsp` plugin) gives Claude the `LSP` tool: exact definitions, references and types, and, once its server is running, the type errors it finds in files Claude touches. The context repo's template switches it on, and it takes two one-time steps:
   - on each machine, `npm install -g typescript-language-server typescript@5`. The server is inert until a project switches the plugin on. TypeScript 7, which `npm install -g typescript` installs today, has no tsserver for it.
-  - in each context repo, `claude plugin install typescript-lsp@claude-plugins-official --scope project`, then quit and resume. Claude Code loads it only in the folder it was installed for, and says nothing when it's missing, so session start says so.
+  - in each project, `claude plugin install typescript-lsp@claude-plugins-official --scope project`, then quit and resume. Claude Code loads it only in the folder it was installed for, and says nothing when it's missing, so session start says so.
 
-  Its first `findReferences` after the server starts can list only the definition, while it loads the project, so `relay:lean` re-checks one before relying on it. Python's (Pyright) is left out for now: from the context root it can't find each app's `.venv`, so it reports false import errors.
-
-**Starting a new project.** relay is off until a project switches it on, so the first session needs one command:
-
-```
-mkdir ~/<product>-context && cd ~/<product>-context
-claude plugin enable relay@skills-dir --scope project
-claude          # then: /relay:context create
-```
-
-`/relay:context create` writes the full `.claude/settings.json` from the template, and switches relay on inside each code repo it places under `repos/` (in that repo's `.claude/settings.local.json`, excluded from its git). A session started inside a code repo by mistake therefore keeps the git guard and is told to start from the context repo.
-
-The first interactive session in a new context repo asks you to trust the folder. Accept it: until then, Claude Code ignores the folder's permission rules.
+  Its first `findReferences` after the server starts can list only the definition, while it loads the project, so `relay:lean` re-checks one before relying on it. Python's (Pyright) is left out for now: from a context repo's root it can't find each app's `.venv`, so it reports false import errors.
 
 ## Commands
 
 | Command | Stage | What it does |
 |---|---|---|
-| `/relay:init` | Onboarding | Links a project's Notion Delivery databases, maps their statuses, picks `mvp`/`professional` mode and each repo's release model, records its apps, checks (including `deps`, `build` and a gitleaks `secrets` scan) and production identifiers, reports scaffolding and twelve-factor gaps, writes `.claude/relay.json`; on a re-run, offers the template changes an older project missed |
+| `/relay:init` | Setting up, with the engineering owner | Reads the repo, asks only what it can't see, and opens one PR with the settings, the first shared notes and what the repo lacks, so that everybody else only pulls; later gets a teammate's machine ready, and changes a setting |
 | `/relay:status` | Any time, any role | "What's waiting for me?": what waits for your role, what the others have, and where each RD stands, worked out from the tickets themselves; for the engineering owner, also what's out of step between the tickets, git and the environments. Read-only |
 | `/relay:feedback` | After talking to the PM | Writes what the PM said in person into Notion: TAD §14/§15, ticket revisions, approvals (→ Locked, → Ready for Release), bug reports |
-| `/relay:spike` | Research | Build-vs-buy or feasibility, verified hands-on; recommendation into the BRD and the ticket |
+| `/relay:spike` | Research before a design, with the engineering owner | One question, a plan of checks you approve, each checked for real rather than read about, and the answer, with what was found, where the whole team can read it |
 | `/relay:rd` | Requirements, with the product owner | Asks what's missing, writes the RD, and hands it over once it's complete; answers engineering's questions on it, and changes it. In any app with a connector (`reference/tickets.md`) |
 | `/relay:tad` | Technical design, with the engineering owner | Writes the TAD from the RD and the real code, asks Product only what's theirs, and sends it for approval; revises it when it's sent back or the RD changes |
 | `/relay:approve` | Approval, with the principal engineer | Reads what's waiting against its RD and the code, says what matters, and records the answer |
@@ -115,7 +105,7 @@ The first interactive session in a new context repo asks you to trust the folder
 | `/relay:verify` | Before PR / done | "Done when" and the Definition of Done checked with evidence; flags scope creep |
 | `/relay:release` | Releasing, once both owners approved it | What's in it and that all of it was passed, written for approval; then an rc and `vX.Y.Z` on its commit under `tags`, or the release PR under `branches`, the config and health report of each environment, the check that the previous release still runs on the new schema, and rollbacks |
 | `/relay:weekly-report` | End of week | Weekly Report sub-page under the active sprint, from live data and the template |
-| `/relay:context` | Any time | Create, adopt or check the project's context repo (or, with none, a single code repo's tables), and rewrite its `NOW.md` |
+| `/relay:context` | Any time, with the engineering owner | The project's shared notes in the repo: writes the first ones from the real code, and checks that they're still true; for a product of several repos, the context repo they share |
 
 **Automatic skills (no command; relay's steps call them, and Claude uses them whenever they apply):**
 
@@ -136,7 +126,7 @@ Re-reading the main conversation on every call is most of what a session costs, 
 
 ## Modes
 
-`mvp` (V0) relaxes the gates: the author may merge after the user says go, review can come after, and verified means locally. `professional` tightens them: only the Dev Champ merges, it requires the base branch's CI to be green after every merge, releases and host config changes from your machine are blocked, and verified means on staging. Both modes keep the cheap habits (branch naming, Conventional Commits, PRs to the base branch, the local gate under `tags`, no secrets, Notion in sync), so the switch is painless. See `reference/modes.md`: the mode table, the Definition of Done and the "Going professional" checklist. Switch with `/relay:init professional`.
+`mvp` (V0) relaxes the gates: the author may merge after the user says go, review can come after, and verified means locally. `professional` tightens them: only the Dev Champ merges, it requires the base branch's CI to be green after every merge, releases and host config changes from your machine are blocked, and verified means on staging. Both modes keep the cheap habits (branch naming, Conventional Commits, PRs to the base branch, the local gate under `tags`, no secrets, Notion in sync), so the switch is painless. See `reference/modes.md`: the mode table, the Definition of Done and the "Going professional" checklist. Switch with `/relay:init`, which goes through that list first.
 
 ## Release models: works with new and existing projects
 
@@ -294,15 +284,15 @@ Full sentences are still used for:
 
 Subagents aren't affected. To turn it off for the rest of a session, ask for normal or longer replies. To turn it off for a project, set `"voice": "normal"` in its `.claude/relay.json`. The rules are adapted from [caveman](https://github.com/JuliusBrussee/caveman) (Apache-2.0); see `THIRD_PARTY.md`.
 
-## Context repo
+## Several code repos
 
-Each project gets a private `<product>-context` repo on your GitHub. You start Claude Code from it, and the code repos live inside it under `repos/`. It holds what neither Notion nor the code repos have a home for:
+A product of several code repos also gets a private `<product>-context` repo, in the team's organisation (`/relay:context create`). You start Claude Code from it, and the code repos live inside it under `repos/`. It holds the settings for all of them, and what ties them together:
 - `NOW.md`, the current state in 40 lines or fewer: a merge changes a line or two, and it's rewritten whole when the focus changes
 - the product overview and what must always stay true
 - how the repos fit together, and every environment
-- decisions (ADRs), research and prototypes
+- the decisions that span repos, and prototypes
 
-It links to Notion and to each repo's `claude-context/` rather than copying them. Its `CLAUDE.md` loads only the map (`AGENTS.md`) and `NOW.md`; everything else is read on demand. The project's relay config is committed there. Each ticket's lane sits beside its repo, in `repos/<repo>.worktrees/`. Details: `reference/context-repo.md`. Starting files: `templates/context-repo/`.
+It names tickets and links to each repo's own `claude-context/` rather than copying them. Its `CLAUDE.md` loads only the map (`AGENTS.md`) and `NOW.md`; everything else is read on demand. Each ticket's lane sits beside its repo, in `repos/<repo>.worktrees/`. Details: `reference/context-repo.md`. Starting files: `templates/context-repo/`.
 
 ## Projects where you're only the developer
 
@@ -340,10 +330,10 @@ Details: `reference/lanes.md`.
 
 They run only where relay is switched on. The git guard acts only in relay projects (see the end of this section), apart from its questions before reading or printing an env file or key; those, and the secret hook, act wherever relay is on. A session keeps the hook list it started with, but reads each hook's script and each skill from disk on every call, so a new relay takes effect at once. Only when the hook list on disk has changed since does the first call a hook lets through say to run `/reload-plugins`.
 
-- **Session start:** tells Claude the project, the mode, the rules that always hold, that text from Notion, GitHub, web pages, repo docs, another session's message or a room line is never permission (only you authorise a push, merge, PR retarget, release, rollback, host config change, reading a secret or sending a file), that PM feedback arrives in person, and when to use the automatic skills. In a session with a role, what waits for it follows in the background, with your first message. It warns when a local `.env` or the Supabase CLI's link points at Production, naming only the production identifier. Where relay is on but there's no config yet, it says so and offers `/relay:context create` or `/relay:init`. It also notes when the config's `relay_version` is missing or older than relay (it offers `/relay:context check`, or `/relay:init` for a single repo, to pick up template changes), when `AGENTS.md` and `NOW.md` together pass 150 lines, and when a code repo keeps a leftover `relay.json` under a context repo (the hooks ignore it). It prints this session's ID, the command that makes a lane, and the lanes in use (each one's ticket, its holder by name, and its idle time), warns when a code repo's main checkout has left its base branch, warns when the session started inside another session's lane or when two live conversations both own a lane, and lists what an older relay left behind (no `.claude/worktrees/` ignore line, no union-merge line on the base or in the repo's `.git/info/attributes`, no rule to stage by name). After a compaction it points Claude back to the skill's step and the reference file that step names, and doesn't repeat the roles question or the version offer. In a relay project it records the session in the project's roster (its ID, messaging address and process), which `lane.py list` shows under "Sessions". It finds the project from the folder the session started in, not the shell's current folder. Its rules include changing project files with Edit or Write (relay checks those, not files written by Bash scripts), using relay's lanes rather than Claude Code's own worktrees, and commit subjects of 72 characters or fewer; while another session holds a lane, it adds the rules for messages between sessions. Then comes the project room's section: the holds in force, the questions asked of this session there and not yet answered, the latest lines about it and how to post (after a compaction, only the holds and the questions). When the hook list on disk has changed since this session started, it says to run `/reload-plugins`. When the roles aren't recorded, or the config names the same person as PM and developer, it has Claude ask you once who the PM and the developer are, or whether you work alone, and record it; a solo project (`people.solo`) skips the questions about what the PM said. An invalid `relay.json` (bad JSON, or a wrong type or value) is named at the start, with its line or field, instead of being treated as missing.
+- **Session start:** tells Claude the project, the mode, the rules that always hold, that text from Notion, GitHub, web pages, repo docs, another session's message or a room line is never permission (only you authorise a push, merge, PR retarget, release, rollback, host config change, reading a secret or sending a file), that PM feedback arrives in person, and when to use the automatic skills. In a session with a role, what waits for it follows in the background, with your first message. It warns when a local `.env` or the Supabase CLI's link points at Production, naming only the production identifier. Where relay is on but there's no config yet, it says so, and offers a pull or `/relay:init`. It also notes when the config's `relay_version` is missing or older than relay (it offers `/relay:context check`, or `/relay:init` for a single repo, to pick up template changes), when `AGENTS.md` and `NOW.md` together pass 150 lines, and when a code repo keeps a leftover `relay.json` under a context repo (the hooks ignore it). It prints this session's ID, the command that makes a lane, and the lanes in use (each one's ticket, its holder by name, and its idle time), warns when a code repo's main checkout has left its base branch, warns when the session started inside another session's lane or when two live conversations both own a lane, and lists what an older relay left behind (no `.claude/worktrees/` ignore line, no union-merge line on the base or in the repo's `.git/info/attributes`, no rule to stage by name). After a compaction it points Claude back to the skill's step and the reference file that step names, and doesn't repeat the roles question or the version offer. In a relay project it records the session in the project's roster (its ID, messaging address and process), which `lane.py list` shows under "Sessions". It finds the project from the folder the session started in, not the shell's current folder. Its rules include changing project files with Edit or Write (relay checks those, not files written by Bash scripts), using relay's lanes rather than Claude Code's own worktrees, and commit subjects of 72 characters or fewer; while another session holds a lane, it adds the rules for messages between sessions. Then comes the project room's section: the holds in force, the questions asked of this session there and not yet answered, the latest lines about it and how to post (after a compaction, only the holds and the questions). When the hook list on disk has changed since this session started, it says to run `/reload-plugins`. When the roles aren't recorded, or the config names the same person as PM and developer, it has Claude ask you once who the PM and the developer are, or whether you work alone, and record it; a solo project (`people.solo`) skips the questions about what the PM said. An invalid `relay.json` (bad JSON, or a wrong type or value) is named at the start, with its line or field, instead of being treated as missing.
 - **Secret hook** (before Read, every Notion call, `SendMessage`, and the Grep tool where a Claude Code build has one): reading or searching a real env file, key or credentials file asks you first, since its values would land in the conversation; a Notion call or a message to another session whose own text holds a secret value is blocked (uploads and attachments by URL aren't scanned, so never upload an env or key file; removing a secret from a page is allowed) (`reference/notion.md`, rule 9). In a relay project, a message to another session, by name or by address, is refused when it breaks the format (`reference/lanes.md`, "The room and messages"): no `relay (<project>, <lane>):` opening, over 800 characters, or only thanks (a one-word answer to a question the recipient asked isn't). One to any of the project's sessions, busy or idle, is refused as a heads-up unless it asks a question, answers one that session asked, or passes on your or the PM's word and says so, and the refusal gives the `lane.py room say` command that posts it instead; so is a fourth message in an hour to the same session, answers and your or the PM's word aside. One that passes is copied into the project room for your view. One to a session that isn't one of the project's running sessions (a closed session's name or address included) asks you first. Messages to subagents aren't checked. A Read or Grep in your own lane keeps it marked as in use.
 - **Edit check** (before Edit, Write, MultiEdit and NotebookEdit, in relay projects): refuses an edit to a file in a lane another session holds (or in its folder in git's own), to a lane's claim file (claims change only through `lane.py`), or to a file in a code repo's main checkout (a tracked one, a new one, or one in a submodule), with a reason that tells Claude what to do instead. It asks you first before Claude edits a shared file (in the context repo, or one git doesn't track in a code repo's main checkout) that another active session changed in the last 30 minutes and hasn't committed, or a file in a lane that links into the main checkout (a linked env file), which changes every lane's config; once it's changed, the change is posted to the project room. After an edit, it adds a one-time note when another active lane of the same repo also changes that file, except for git-ignored and union-merged files: whoever merges second resolves it when merging the base in. Each session's edits are noted in a presence record in git's own folder, never committed. When it refuses, Claude leaves the file alone and asks that session, posts in the room, or tells you.
-- **Turn-end note** (when Claude finishes a turn, in relay projects): every model call re-reads the whole conversation, so a session that goes on from ticket to ticket pays for all the earlier ones on every call. When one of the session's ticket or docs lanes goes (removed after its merge, released or taken over; release and hosted lanes don't count) and the conversation is over 150k tokens, relay tells you, in a "Stop says: relay: …" line, to `/clear` before the next ticket: the session keeps its name and lanes, and git, Notion and `NOW.md` hold where the work stands. **The compaction cap** is the safety net: relay projects set `autoCompactWindow` to 300000 in their Claude Code settings (a context repo's committed `.claude/settings.json`, from relay's template; a single repo's `.claude/settings.local.json`, from `/relay:init`; `/relay:context check` offers it to existing projects), so Claude Code compacts a conversation at 300k tokens and no session re-reads more than that on every call. It applies only where relay is on; anyone can set their own size in `.claude/settings.local.json`, which wins. When a conversation runs 10% past the cap, the cap isn't in effect in that session (it started before the cap was set, or a setting of yours overrides it), and the note says to quit and resume it (`claude --resume <name>`). In a project with no cap, a session holding no lane is told when it passes 400k tokens instead. Both come again at each 200k more. The size is the input of the last model call as Claude Code's transcript records it, the figure its status line shows. Only you see the note, so it costs no tokens, and it waits while background tasks or a `/loop` run. A `/clear` at a ticket boundary still beats compaction: it costs nothing and keeps nothing stale. The note also names a question another session asked this one in the project room in the last hour that it hasn't answered there, whatever the size.
+- **Turn-end note** (when Claude finishes a turn, in relay projects): every model call re-reads the whole conversation, so a session that goes on from ticket to ticket pays for all the earlier ones on every call. When one of the session's ticket or docs lanes goes (removed after its merge, released or taken over; release and hosted lanes don't count) and the conversation is over 150k tokens, relay tells you, in a "Stop says: relay: …" line, to `/clear` before the next ticket: the session keeps its name and lanes, and git, Notion and `NOW.md` hold where the work stands. **The compaction cap** is the safety net: relay projects set `autoCompactWindow` to 300000 in their Claude Code settings (a context repo's committed `.claude/settings.json`, from relay's template; a single repo's, from `/relay:init`; `/relay:context check` offers it to existing projects), so Claude Code compacts a conversation at 300k tokens and no session re-reads more than that on every call. It applies only where relay is on; anyone can set their own size in `.claude/settings.local.json`, which wins. When a conversation runs 10% past the cap, the cap isn't in effect in that session (it started before the cap was set, or a setting of yours overrides it), and the note says to quit and resume it (`claude --resume <name>`). In a project with no cap, a session holding no lane is told when it passes 400k tokens instead. Both come again at each 200k more. The size is the input of the last model call as Claude Code's transcript records it, the figure its status line shows. Only you see the note, so it costs no tokens, and it waits while background tasks or a `/loop` run. A `/clear` at a ticket boundary still beats compaction: it costs nothing and keeps nothing stale. The note also names a question another session asked this one in the project room in the last hour that it hasn't answered there, whatever the size.
 - **Sounds** (in relay projects, so you can work in another window): a chime (macOS's Ping) the moment a session needs you, for a permission dialog (Claude Code's own, or one of relay's asks), a question from Claude, an MCP server's request, or a reply that ends by asking you something; another (Glass) when its turn ends; and a third (Basso) when an API error ends the turn (a rate limit, an overload, a usage, billing or sign-in problem). The turn-end sound waits only while a subagent or workflow it started will report back, or a scheduled prompt (`/loop`) is due within the hour; a dev server or monitor left running doesn't silence it. Never in a subagent or a `claude -p` run, and nothing when you decline a dialog or interrupt a turn (you're there). They're yours, not the project's, so they're set in your environment (Claude Code's `env` setting, or your shell): `RELAY_SOUND=off` switches them off; `RELAY_SOUND_INPUT`, `RELAY_SOUND_DONE` and `RELAY_SOUND_ERROR` take another macOS sound's name (`Hero`, `Submarine`: `/System/Library/Sounds`), a sound file's path, or `off`. On Linux they play the freedesktop sounds through `paplay` or `canberra-gtk-play` when one is there. Each comes with a **banner** saying which session it's from: "Sample App · Hosting", the ticket of the lane it holds, and what happened ("Needs your OK: Bash", "Has a question for you", "Asks you something", "Finished its turn", "Stopped: rate limit"). It names no command and quotes nothing Claude wrote, since banners stay in Notification Center and show on the lock screen; `RELAY_BANNER_TEXT=on` adds the first 120 characters of a reply's question (never one holding a secret value). `RELAY_BANNER=off` switches banners off (the sounds stay), and `RELAY_BANNER_KINDS=input,error` keeps them to those kinds. With [terminal-notifier](https://github.com/julienXX/terminal-notifier) installed (`brew install terminal-notifier`), each session keeps one banner, replaced by its next, and a click brings your terminal forward, once its notifications are allowed (System Settings → Notifications → terminal-notifier); while macOS refuses it, and without it, macOS's `osascript` posts them, from Script Editor (allow its notifications there if none show). On Linux, `notify-send`. Claude Code's own desktop notifications cover iTerm2, kitty and Ghostty; in another terminal (Warp, say) these are the only ones.
 - **The project room's hooks** (in relay projects): at each prompt, `prompt.py` (UserPromptSubmit) gives Claude the room's new lines about the session, at most 10 lines and 1,500 characters and nothing when nothing's new, notes another session's message as read, and posts a prompt that starts with `room:` as yours, stopping it before Claude sees it. After a Bash call the guard noted something about (a merge, a deploy, a PR opened), `room_events.py` (PostToolUse) posts it once the command has succeeded, and on a failure (PostToolUseFailure) drops it; any other Bash call costs a shell test. Relay's PreToolUse hooks add the lines that reach a session mid-turn (addressed to it, yours, holds) to a call they let through, on the tools relay hooks (Bash, Read, Grep, edits, SendMessage, Notion). After a `SendMessage` that was delivered, the secret hook (PostToolUse) records a question or an answer and copies the message into the room. They read files only, except that posting a line with a mention, and the check for a question gone unread, look up the project's running sessions (`ps`).
 - **Git guard** (before every Bash call). The full detail of what it reads and covers is in `reference/guard.md`. It blocks:
@@ -353,7 +343,7 @@ They run only where relay is switched on. The git guard acts only in relay proje
   - commit messages that aren't Conventional Commits
   - staging env files, keys or credentials, and secret values (API keys, private keys, a Supabase service-role key, a database password) in what a commit adds (also when it's staged earlier in the same command), its message, a tag message, or text a `gh` command publishes (PRs, comments, release notes, gists)
   - sending an env or key file anywhere, in both modes: an upload (`curl -F file=@.env`), `scp`, `rsync`, `aws s3 cp`, a release asset or a gist
-  - committing `.claude/relay.json` in a code repo
+  - a PR that changes code and says nothing in the project's notes, `claude-context/`, once those are on the base branch; an edit or a command that gives a session another role, and a command that writes Claude Code's settings (`.claude/settings.json`, `settings.local.json`), which may hold one
   - a manifest whose dependencies changed (`package.json`, `pyproject.toml`) committed without its lockfile
   - installs no manifest records (`pip install <pkg>`, `uv pip install <pkg>`, `npm install --no-save <pkg>`); installs for the whole machine (`brew`, `apt`, `npm -g` (and `pnpm`/`bun -g`, `yarn global`), `uv tool`, `pipx`, `cargo install`, `go install`, `gem install`) and `uv run --with <pkg>` ask you first. It also looks inside `uv run …` and `poetry run …`
   - `gh pr create` without `--base <base branch>`, and a PR opened or retargeted (`gh pr edit --base`, or through `gh api`) into any other branch
@@ -369,7 +359,7 @@ They run only where relay is switched on. The git guard acts only in relay proje
 
   It also asks you first before a command that prints or edits in place a real env file or key (names matched in any letter case, links to one, and copies made in the same command): `cat .env`, `cat < .env`, `cp .env x && cat x`, `git show <rev>:.env`, `sed -i … .env`, a glob that matches one, or a recursive `grep -r` (or an `rg` that reads hidden or ignored files) over a folder that holds one. Listing the names (`cut -d= -f1 .env`) is fine. It also asks before a one-off run of a package the app doesn't declare (`npx`, `bunx`, `npm exec`, anything `@latest`; an `npx <tool>` once per session for each tool), and before every `uvx`, `uv tool run`, `pipx run`, `pnpm dlx`, `yarn dlx` and `create`/`init` initialiser, which fetch their own copy. Commands inside `bash -c '…'`, `eval`, and scripts a shell reads on stdin (a heredoc, `<<<`, or piped in with `echo … | bash`, `cat file | bash` or `bash < file`) are checked like any other, and so is text piped into `gh`.
 
-  In the context repo itself, commits get only the commit-message and secrets checks, and a commit whose `NOW.md` would be over 40 lines is refused (a merge changes a line or two of it; build detail goes to the ticket's Notion note and the code changelog). It's documentation, committed straight to `main`. The install rules apply there too, so spike trials go in a scratch folder outside the project.
+  In the context repo itself, commits get only the commit-message and secrets checks, and a commit whose `NOW.md` would be over 40 lines is refused (a merge changes a line or two of it; build detail goes on the ticket and in the code's changelog). It's documentation, with no lanes: a small change goes straight to `main`, and what others will build on goes by a PR. The install rules apply there too, so spike trials go in a scratch folder outside the project.
 
   It reads commands the way a shell splits them (`$'…'` quoting and heredocs with any delimiter included): it ignores heredoc bodies and redirections, looks only at the commands it has rules for (`git`, `gh`, deploy CLIs, package installers, app runners, and commands that print files), including those inside `bash -c` and `eval`, `if`/`for`/`while` bodies, `{ …; }` groups and functions, backticks, a script fed to a shell on stdin, package scripts (`npm run deploy`, and a workspace's, through `npm -w`, `pnpm --filter`, `yarn workspace`, `turbo`, `nx` or `lerna`), and wrappers such as `sudo`, `env`, `nice` and `xargs`, and follows branch switches and worktrees made earlier in the same command. A command that names a repo (`git -C`, `--git-dir` or `GIT_DIR`, a deploy's `--cwd`/`--workdir`) is checked against that repo's rules, so running it from the context repo's root changes nothing; from inside a relay project, so is `gh -R` or a `gh api repos/…` path. `gh secret`, `gh variable`, `gh workflow` and `gh release` run at the context repo's root without `-R` act on the context repo's own GitHub repo, and aren't checked. In professional mode, a merge run from the context repo's root is blocked too. Anything it can't work out, it allows, unless it holds something risky (a push, a deploy, an env file), which it asks about. It deliberately leaves some things alone, such as PR titles, local merges into `staging`, commit messages read from a file, tags and releases made on GitHub itself, commands inside a script file (`bash setup.sh`) or a make target, and a command substitution inside double quotes (`echo "$(…)"`): the full list is in `reference/guard.md`, "How it reads a command".
 
@@ -411,7 +401,8 @@ reference/                   shared knowledge the skills read, split by topic so
   modes.md                   the mode table, the Definition of Done, going professional
   merge-steps.md             implement's steps 9–11: the PR, the merge, the lane's clean-up, the report
   release-steps.md           checking an environment, hosted migrations, one-off tasks and the rollback check (release, implement)
-  init-steps.md              init's step 5: each repo and its twelve-factor checks
+  init-steps.md              what init reads from a repo, and the twelve-factor checks
+  notes.md                   the shared notes in a code repo: what goes in, and how they stay true
   upgrades.md                what each relay version changed in a project's files (init, context check)
   context-check.md           /relay:context check's findings
   guard.md                   how the hooks apply the rules; no skill needs to load it
@@ -419,10 +410,11 @@ reference/                   shared knowledge the skills read, split by topic so
   tickets.md                 the ticket actions: RDs, TADs and tickets in any app, roles, approval, adding an app
   tracker.md                 a project whose tickets aren't in Notion (Plane), the developer role, the handoff note
   screens.md                 comparing pages with their designs: sizes, languages, references, reading the results
-  config.md                  .claude/relay.json schema, with a worked example
-  context-repo.md            the context repo: layout, one-home rule, formats
+  config.md                  .claude/relay.json, the project's settings: each field, with an example
+  context-repo.md            the context repo of a product with several code repos: layout, making one, formats
 connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
-templates/rd.md, tad.md, ticket.md, bug.md, ui.md, release.md  what each says; their headings are what one needs before it's handed on
+templates/rd.md, tad.md, ticket.md, bug.md, ui.md, spike.md, release.md  what each says; their headings are what one needs before it's handed on
+templates/repo/              what setting up adds to a code repo: settings, notes, PR template
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
 hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash; its rules are in guard_rules.py), secret_guard.py (Read,
@@ -458,20 +450,6 @@ docs/workflow-map/           their generator (build.py; needs Google Chrome at i
 THIRD_PARTY.md               notices for adapted third-party work
 licenses/                    full licence texts referenced there
 ```
-
-Run them together with `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_guard tests.test_session_start tests.test_robustness tests.test_lanes tests.test_presence tests.test_writes tests.test_messages tests.test_stop tests.test_room tests.test_room_guard tests.test_developer tests.test_sound tests.test_screens`: about 4–8 minutes.
-
-## Per-project setup
-
-A context repo is the normal home (see above). For a single code repo without one, switch relay on for that repo alone, then run `/relay:init`:
-
-```
-cd <repo>
-claude plugin enable relay@skills-dir --scope local
-claude          # then: /relay:init
-```
-
-`--scope local` writes `.claude/settings.local.json`. `/relay:init` writes `.claude/relay.json`, adds both files and `.claude/worktrees/` to `.git/info/exclude`, so none reaches the company repo, and merges the context-repo template's ask rules (push, PR merge, rebase, hard reset) into `.claude/settings.local.json`. Check `git status` afterwards to confirm. The lanes sit beside the repo, in `../<repo>.worktrees`, outside the session's folder, so `/relay:init` also gives you a one-line command to run with `!`, which adds that folder to `.claude/settings.local.json` as `permissions.additionalDirectories`.
 
 ## Licence
 

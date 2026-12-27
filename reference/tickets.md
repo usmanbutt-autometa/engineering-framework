@@ -24,7 +24,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `list [--kind <k>] [--stage <s>] [--parent <id>] [--all]` | One line each; `--all` adds the finished ones. |
 | `waiting [<rd>] [--role <role>]` | What waits for this session's roles, or for another; what can't start yet; what the others have; and where each open RD stands. |
 | `revise <id> --file <f> --why <t> [--to <role>]` | Replaces the whole text, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
-| `start <id> --file <f>` | Begins a ticket, bug or UI change with the coding plan the user approved. Keeps the plan as a comment, and moves the item to `in_progress` and its RD to `in_development`. |
+| `start <id> --file <f>` | Begins a ticket, bug or UI change with the coding plan the user approved, or a spike with the plan of its checks. Keeps the plan as a comment, and moves the item to `in_progress`; building also moves its RD to `in_development`. |
 | `move <id> <stage> [--text <t>] [--to <role>]` | Changes the stage, with a comment when there's one to leave. |
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. |
 | `approve <id> --version <v>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
@@ -40,22 +40,25 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `ticket` | one piece of the work | its RD, once the TAD is approved | `backlog` → `todo` → `in_progress` → `in_review` → `staging` → `ready_for_release` → `released`, or `cancelled` |
 | `bug` | something that doesn't work | an RD, or nothing | as a ticket's |
 | `ui` | a change to how it looks | an RD, or nothing | as a ticket's |
+| `spike` | a question to research, and its answer | an RD, or nothing | `todo` → `in_progress` → `answered`, or `cancelled` |
 | `release` | what goes to production together, titled with its version | nothing | `draft` → `in_review` → `approved` → `released`, or `cancelled`; from `released`, `rolled_back` |
 
-A bug or UI change needs no TAD. An RD, a bug or a UI change may start at its first or second stage, and nothing starts further on.
+A bug, UI change or spike needs no TAD. An RD, a bug or a UI change may start at its first or second stage, and nothing starts further on.
 
 **Work goes one stage at a time.** `start` is the only way from `backlog` or `todo` to `in_progress`, and it's refused while a ticket's TAD isn't approved as it is now, or its RD is on hold; `show` says "not yet" and why. From there it goes to `in_review` with its PR, `staging` once it's merged and works, `ready_for_release` once the product owner has passed it, and `released` with the release it's in, never by itself. A review's changes take it from `in_review` back to `in_progress`. What a test finds takes it from `staging` or `ready_for_release` back to `todo`, to be started again with a plan for just that. A skipped stage is refused, and so is passing or sending back tested work without `--text` saying what was tried and seen.
 
-Moving an item to `released`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
+**A spike** is begun with `start` too, and is `answered` once its text has the answer. An RD's spike comes before its TAD, and holds up nothing else: its RD can be released while it's open. An answer that didn't hold goes back to `todo`.
+
+Moving an item to `released`, `answered`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
 
 ## Who's acting
 
-A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude`, with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
+A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude` (with `--plugin-dir <this plugin's folder>` where it isn't installed), with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
 
 | Role | What only it does |
 |---|---|
 | Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected`; passes work that was tested (`ready_for_release`) |
-| Engineering owner | writes and changes a TAD and tickets, and moves a TAD to `draft` or `in_review`; starts work, and moves it to `in_review` and `staging`; writes a release, and moves it to `released` or `rolled_back` |
+| Engineering owner | writes and changes a TAD, tickets and a spike, and moves a TAD to `draft` or `in_review`; starts work, and moves it to `in_review` and `staging`; writes a release, and moves it to `released` or `rolled_back` |
 | Principal engineer | approves a TAD, or sends it back |
 | Product owner and engineering owner, both | approve a release, or send it back |
 
@@ -65,13 +68,13 @@ A command that sets `RELAY_ROLE` is refused. If a step needs another role, stop,
 
 ## When something is complete
 
-An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_review` and again when it's approved, and a ticket, bug or UI change when it's made. Until then that's refused, and so is a later change that would leave it incomplete. A draft may lack anything, and `show` lists what.
+An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_review` and again when it's approved, a ticket, bug or UI change when it's made, and a spike when it's answered. Until then that's refused, and so is a later change that would leave it incomplete. A draft may lack anything, and `show` lists what.
 
 - **All of them:** every heading of the kind's template (`templates/<kind>.md`), each with something under it, and none of the template's own hints. A team changes what's asked by changing the template.
 - **An RD:** a check for each numbered requirement, `- Given …, when …, then …`, and an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which the TAD answers. A requirement that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`.
 - **A TAD:** each of the RD's requirements by number under "How each requirement is met", and no open question. Its RD is at `ready` or `in_development`.
 - **A ticket:** a first line `**Covers:** R1, R2` that names requirements the RD has. `show <rd>` lists the ones no ticket covers.
-
+- **A spike** needs only its question to be made.
 - **A release:** the full ID of the commit that ships, and in "What's in it" a line for each thing, `- 14: …`, all of them passed (`ready_for_release`).
 
 ## A release
@@ -98,13 +101,13 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 | Role | What waits for it |
 |---|---|
 | Product owner | a release to approve · a question to them that they haven't answered · work at `staging` to test · an RD that's still a draft |
-| Engineering owner | a release to approve, to change, or to send out · a question or comment to them · a TAD that was sent back, or whose RD has changed · work a test sent back · work to get merged, then to go on with · a bug · a ticket at `todo` · a TAD to write or finish, tickets to make · a UI change at `todo` · what has passed and is in no release · the backlog |
+| Engineering owner | a release to approve, to change, or to send out · a question or comment to them · a TAD that was sent back, or whose RD has changed · work a test sent back · work to get merged, then to go on with · a bug · a ticket at `todo` · a question to research · a TAD to write or finish, tickets to make · a UI change at `todo` · what has passed and is in no release · the backlog |
 | Principal engineer | a TAD to approve · a question to them |
 
 - **A TAD whose RD has changed goes to the engineering owner first,** then to the approver. A new requirement it doesn't cover shows; when it still holds as it is, a note on the TAD that says so passes it on.
 - **A question** is a note `--to` a role. It waits until that role writes something on the same item, or on its RD naming the item. One that only says what was `revised` asks nothing.
 - **A comment written by hand** in the app, by somebody on the team, waits for whoever asked something there, and otherwise for the one whose item it is. A stranger's comment waits for nobody.
-- **What can't start yet** is listed apart, with what it waits for: a ticket whose TAD isn't approved, whose RD is on hold, or whose "Depends on" names one that isn't merged.
+- **What can't start yet** is listed apart, with what it waits for: a TAD whose RD has an open spike, and a ticket whose TAD isn't approved, whose RD is on hold, or whose "Depends on" names one that isn't merged.
 
 ## What goes in
 

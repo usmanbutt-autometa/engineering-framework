@@ -27,7 +27,7 @@ Every decision and approval is still written down with a date.
 - Each RD row holds two sub-pages: **`BRD — <name>`** (Product) and **`TAD — <name>`** (Engineering, with an em dash; older ones may use a hyphen). There may also be a separate spike write-up.
 - Weekly Reports are sub-pages of a Sprint row.
 - The product's wiki is under 📦 Products; the code is in the company's GitHub org.
-- Each project also has a **context repo** on the user's personal GitHub (`<product>-context`). Claude Code is started from it, and the code repos sit inside it under `repos/`. See context-repo.md.
+- A product of several code repos also has a **context repo** (`<product>-context`), in the team's organisation. Claude Code is started from it, and the code repos sit inside it under `repos/`. See context-repo.md.
 - Workspace rule: every page lives under exactly one section. Never create a page at the workspace root.
 
 ## The lifecycle

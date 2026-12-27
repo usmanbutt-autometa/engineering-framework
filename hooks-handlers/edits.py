@@ -32,6 +32,8 @@ Before an edit (PreToolUse), in a relay project, the file is judged where it rea
     says so): re-read it and change only your own lines, or message that session.
   - while the relay.json that would decide doesn't parse, another session's held lane is still refused, and a
     tracked file in a main checkout asks: fix the config first.
+  - An edit that gives Claude Code's settings (.claude/settings.json, settings.local.json) another RELAY_ROLE is refused:
+    a session's role is the user's to set, or a session could approve as anyone (tickets.md, "Who's acting").
   A question's reason is shown only to the user, so what Claude should do (tell the linked lanes' sessions first,
   re-read the file) goes to Claude as additionalContext on the same question.
   Otherwise the edit is recorded in this session's presence record (relay_config.record_edit), and the first silent
@@ -655,6 +657,42 @@ def room_refusal(path, cwd):
     return ("deny", why) if why else None
 
 
+def role_in(text):
+    """The role a file gives a session: env.RELAY_ROLE in Claude Code's settings, read as text where it isn't JSON, or what
+    a shell file sets it to. None when it gives none."""
+    try:
+        env = json.loads(text).get("env")
+        return env.get("RELAY_ROLE") if isinstance(env, dict) else None
+    except (ValueError, AttributeError):
+        found = re.findall(r"""^[^#\n]*RELAY_ROLE(?:"?\s*:\s*|=)["']?([^"'\s]*)""", text, re.M)
+        return found[-1] if found else None
+
+
+STARTUP = (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".envrc")
+
+
+def role_refusal(path, tool_input):
+    """("deny", reason) for an edit after which Claude Code's settings, or a file the shell reads as it starts, give a
+    session another role, else None. One that keeps the role there, or takes it out, is fine."""
+    name = os.path.basename(path).lower()
+    if name not in STARTUP and (path.split(os.sep)[-2:-1] != [".claude"] or name not in ("settings.json", "settings.local.json")):
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            before = f.read()
+    except OSError:
+        before = ""
+    after = tool_input.get("content") if isinstance(tool_input.get("content"), str) else before
+    for e in tool_input.get("edits") if isinstance(tool_input.get("edits"), list) else [tool_input]:
+        old, new = (e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None)
+        if isinstance(old, str) and isinstance(new, str):
+            after = after.replace(old, new, -1 if e.get("replace_all") else 1) if old else new + after
+    if role_in(after) in (None, role_in(before)):
+        return None
+    return "deny", ("a session's role (RELAY_ROLE) is set by the user, never by Claude, so that an approval is really that "
+                    "role's. Give them the command to run themselves (/relay:init, \"This machine\").")
+
+
 def record(paths, session):
     """Record in session's presence record that it changes each of paths (in relay projects; others are left)."""
     if not isinstance(session, str) or not session:
@@ -708,7 +746,7 @@ def main():
             return 0
         if event != "PreToolUse":
             return 0
-        result = room_refusal(path, cwd) or question(path, session, cwd)
+        result = room_refusal(path, cwd) or role_refusal(path, tool_input) or question(path, session, cwd)
         if result and result[0] == "deny":
             # Exit 2 blocks the tool call and shows stderr to Claude (https://code.claude.com/docs/en/hooks,
             # "Exit code 2 behavior"), so Claude reads what to do instead; an "ask" reason reaches only the user.

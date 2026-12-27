@@ -40,7 +40,7 @@ A symptom fix is a failure, even when it makes the error go away. Investigating 
 4. Record the confirmed root cause: for a bug that's filed, it goes on it with the fix you propose (`/relay:fix`, step 6); otherwise, in the report.
 
 ## Three failed fixes: stop
-If three fixes haven't worked, or each one exposes a new problem somewhere else, the design is probably what's wrong, not the latest hypothesis. Stop, and set out for the user what you've learned and the options. If the answer changes how something is built, record it as an ADR in the context repo's `decisions/`. Don't attempt a fourth fix without that conversation.
+If three fixes haven't worked, or each one exposes a new problem somewhere else, the design is probably what's wrong, not the latest hypothesis. Stop, and set out for the user what you've learned and the options. If the answer changes how something is built, it's a decision for the notes (`${CLAUDE_PLUGIN_ROOT}/reference/notes.md`, "A decision"). Don't attempt a fourth fix without that conversation.
 
 ## When there's truly no root cause in the code
 If the cause is environmental, timing or external: write down what you investigated, add the right handling (a retry, a timeout, a clear error), and add logging for next time. Be suspicious, though: most "no root cause" findings are investigations that stopped too early.

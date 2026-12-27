@@ -1,6 +1,5 @@
 {
   "enabledPlugins": {
-    "relay@skills-dir": true,
     "typescript-lsp@claude-plugins-official": true
   },
   "autoCompactWindow": 300000,
