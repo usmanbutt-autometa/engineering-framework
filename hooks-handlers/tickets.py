@@ -56,19 +56,20 @@ KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI c
 APPROVERS = {"tad": ("principal_engineer",)}  # who may approve each kind that needs it
 WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner"}  # who alone writes a kind
 # Which roles move a kind to a stage; one that isn't here, anyone does.
-_WORK_ROLES = {"in_progress": ("engineering_owner", "product_owner"), "in_review": ("engineering_owner",),
+_WORK_ROLES = {"in_progress": ("engineering_owner",), "in_review": ("engineering_owner",),
                "staging": ("engineering_owner",), "ready_for_release": ("product_owner",)}
 STAGE_ROLES = {"rd": dict.fromkeys(("draft", "ready", "on_hold", "rejected"), ("product_owner",)),
                "tad": dict.fromkeys(("draft", "in_review"), ("engineering_owner",)),
                "ticket": _WORK_ROLES, "bug": _WORK_ROLES, "ui": _WORK_ROLES}
 FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review")}  # where a new one may start; work: backlog or todo
-# Where a ticket, bug or UI change goes from each stage. Only `start` takes one from backlog or todo to in_progress.
+# Where a ticket, bug or UI change goes from each stage. Only `start` takes one from backlog or todo to in_progress, so
+# one that a test sends back goes to todo: its lane is gone, and what's to change needs a plan of its own.
 NEXT = {"backlog": ("todo", "cancelled"), "todo": ("backlog", "cancelled"),
         "in_progress": ("in_review", "todo", "cancelled"), "in_review": ("staging", "in_progress", "cancelled"),
-        "staging": ("ready_for_release", "in_progress"), "ready_for_release": ("released", "in_progress"),
+        "staging": ("ready_for_release", "todo"), "ready_for_release": ("released", "todo"),
         "released": ("ready_for_release",), "cancelled": ("backlog", "todo")}
 BUILDABLE = ("ready", "in_development")  # an RD's stages while a TAD and tickets may be made for it
-TEMPLATES = os.path.join(HERE, "..", "templates")  # rd.md, tad.md, ticket.md: their ## headings are what each needs
+TEMPLATES = os.path.join(HERE, "..", "templates")  # <kind>.md: its ## headings are what one needs
 COVERS_RE = re.compile(r"^\*\*Covers:\*\*[ \t]*(\S.*)$", re.M)  # a ticket's first line
 FOOTER_RE = re.compile(r"\n+---\n_[^\n]*, with relay_\s*\Z")
 MARK_RE = re.compile(r"<!-- relay:(approved|sent-back) by=([a-z_]+) version=([0-9a-f]{12}) rd=([0-9a-f]{12}|none) -->")
@@ -334,6 +335,8 @@ class Tickets:
                 raise Refused(f"{item} is started with `start` and the coding plan that was approved")
             if stage not in NEXT[item.stage]:
                 raise Refused(f"{item} is at {item.stage}, and goes from there to {' or '.join(NEXT[item.stage])}")
+            if (item.stage == "staging" or item.stage == "ready_for_release" and stage == "todo") and not text.strip():
+                raise Refused("say what was tried and what was seen, with --text: that's the record of the test")
         if (item.kind, stage) in (("rd", "ready"), ("tad", "in_review")):
             self.need_complete(item.kind, item.body, stage, self.above(item))
         if text.strip():

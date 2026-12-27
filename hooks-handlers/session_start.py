@@ -874,7 +874,9 @@ def session_line(project, session, source=None):
     automatic name (not after a resume, which shows one for a moment before the user's comes back)."""
     name, others = roster_view(project, session)
     head = f"This session's ID is {session[:8]}; lane.py reads it from Claude Code itself. "
-    unnamed = UNNAMED if others and source != "resume" and user_named(session) is False else ""
+    mine = relay_config.session_roles()[0]
+    builds = not mine or "engineering_owner" in mine  # a session that builds nothing holds no lane, so its name matters less
+    unnamed = UNNAMED if builds and others and source != "resume" and user_named(session) is False else ""
     if name and not given_name(session):  # Claude Code's own name for it, which a resume replaces with the user's
         name = None
     if name:
@@ -1055,7 +1057,8 @@ def product_owner_lines(project, name, compact):
         "that answers a question, but change none of it here: a change starts as an RD, a bug or a UI change, which the "
         "engineering owner builds.",
         UNTRUSTED_TEXT,
-        "When they describe something people need, or an idea, use /relay:rd by yourself; a command isn't needed.",
+        "Use these by yourself; they needn't type a command. Something people need, or an idea: /relay:rd. What's ready to "
+        "test, or how a test went: /relay:test. Something that's broken or should look different: /relay:report.",
         "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
     ]
 

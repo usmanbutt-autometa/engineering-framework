@@ -27,7 +27,7 @@ As soon as you have the ticket's key (from `$ARGUMENTS`, or once step 1 has pick
 Keep only the PRs whose branch matches that pattern too (`14` must not find `feature/140-…`). If a matching branch or PR isn't the user's (for a branch, `git -C repos/<repo> log -1 --format='%an' <branch>`), name its author and ask before touching it. Then load the ticket (step 1) and continue at the matching step instead of starting again:
 - a branch with no PR: continue in its lane at step 4, by the plan in the ticket's comments
 - an open PR: continue in its lane at step 8, or at step 10 if it's verified and reviewed
-- a merged PR: step 1's merged-PR line
+- a merged PR: step 1's merged-PR line; or, with the ticket back at `todo`, a test sent it back: read the product owner's latest note, and go on from step 1 as for a new ticket, with a plan for just what the note asks
 
 **Whose lane it is.** Continue in a lane only if `lane.py list` shows it as this session's. When another session holds it, a branch has no lane, or the main checkout has the branch checked out, read `${CLAUDE_PLUGIN_ROOT}/reference/implement-steps.md`, "Step 0: whose lane it is", and follow it.
 
