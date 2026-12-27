@@ -1,77 +1,66 @@
 ---
 name: tad
-description: Write or revise the TAD (Technical Approach Document) for an RD in an Autometa project, from the TAD template, grounded in the BRD and the real repo, and keep the RD's status and owners in step. Use when the user says "write the TAD", "technical analysis", "TAD for <RD>", or "update the TAD" after the BRD changed.
-argument-hint: "[RD name or URL]"
+description: Write or revise the TAD (technical approach) for an RD, as the engineering owner. Reads the RD and the real code, asks Product only what's theirs to decide, says how each requirement will be met and in which tickets, and sends it for approval. Use when the user says "write the TAD", "technical analysis", "how would we build RD <n>", when a TAD was sent back, or when its RD has changed.
+argument-hint: "[RD's number]"
 effort: xhigh
 ---
 
-# Write or revise a TAD
+# Write a TAD
 
-**In a developer-role project** (`role` is `developer` in the project's `.claude/relay.json`), unless `tracker.writes` is `create` or `all`, stop: say in one line that in this project the technical approach is the PM's and the lead's to write, so a question about one goes to them through the user (`${CLAUDE_PLUGIN_ROOT}/reference/tracker.md`, "The developer role"). When it is, go on only for an RD assigned to the user (tracker.md, "Whose RD"); if it isn't theirs, stop with one line.
+A TAD says how an RD will be built, and in which pieces. The principal engineer approves it before there are any tickets.
 
-**In a Plane project** (`tracker.kind` is `plane`) whose `tracker.writes` is `create` or `all`, the TAD goes to Plane, not Notion: read `${CLAUDE_PLUGIN_ROOT}/reference/tracker.md` too, and where a step below reads or writes Notion, follow its "A TAD in Plane". With `create`, a step that would change something that exists (the RD's status or owners, a line on an existing page) isn't made: list it for the user ("Writing to Plane").
+Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` with the Read tool. The actions below are `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>`. After a compaction, re-read this from the step you were on.
 
-Read `${CLAUDE_PLUGIN_ROOT}/reference/process.md` and `${CLAUDE_PLUGIN_ROOT}/reference/notion.md`, with the Read tool, one file per call. Load the project's `.claude/relay.json` (in the context repo when there is one; session start gives its path).
+**Whose it is.** Only a session acting for the engineering owner writes a TAD (session start says this one's role). In another role's session, stop in one line, and offer to leave the point as a note on the RD.
 
 ## 1. Pick the RD
-Use `$ARGUMENTS`. Otherwise list the RDs at `brd_finalized` through `reconciling` and ask.
+Take `$ARGUMENTS`, or `list --kind rd --stage ready` and ask which. Then `show <id> --notes`: the whole text and every comment, never a summary.
+- **It's a draft:** stop. The product owner hands it over first; offer to leave them a note.
+- **It has a TAD already** (`show` lists it): step 6.
 
-## 2. Check the gate
-The RD should be at `brd_finalized` or later. If it isn't, say so:
-- In `mvp` mode, go ahead as a draft if the user confirms.
-- In `professional` mode, stop unless the user insists.
+## 2. Read before you write
+- **The code this touches:** `CLAUDE.md`, `claude-context/INDEX.md` and what it links, the structure, the closest thing that already exists, and its tests. Run it when you're not sure what it does.
+- **The context repo,** when there is one: `PRODUCT.md`, `ARCHITECTURE.md` and `decisions/`.
+- **What running it well asks:** `${CLAUDE_PLUGIN_ROOT}/reference/twelve-factor.md` is an index. Read only the files for what this adds: a dependency, a setting or secret, a service, state that has to last, an app that takes requests, slow or timed work, a task on existing data, logs. When it changes how something ships, read `release-models.md`, "Build, release and run", too.
 
-If a TAD sub-page already exists (`TAD - <RD name>` or `TAD — …`), switch to **revision mode** (step 7).
+Try out what reading can't settle, small and outside the repo. A big unknown, such as which supplier, is a `/relay:spike` first.
 
-## 3. Read before writing
-When you start reading, set the RD's TAD Owner to the user and its status to `tad_started`. It's one of an RD's TAD stages, so make it without asking and report it (`notion.md`, rule 1).
+## 3. Ask Product only what's theirs
+What people get is the product owner's to decide; how it's built is yours to propose and the user's to settle. Collect the product questions, show them to the user, and on their yes leave them in one note: `note <rd> --to product_owner --text "<numbered, each with the answer you'd suggest>"`.
+- If the work can go on with your suggestion, go on, and write it under "Decisions" as assumed for Product.
+- If the answer would change the approach, put the question under "Open questions". The TAD stays a draft until it's answered.
 
-These are the template's own "Before You Write Anything" steps:
-- **The whole BRD:** every Feature's acceptance criteria, the Non-Goals, Risk Profile and Open Questions. Never work from a summary.
-- **The spike outcome**, if there was one.
-- **The real repo:** `CLAUDE.md`, `claude-context/INDEX.md` and the files it links, the actual structure, and the closest existing analog to what's being built (search with rg, or grep -rn in the repo's folder).
-- **The product wiki** page, and the context repo's `PRODUCT.md`, `ARCHITECTURE.md` and `decisions/`.
-- **The guides that apply:** CI/CD for migrations, Cloud & Infrastructure for hosting and secrets.
+Ask the user about an engineering choice only when a wrong pick would be expensive to undo, with the one you'd make and why (AskUserQuestion, or in text).
 
-## 4. Fill it in
-Fetch `notion.templates.tad` and write the content to its structure. Keep its numbering and never renumber. Keep every numbered section: only §6 and §7 may be deleted when they don't apply, and §4 may say "N/A". Within a section you may reshape as the template allows.
-- **Metadata:** the Status row reads "see the RD row's Status" (`notion.md`, rule 2).
-- **§1:** a one-line feasibility verdict.
-- **§2:** the real repo, stack and files, and which apps the feature touches (`apps` in `.claude/relay.json`). Anything two apps need lives in its `shared` home (a contract, schema or package) and reaches each app as a declared dependency, never as a copy or a relative import. Something another repo owns (the Contracts table in `ARCHITECTURE.md`) is consumed from that repo, as a package or generated file, never copied. A new deployable app is a hard-to-reverse choice: it gets an ADR in step 6, and `ARCHITECTURE.md` and the config's `apps` are updated. List new dependencies: each library or SDK with why it's needed, and each system tool (ffmpeg, a codec) with how it's provided (a Dockerfile on a pinned image, or setup docs). A big or hard-to-replace dependency gets an ADR in step 6 too. List new backing services: what each is for, the env vars that attach it, its client module, and its copy in each environment (local or test, Staging, Production), and add them to `ARCHITECTURE.md` and `ENVIRONMENTS.md`.
-- **§4:** real DDL and RLS, or "N/A".
-- **§8:** who can do what, and how each new secret is handled: where it's stored in each environment and who sets it. Never write a value (`${CLAUDE_PLUGIN_ROOT}/reference/notion.md`, rule 9).
-- **§9:** the reuse map, which is mandatory.
-- **§11:** say which phase this covers in `mvp` mode (for example "local phase") and what waits for hosting or professional mode. Under its "Environment variables to add", list each new setting by name: which app reads it, whether it's a secret (handled in §8), its format or a safe example, its default, and who sets it in each environment. Mark the ones the build bakes in (`NEXT_PUBLIC_*`, `VITE_*`). Names only, never values.
-- **§11, a "Build, release and run" sub-heading** (twelve-factor V), for each app the feature adds or changes how it ships: the build command and where it runs, what names a release, how its migrations run and stay backward compatible, how the app is started and restarted, and how to roll it back. Say which of these wait for hosting.
-- **§11, a "Processes" sub-heading** (twelve-factor VI), for each app the feature adds state to or changes how it runs:
-  - each new piece of state that outlasts a request or job: where it lives and how long it's kept (add it to `ARCHITECTURE.md`'s "Where state lives" table)
-  - the two-question test: does it work with two copies running (a long job may be bound to its process for its lifetime, nothing longer), and what does a restart mid-request or mid-job lose?
-  - how pending work is picked up and retried, and why a repeat does no harm
-  - for a long job (a call, a stream): what's saved as it goes, and what's saved on each way it ends, error included (what `SIGTERM` does to it is under "Disposability")
-  - in `mvp` mode, pending work an app on one machine keeps on its disk, or a value one request hands to the next in its memory, is marked "until hosted", and §11 names the phase that moves it. The move applies in every environment, local runs included (they use the local copy of the service), never chosen by where the app runs
-- **§11, a "Port binding" sub-heading** (twelve-factor VII), for each app the feature adds that takes requests, or whose server, port or address it changes: what runs its server, the port it listens on locally (its `port` in the config), its address in each environment, and the env var each other app finds it by (add it to `ARCHITECTURE.md`'s "How apps are reached" table, and the address to `ENVIRONMENTS.md`). An outside system that calls in (a provider's webhook) needs a public address in each environment: say which, and how a local run gets one (a tunnel) without touching Staging's.
-- **§11, a "Concurrency" sub-heading** (twelve-factor VIII), for each app the feature adds a process type to, or whose load it changes: the load it's built for (the RD's or BRD's figure, such as calls at once at peak; when neither gives one, ask it in §14 with the default you'll build for), each process type and what runs it, how many copies and where that's set, how timed work runs once and how work that must happen once is decided in the database, and the limit that binds first and what happens at it (add rows to `ARCHITECTURE.md`'s "Process types" table).
-- **§11, a "Disposability" sub-heading** (twelve-factor IX), for each process type the feature adds or changes: what it does at start and how long until it's ready (and whether a copy is kept warm); who handles `SIGTERM` (the platform's server, which drains, or the process, never both) and what happens to the work in hand: a web process drains its HTTP requests (uvicorn closes WebSockets at once), a worker puts its job back, a long job drains or ends and its client reconnects, against the host's stop signal and grace period (on Fly, `kill_signal` and `kill_timeout`) and the longest job; and, if it's killed without warning, how its unfinished work is found and finished (a claim's expiry, a sweeper). What the user sees when a long job drops goes in §14 (fill the table's "On stop" and "If killed").
-- **§11, a "Logs" sub-heading** (twelve-factor XI), for each app the feature adds or changes: the events it logs and at what level, the IDs that tie one request's or job's lines together, the personal data and secrets it handles that must never reach a log line, and where its logs go in each environment and for how long (add rows to `ENVIRONMENTS.md`'s "Logs" table). How long logs may be kept, if they hold anything about users, goes in §14.
-- **§11, an "Admin processes" sub-heading** (twelve-factor XII), for each one-off task the feature needs on existing data (a backfill, a data fix, a re-send): the script and where it lives, its dry run, when it runs relative to the deploy and its migrations, Staging first, and how it's undone if it goes wrong. Each becomes a §12 item of its own, or a step of the deploy's.
-- **§12:** effort, then a breakdown where each item fits one agent session, typed Feature/Task/Spike, with dependencies. Include enabler tasks such as repo setup or scaffolding explicitly.
-- **§14:** every decision Product owns, each with the default Engineering will use if no answer comes, and every place the TAD departs from the BRD.
-- **§15:** the first dated lines (analysis done, live tests run, bugs found while testing).
-- **🧩 Linked RD**, the closing section: keep it, but not its step to "In Engineering" once tickets are cut. relay moves the RD to `in_development`, if the project maps it, when the RD's first ticket moves to `in_progress` (`notion.md`, "Status changes").
+## 4. Write it
+Follow `${CLAUDE_PLUGIN_ROOT}/templates/tad.md`, with its headings as they are. How deep it goes is the user's call: a small RD gets a short TAD, and a section that doesn't apply says so in a line.
+- **How each requirement is met:** a line for every requirement by its number, concrete enough to follow each of its checks through. A change to what the RD asks is never made silently: it's a question for Product.
+- **What changes:** real names of files, tables and routes, checked in the code, with the schema when the data changes. Reuse before you add. Each new dependency has its reason. Settings by name, which of them are secret, and who sets them where; never a value.
+- **What could go wrong:** who can do what, and what it could give away; what happens to the data that's there, and to the previous release while this one goes out; what a failure halfway leaves; how it's undone.
+- **Tickets:** each fits one agent session and leaves the product working when it's merged, with what it covers, what it depends on, and its size (small, medium, large). Setting something up first is a ticket too.
+- **Decisions:** what was chosen, why, and what was turned down.
 
-## 5. Create the page
-In Plane, draft it locally, show it, and once the user approves it, create the page and link it from the RD (tracker.md, "A TAD in Plane").
+Show the whole TAD, then the two or three things the approver is likeliest to question. Ask one thing: send it for approval, save it as a draft, or change something.
 
-In Notion, after a preview and confirmation, create the TAD as a sub-page of the RD row, titled `TAD — <RD name>` (with an em dash), with the finished content in the create call. Don't apply the template to the page (see `${CLAUDE_PLUGIN_ROOT}/reference/notion.md`).
+## 5. Save it
+On their yes, exactly the text they saw:
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" create tad --parent <rd> --title "<the RD's title>" --stage <in_review or draft> --file - <<'TAD_ENDS'
+<the TAD>
+TAD_ENDS
+```
+If it's refused, fix what it names; a requirement you can't meet is a question for Product, not a line to fill in. A draft that's finished later goes with `move <id> in_review`.
 
-## 6. Hand off
-- In the context repo, record each hard-to-reverse technical choice the TAD makes as an ADR in `decisions/`, reserving each number first with a stub commit (`ADR-NNN-<slug>.md`, status proposed), since another session may be numbering one too, mentioning the TAD page and naming its § number (Notion gives no link to a section). If the shape across repos changes, or the TAD adds a backing service, lasting state or an app that takes requests, update `ARCHITECTURE.md` too, and `ENVIRONMENTS.md` for a new service's copies or an app's addresses. Commit there by path, staging a new file by name first: `git add decisions/<file> && git commit -m "docs(context): …" -- decisions/<file> decisions/README.md ARCHITECTURE.md ENVIRONMENTS.md`. With no context repo, the ADRs go in the code repo's `claude-context/decisions/` and the tables in its `claude-context/architecture.md`, through a PR from a docs lane (`${CLAUDE_PLUGIN_ROOT}/reference/lanes.md`, "Docs lane").
-- Set the RD to `tad_completed`.
-- Give the user a short "take to the PM" list: the §14 items, which include every departure from the BRD. In a solo project they're the user's own decisions, recorded with `/relay:feedback` (`process.md`, "Solo projects").
-- The PM's answers come back through `/relay:feedback`, which moves the RD to `reconciling` or `locked`.
+With a context repo, offer to record each choice that's hard to undo as an ADR there, `proposed` (`${CLAUDE_PLUGIN_ROOT}/reference/context-repo.md`).
 
-## 7. Revision mode
-1. Compare the BRD and TAD: their "Revised"/"Resolved" lines, last-edited times, and Features added or changed.
-2. For each change, update the affected TAD section and add a §15 line saying what changed and why, after one preview of all the edits (`notion.md`, rule 1). Make each edit with `update_content`, never `insert_content` or `replace_content` (rule 3). Never rewrite silently.
-3. List the tickets the change makes stale and offer dated "Revised" notes on them.
-4. If the RD was `locked` and the change is material, propose moving it back to `reconciling`.
+Finish with its link and what's next: the principal engineer answers with `/relay:approve <id>` in their session, and then `/relay:tickets <rd>` makes the tickets. Never approve it from here on your own; when the user holds both roles and asks for it, follow `/relay:approve`.
+
+## 6. Revise one
+`show <tad> --notes` and `show <rd> --notes` say why:
+- **Sent back:** the note says what to change. Answer each point, in the text or, when you disagree, to the user first.
+- **The RD changed:** find what changed in its latest notes and text, and carry it through every section. If the TAD still holds as it is, say so to the user; it only needs the approver's second look.
+- **The user wants something else:** the same, from their words.
+
+Show only what changes, old and new. On their yes, send the whole text straight from here, no temporary files, with `revise <tad> --why "<what changed>" --file - <<'TAD_ENDS'`, and check that the lines it prints are the ones they agreed to. An approved one goes back to waiting by itself; a draft goes with `move <tad> in_review`.
+
+If there are tickets already, say which ones this changes, and offer to `revise` them, or to move one that isn't needed to `cancelled` with a note.

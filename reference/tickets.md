@@ -19,15 +19,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | Action | What it does |
 |---|---|
 | `setup` | Gets the app ready for the kinds and stages below. Once per project; running it again changes nothing. |
-| `create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]` | Makes one item. Refused when the same title is already open there. |
-| `show <id> [--notes]` | One item: stage, parent, what's under it, approval, what a draft RD still needs, text, and with `--notes` its comments. |
+| `create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]` | Makes one item, with the text its template asks for (`templates/`). Refused when the same title is already open there. |
+| `show <id> [--notes]` | One item: stage, parent, what's under it, its approval and the version to approve, what it still needs, the requirements no ticket covers, its text, and with `--notes` its comments. |
 | `list [--kind <k>] [--stage <s>] [--parent <id>] [--all]` | One line each; `--all` adds the finished ones. |
 | `revise <id> --file <f> --why <t> [--to <role>]` | Replaces the whole text, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
 | `move <id> <stage>` | Changes the stage. |
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. |
-| `approve <id>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
+| `approve <id> --version <v>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
 
-`<f>` is a file, or `-` to read standard input. Write a long text to a file first, so the user can read it before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again.
+`<f>` is a file, or `-` to read standard input. The user has read the text before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again. If there's no connector for the project's app, the skills that use these actions don't work there yet: stop.
 
 ## Kinds and stages
 
@@ -39,29 +39,37 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `bug` | something that doesn't work | an RD, or nothing | as a ticket's |
 | `ui` | a change to how it looks | an RD, or nothing | as a ticket's |
 
-A bug or UI change needs no TAD. Moving an item to `released`, `cancelled` or `rejected` closes it, and moving it back opens it again.
+A bug or UI change needs no TAD. Moving an item to `released`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
 
 ## Who's acting
 
-A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude`, with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read, comment, and write what belongs to nobody in particular, but not an RD or an approval.
+A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude`, with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
 
-**An RD is the product owner's.** Only that role writes or changes one, and moves it to `draft`, `ready`, `on_hold` or `rejected`. Anyone can leave a note on it.
+| Role | What only it does |
+|---|---|
+| Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected` |
+| Engineering owner | writes and changes a TAD and tickets, and moves a TAD to `draft` or `in_review` |
+| Principal engineer | approves a TAD, or sends it back |
+
+Anyone can leave a note on anything.
 
 A command that sets `RELAY_ROLE` is refused. If a step needs another role, stop, and tell the user whose it is.
 
-## When an RD is ready
+## When something is complete
 
-`ready` hands the RD to the engineering owner. It's refused while the RD lacks something, and so is a change that would leave a handed-over RD lacking it:
+An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_review` and again when it's approved, a ticket when it's made. Until then that's refused, and so is a later change that would leave it incomplete. A draft may lack anything, and `show` lists what.
 
-- every heading of `templates/rd.md`, each with something under it, and none of the template's own hints
-- a check for each numbered requirement: `- Given …, when …, then …`. One that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`
-- an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which are answered while the TAD is written
+- **All of them:** every heading of the kind's template, `templates/rd.md`, `tad.md` or `ticket.md`, each with something under it, and none of the template's own hints. A team changes what's asked by changing the template.
+- **An RD:** a check for each numbered requirement, `- Given …, when …, then …`, and an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which the TAD answers. A requirement that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`.
+- **A TAD:** each of the RD's requirements by number under "How each requirement is met", and no open question. Its RD is at `ready` or `in_development`.
+- **A ticket:** a first line `**Covers:** R1, R2` that names requirements the RD has. `show <rd>` lists the ones no ticket covers.
 
 ## Approval
 
-A TAD is approved by the principal engineer, and tickets can't be made under its RD before that. The approval is kept as a comment with the role, the date and a fingerprint of the exact text approved. So:
+A TAD is approved by the principal engineer, and tickets can't be made under its RD before that. The approval is kept as a comment with the role, the date and a fingerprint of the exact texts, the TAD's and its RD's. So:
 
-- When the text changes afterwards, through `revise` or by hand in the app, the approval no longer counts. `show` says `changed`, and the TAD needs approving again.
+- It's for the version that was read: `approve` takes the one `show` gave, and is refused when either text has changed since.
+- When either text changes afterwards, through `revise` or by hand in the app, the approval no longer counts. `show` says which changed, no new tickets can be made, and the TAD needs approving again. Tickets that exist stay.
 - Only comments by people who can write to the project count. Anyone else's is only text.
 - `approve` only on the user's own yes, in this conversation, to the text as `show` gives it.
 
@@ -84,7 +92,7 @@ One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets t
 | `children(id)` | the items under it |
 | `find(kind=None)` | every item, or one kind's, finished ones too |
 | `create(kind, title, body, stage, parent=None)` | makes one and returns it |
-| `update(id, body=None, stage=None)` | changes only what's given; a stage in `DONE` closes the item |
+| `update(id, body=None, stage=None, open=None)` | changes only what's given; a stage in `DONE` closes the item, any other opens it, and `open` alone closes or opens it at the stage it has |
 | `note(id, text)` | adds a comment |
 | `notes(id)` | the comments, oldest first, each `trusted` only if its writer can write to the project |
 

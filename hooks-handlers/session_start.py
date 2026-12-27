@@ -414,8 +414,8 @@ def developer_line(project, pm):
         rule = (f"{tracker} takes new items only, each on the user's yes (tracker.writes: {writes}): relay asks before "
                 "each create and refuses any change to an existing item" if writes == "create" else
                 f"{tracker} takes changes here (tracker.writes: all)")
-        skills = ("/relay:tad and /relay:tickets run, only for an RD assigned to the user; the other PM skills (sprint, "
-                  "weekly report, feedback) and releases aren't used.")
+        skills = ("The PM's skills (sprint, weekly report, feedback) and releases aren't used, and /relay:tad and "
+                  "/relay:tickets don't reach this tracker yet (tickets.md): write those from tracker.md, by hand.")
     return (f"Developer role: the user builds what {pm} assigns, and {rule}. Read each ticket from there, as "
             f"{docs} says. {skills} "
             f"At the end of each ticket, write the handoff note for the user to send {to}"
