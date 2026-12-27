@@ -2,6 +2,9 @@
 
 Each item is an issue. Its kind and stage are labels, what's under an RD are its sub-issues, and notes are comments.
 connect() needs tracker.repo ("owner/name") in the project's config.
+
+Items and notes are read with GraphQL, never with REST's lists: those show a new issue only some seconds later (7 on
+2026-12-27), so a check for a duplicate, or for an approval just withdrawn, would miss it.
 """
 import json
 import subprocess
@@ -12,6 +15,8 @@ KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui":
 KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04"}
 STAGE = "stage: "
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
+ISSUE = "number title body state url labels(first: 100) { nodes { name } } parent { number url }"
+NOTE = "body createdAt authorAssociation author { login }"
 MAX_BODY = 65536  # GitHub's own limit on an issue's text
 
 
@@ -30,24 +35,41 @@ class GitHub:
     def __init__(self, repo):
         self.repo = repo
 
-    def api(self, path, data=None, method=None, pages=False):
-        """One call to GitHub's API: a GET, or a POST (or method) of data."""
-        cmd = ["gh", "api", f"repos/{self.repo}/{path}"]
-        if pages:
-            cmd += ["--paginate", "--slurp"]
-        if data is not None:
-            cmd += ["-X", method or "POST", "--input", "-"]
+    def gh(self, args, data=None):
+        """gh api's answer, read from JSON."""
         try:
-            p = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, capture_output=True,
-                               encoding="utf-8", errors="replace", timeout=60)
+            p = subprocess.run(["gh", "api", *args], input=json.dumps(data) if data is not None else None,
+                               capture_output=True, encoding="utf-8", errors="replace", timeout=60)
         except FileNotFoundError:
             raise Refused("the GitHub CLI (gh) isn't installed")
         except subprocess.TimeoutExpired:
             raise Refused("GitHub didn't answer within a minute. Look before trying again: the change may have been made")
         if p.returncode:
-            raise Refused(f"GitHub said no to {path}: {(p.stderr or p.stdout).strip()[:400]}")
-        found = json.loads(p.stdout) if p.stdout.strip() else None
-        return [x for page in found for x in page] if pages else found
+            raise Refused(f"GitHub said no: {(p.stderr or p.stdout).strip()[:400]}")
+        return json.loads(p.stdout) if p.stdout.strip() else None
+
+    def send(self, path, data, method="POST"):
+        return self.gh([f"repos/{self.repo}/{path}", "-X", method, "--input", "-"], data)
+
+    def read(self, what, number=None, each=None):
+        """What a GraphQL query finds in the repo, or in its issue `number`: one thing, or with `each` (the fields of
+        one), every one in a list, however many pages it has. what is the list's name and its arguments."""
+        owner, name = self.repo.split("/")
+        args = ["graphql", "-f", f"owner={owner}", "-f", f"name={name}"]
+        inside, taken = what, "$owner: String!, $name: String!"
+        if each:
+            inside = f"{what[:-1]} first: 100, after: $endCursor) {{ nodes {{ {each} }} pageInfo {{ hasNextPage endCursor }} }}"
+            taken += ", $endCursor: String"
+            args += ["--paginate", "--slurp"]
+        if number:
+            inside = f"issue(number: $number) {{ {inside} }}"
+            taken += ", $number: Int!"
+            args += ["-F", f"number={number}"]
+        found = self.gh([*args, "-f", f"query=query({taken}) {{ repository(owner: $owner, name: $name) {{ {inside} }} }}"])
+        pages = [d["data"]["repository"] for d in (found if each else [found])]
+        if number:
+            pages = [d["issue"] for d in pages]
+        return [x for d in pages for x in d[what.split("(")[0]]["nodes"]] if each else pages[0]
 
     @staticmethod
     def number(id):
@@ -56,44 +78,39 @@ class GitHub:
             raise Refused(f"\u201c{id}\u201d isn't an issue number")
         return n
 
-    def ours(self, url):
+    def ours(self, d):
         """Whether an issue is in this repo: one can sit under an issue of another repo, whose numbers mean others."""
-        return f"/{self.repo}/issues/".lower() in url.lower()
+        return bool(d) and f"/{self.repo}/issues/".lower() in d["url"].lower()
 
-    def item(self, d, parent=None):
-        names = [l["name"] if isinstance(l, dict) else l for l in d.get("labels") or []]
+    def item(self, d):
+        names = [label["name"] for label in d["labels"]["nodes"]]
         kind = next((k for k, label in KIND_LABELS.items() if label in names), None)
         stage = next((s for s in STAGES.get(kind, ()) if stage_label(s) in names), None)
-        return Item(d["number"], kind, d.get("title") or "", d.get("body"), stage, d.get("html_url") or "", parent,
-                    d.get("state") == "open")
+        return Item(d["number"], kind, d["title"], d["body"], stage, d["url"],
+                    d["parent"]["number"] if self.ours(d["parent"]) else None, d["state"] == "OPEN")
 
     def get(self, id):
-        d = self.api(f"issues/{self.number(id)}")
-        if "pull_request" in d:
-            raise Refused(f"{d['number']} is a pull request, not a ticket")
-        up = d.get("parent_issue_url")
-        item = self.item(d, self.number(up) if up and self.ours(up) else None)
+        item = self.item(self.read(ISSUE, self.number(id)))
         if item.kind is None:
             raise Refused(f"issue {item.id} isn't one of relay's: it has none of the labels {', '.join(KIND_LABELS.values())}")
         return item
 
     def children(self, id):
-        n = self.number(id)
-        found = self.api(f"issues/{n}/sub_issues?per_page=100", pages=True)
-        return [i for i in (self.item(d, n) for d in found if self.ours(d.get("html_url") or "")) if i.kind]
+        found = self.read("subIssues()", self.number(id), each=ISSUE)
+        return [i for i in (self.item(d) for d in found if self.ours(d)) if i.kind]
 
     def find(self, kind=None):
-        label = f"&labels={KIND_LABELS[kind].replace(' ', '%20')}" if kind else ""
-        found = self.api(f"issues?state=all&per_page=100{label}", pages=True)
-        return [i for i in (self.item(d) for d in found if "pull_request" not in d) if i.kind]
+        labels = json.dumps([KIND_LABELS[kind]] if kind else list(KIND_LABELS.values()))
+        order = "orderBy: {field: CREATED_AT, direction: DESC}"
+        return [self.item(d) for d in self.read(f"issues(labels: {labels}, {order})", each=ISSUE)]
 
     def create(self, kind, title, body, stage, parent=None):
         self.fits(body)
-        d = self.api("issues", {"title": title, "body": body, "labels": [KIND_LABELS[kind], stage_label(stage)]})
-        item = self.item(d, parent)
+        d = self.send("issues", {"title": title, "body": body, "labels": [KIND_LABELS[kind], stage_label(stage)]})
+        item = Item(d["number"], kind, title, body, stage, d["html_url"], parent)
         if parent:
             try:
-                self.api(f"issues/{self.number(parent)}/sub_issues", {"sub_issue_id": d["id"]})
+                self.send(f"issues/{self.number(parent)}/sub_issues", {"sub_issue_id": d["id"]})
             except Refused as e:
                 raise Refused(f"{item} was created ({item.url}) but isn't under {parent} yet, so don't create it again: {e}")
         return item
@@ -104,30 +121,29 @@ class GitHub:
             self.fits(body)
             change["body"] = body
         if stage is not None:
-            now = [l["name"] for l in self.api(f"issues/{n}")["labels"]]
-            change["labels"] = [l for l in now if not l.startswith(STAGE)] + [stage_label(stage)]
+            now = [label["name"] for label in self.read("labels(first: 100) { nodes { name } }", n)["labels"]["nodes"]]
+            change["labels"] = [name for name in now if not name.startswith(STAGE)] + [stage_label(stage)]
             change["state"] = "closed" if stage in DONE else "open"
             if stage in DONE:
                 change["state_reason"] = "completed" if stage == "released" else "not_planned"
-        self.api(f"issues/{n}", change, "PATCH")
+        self.send(f"issues/{n}", change, "PATCH")
 
     def note(self, id, text):
         self.fits(text)
-        self.api(f"issues/{self.number(id)}/comments", {"body": text})
+        self.send(f"issues/{self.number(id)}/comments", {"body": text})
 
     def notes(self, id):
-        return [Note(c.get("body"), (c.get("user") or {}).get("login") or "", (c.get("created_at") or "")[:10],
-                     c.get("author_association") in TEAM)
-                for c in self.api(f"issues/{self.number(id)}/comments?per_page=100", pages=True)]
+        return [Note(c["body"], (c["author"] or {}).get("login") or "", c["createdAt"][:10], c["authorAssociation"] in TEAM)
+                for c in self.read("comments()", self.number(id), each=NOTE)]
 
     def setup(self):
         """Make the labels that are missing; the ones there stay as they are."""
-        have = {l["name"].lower() for l in self.api("labels?per_page=100", pages=True)}
+        have = {label["name"].lower() for label in self.read("labels()", each="name")}
         want = [(KIND_LABELS[k], KIND_COLOURS[k], f"relay: {KINDS[k]}") for k in KINDS]
         want += [(stage_label(s), "ededed", "relay: stage") for s in dict.fromkeys(s for v in STAGES.values() for s in v)]
         made = [w for w in want if w[0].lower() not in have]
         for name, colour, text in made:
-            self.api("labels", {"name": name, "color": colour, "description": text})
+            self.send("labels", {"name": name, "color": colour, "description": text})
         return f"{self.repo} is ready: {len(made)} labels made, {len(want) - len(made)} were there"
 
     @staticmethod
