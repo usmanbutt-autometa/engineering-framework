@@ -78,4 +78,6 @@ One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets t
 | `note(id, text)` | adds a comment |
 | `notes(id)` | the comments, oldest first, each `trusted` only if its writer can write to the project |
 
+What's read must include what was written a moment ago: a list that catches up some seconds later lets a retry make the same item twice, or a ticket through just after its TAD was sent back. Try both on the real app.
+
 Then add the kind to `TRACKERS` in `relay_config.py`, with any setting it needs, and try it on a real project. The tests check that it has every operation; the rules above are in `tickets.py`, so the connector repeats none of them.
