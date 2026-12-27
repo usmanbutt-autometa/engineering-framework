@@ -20,7 +20,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` with the Read tool. The action
 - **A draft does:** say what it still needs (`show` lists it), and go on from step 3.
 - **It has questions waiting,** open in its text, or in notes to the product owner that nobody answered: step 6.
 - **It's handed over already,** and this changes it: step 7. When the need is related but separate, ask which they want, a change or a new RD.
-- **It isn't an RD:** something that should already work and doesn't is a `bug`, and a change only to how something looks is `ui`. Say so, and save it as that kind instead, on their yes.
+- **It isn't an RD:** something that should already work and doesn't is a `bug`, and a change only to how something looks is `ui`. Say so, and go on with `/relay:report`.
 
 ## 2. See what's there today
 When the product's code or docs are in this folder, look before you ask: what the product does around this need, what it lacks that this would need (it can't send email, say), and who and what is already in it. Read only what the need touches. Tell the user what you found in two or three plain sentences, and put what matters in the RD under "The problem". No code here: skip this.

@@ -38,6 +38,6 @@ They start at `backlog`; add `--stage todo` for ones the user wants next. If one
 Then `show <rd>`. It says "no ticket covers" for a requirement that was missed: propose one. Finish with the links, in the order to build them.
 
 ## One ticket on its own
-The same, under the RD it belongs to. If no requirement asks for it, it isn't a ticket yet: something broken is a `bug`, a change only to how something looks is `ui`, and a new need goes to the product owner as an RD.
+The same, under the RD it belongs to. If no requirement asks for it, it isn't a ticket yet: something broken, or that should only look different, is filed with `/relay:report`, and a new need goes to the product owner as an RD.
 
 To change one, show old and new, then `revise <id> --why "<why>" --file -`, and check that the lines it prints are the ones the user agreed to.

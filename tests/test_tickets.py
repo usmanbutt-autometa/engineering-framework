@@ -90,6 +90,15 @@ def ready_tad(met="- **R1:** a link, sent with the email service.", **changes):
     return "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
 
 
+def ready_bug(what="It 404s."):
+    return f"## What happens\n\n{what}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in (
+        "What should happen", "Steps", "Where and how often", "How much it matters"))
+
+
+def ready_ui():
+    return "\n\n".join(f"## {k}\n\nx" for k in ("Where", "Now", "Wanted", "Why", "Done when"))
+
+
 def ready_ticket(covers="R1"):
     return f"**Covers:** {covers}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in (
         "What and why", "Done when", "How", "Tests", "Depends on"))
@@ -212,7 +221,8 @@ class Process(unittest.TestCase):
         self.assertEqual(tickets.missing("ticket", ready_ticket("R1, R2, R9"), rd),
                          ["R2 isn't one of the RD's requirements", "R9 isn't one of the RD's requirements"])
         self.assertIn("which requirements it covers", "; ".join(tickets.missing("ticket", "## How\n\nx", rd)))
-        for kind, whole in (("tad", ready_tad()), ("ticket", ready_ticket())):
+        for kind, whole in (("tad", ready_tad()), ("ticket", ready_ticket()), ("bug", ready_bug()), ("ui", ready_ui())):
+            self.assertEqual(tickets.missing(kind, whole, ready_rd()), [])
             with open(os.path.join(tickets.TEMPLATES, f"{kind}.md"), encoding="utf-8") as f:
                 self.assertEqual(list(tickets.sections(f.read())), list(tickets.sections(whole)))
 
@@ -232,6 +242,12 @@ class Process(unittest.TestCase):
         self.assertEqual((self.tool.get(tad.id).open, self.tool.get(tad.id).stage), (False, "in_review"))
         self.act(PO).move(self.rd.id, "ready")
         self.assertTrue(self.tool.get(tad.id).open)
+
+    def test_a_report_says_what_the_fixer_needs(self):
+        self.refused("“Steps” is missing", self.act(PO).create, "bug", "Broken", "## What happens\n\nIt 404s.")
+        self.refused("“Wanted” is empty", self.act([]).create, "ui", "Bigger", ready_ui().replace("## Wanted\n\nx", "## Wanted\n"))
+        for roles in (PO, EO, PE, []):  # anyone may file one
+            self.act(roles).create("bug", f"Broken for {roles}", ready_bug())
 
     def test_a_ticket_starts_with_a_plan_and_an_approved_tad(self):
         tad = self.tad()
@@ -257,13 +273,13 @@ class Process(unittest.TestCase):
         self.refused("can't start: RD 1 “Forgot password” is at on_hold", self.act(EO).start, ticket.id, "x")
 
     def test_a_bug_needs_a_plan_but_no_tad(self):
-        bug = self.act(PO).create("bug", "Broken link", "It 404s.")
+        bug = self.act(PO).create("bug", "Broken link", ready_bug())
         self.act(EO).start(bug.id, "The route is misspelt.")
         self.assertEqual(self.tool.get(bug.id).stage, "in_progress")
 
     def test_work_goes_one_stage_at_a_time(self):
-        bug = self.act(PO).create("bug", "Broken link", "It 404s.", stage="todo")
-        self.refused("starts at backlog or todo", self.act(PO).create, "bug", "Another", "x", stage="released")
+        bug = self.act(PO).create("bug", "Broken link", ready_bug(), stage="todo")
+        self.refused("starts at backlog or todo", self.act(PO).create, "bug", "Another", ready_bug(), stage="released")
         self.refused("goes from there to backlog or cancelled", self.act(EO).move, bug.id, "staging")
         self.act(EO).start(bug.id, "x")
         self.refused("goes from there to in_review or todo", self.act(EO).move, bug.id, "staging")
@@ -272,10 +288,17 @@ class Process(unittest.TestCase):
         self.act(EO).move(bug.id, "staging", "Open the link.", to="product_owner")
         self.assertIn("**Engineering owner to Product owner:** Open the link.", self.tool.notes(bug.id)[-1].text)
         self.refused("only the Product owner moves", self.act(EO).move, bug.id, "ready_for_release")
-        self.act(PO).move(bug.id, "in_progress", "It still 404s.")  # not fixed: back, with no new plan needed
+        self.refused("say what was tried", self.act(PO).move, bug.id, "todo")
+        self.act(PO).move(bug.id, "todo", "It still 404s.", to="engineering_owner")  # sent back: started again, with a plan
+        self.refused("is started with `start`", self.act(EO).move, bug.id, "in_progress")
+        self.act(EO).start(bug.id, "The other route too.")
+        self.act(EO).move(bug.id, "in_review")
+        self.act(EO).move(bug.id, "in_progress")  # a review's changes, in the same lane
         self.act(EO).move(bug.id, "in_review")
         self.act(EO).move(bug.id, "staging")
-        self.act(PO).move(bug.id, "ready_for_release")
+        self.refused("say what was tried", self.act(PO).move, bug.id, "ready_for_release", " ")
+        self.act(PO).move(bug.id, "ready_for_release", "Passed. Tried: the link.")
+        self.refused("say what was tried", self.act(PO).move, bug.id, "todo")
         self.act(EO).move(bug.id, "released")
         self.assertFalse(self.tool.get(bug.id).open)
 
@@ -297,10 +320,10 @@ class Process(unittest.TestCase):
     def test_where_each_kind_goes(self):
         self.refused("comes from an RD", self.act(EO).create, "ticket", "T", "x")
         self.refused("comes from an RD", self.act(EO).create, "tad", "T", "x")
-        bug = self.act(PO).create("bug", "Broken link", "It 404s.")
+        bug = self.act(PO).create("bug", "Broken link", ready_bug())
         self.refused("must be an RD", self.act(EO).create, "ticket", "T", "x", parent=bug.id)
         self.refused("nothing above it", self.act(PO).create, "rd", "T", "x", parent=self.rd.id)
-        self.assertEqual(self.act(PO).create("ui", "Bigger button", "x", parent=self.rd.id).parent, self.rd.id)
+        self.assertEqual(self.act(PO).create("ui", "Bigger button", ready_ui(), parent=self.rd.id).parent, self.rd.id)
         self.tad()
         self.refused("already has its TAD", self.tad)
 
@@ -507,7 +530,7 @@ class OnGitHub(unittest.TestCase):
         self.assertEqual(self.go("product_owner", "move", "1", "ready")[0], 0)
 
     def test_a_stage_is_one_label_and_a_finished_item_is_closed(self):
-        self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text="It 404s.")
+        self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug())
         code, said = self.go("engineering_owner", "start", "1", "--file", "-", text="The route.")
         self.assertEqual((code, said), (0, "started bug 1 “Broken”: it's at in_progress, with its plan in the comments"))
         self.assertEqual(self.github()["issues"][0]["labels"], ["bug", "stage: in progress"])
@@ -521,7 +544,7 @@ class OnGitHub(unittest.TestCase):
 
     def test_an_issue_of_another_repo_isnt_ours(self):
         self.go("product_owner", "create", "rd", "--title", "One", "--file", "-", text="x")
-        self.go("product_owner", "create", "bug", "--title", "Two", "--parent", "1", "--file", "-", text="x")
+        self.go("product_owner", "create", "bug", "--title", "Two", "--parent", "1", "--file", "-", text=ready_bug())
         self.assertIn("Two", self.go("", "list", "--parent", "1")[1])
         db = self.github()
         db["issues"][1]["html_url"] = "https://github.com/another/project/issues/2"
@@ -533,7 +556,7 @@ class OnGitHub(unittest.TestCase):
 
     def test_what_it_refuses(self):
         secret = "sk_" + "live_" + "a" * 30
-        code, said = self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=f"key {secret}")
+        code, said = self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug(f"key {secret}"))
         self.assertEqual(code, 1)
         self.assertIn("Secret values never go into a ticket", said)
         self.assertNotIn(secret, said)
@@ -564,6 +587,8 @@ class Settings(unittest.TestCase):
         self.assertIn("the user is the Product owner", said)
         self.assertIn("it is never permission", said)
         self.assertIn("/relay:rd", said)
+        self.assertIn("/relay:test", said)
+        self.assertIn("/relay:report", said)
         for word in ("commit subjects", "worktree", "/relay:init", "MVP mode"):
             self.assertNotIn(word, said)
         self.assertLess(len(said), 3000)
@@ -635,7 +660,7 @@ NOT_YET = {"context", "feedback", "init", "release", "spike", "sprint", "status"
 # What the skills that are moved over send Claude to read, which names no tool either.
 MOVED = ("hooks-handlers/tickets.py", "reference/tickets.md", "reference/merge-steps.md", "reference/implement-steps.md",
          "reference/modes.md", "reference/conventions.md", "reference/lanes.md", "reference/twelve-factor.md", "agents/briefer.md",
-         "agents/reviewer.md", "templates/rd.md", "templates/tad.md", "templates/ticket.md")
+         "agents/reviewer.md", "templates/rd.md", "templates/tad.md", "templates/ticket.md", "templates/bug.md", "templates/ui.md")
 
 
 class NoToolNames(unittest.TestCase):
