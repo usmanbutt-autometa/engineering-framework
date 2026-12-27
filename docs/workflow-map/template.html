@@ -1,0 +1,260 @@
+<title>Relay Workflow Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: the map first at full width (it scrolls sideways on phones), then the status ladders, then the layer cards in a grid. */
+:root {
+  --bg: #f4f6f9; --surface: #ffffff; --ink: #18202c; --ink-2: #5a6577; --line: #cdd4df;
+  --accent: #2459c9; --amber: #b8650b; --on-amber: #ffffff;
+  --c-pm: #6b7486; --c-notion: #2f63d6; --c-context: #0e8a83; --c-code: #3d8a2e; --c-git: #c25a1c; --c-release: #7b4bc8; --c-session: #465a78;
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  --font-body: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151c; --surface: #19202a; --ink: #e5e9f0; --ink-2: #9aa5b6; --line: #354052;
+    --accent: #7ea6ff; --amber: #eaa548; --on-amber: #1a1206;
+    --c-pm: #98a2b5; --c-notion: #7ea6ff; --c-context: #4cc7bd; --c-code: #7ccc66; --c-git: #f08d52; --c-release: #b391f0; --c-session: #8fa3c4;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151c; --surface: #19202a; --ink: #e5e9f0; --ink-2: #9aa5b6; --line: #354052;
+  --accent: #7ea6ff; --amber: #eaa548; --on-amber: #1a1206;
+  --c-pm: #98a2b5; --c-notion: #7ea6ff; --c-context: #4cc7bd; --c-code: #7ccc66; --c-git: #f08d52; --c-release: #b391f0; --c-session: #8fa3c4;
+  color-scheme: dark;
+}
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1320px; margin: 0 auto; padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; letter-spacing: -0.01em; }
+h1 { font-size: clamp(26px, 4vw, 38px); font-weight: 700; margin: 0 0 6px; }
+h2 { font-size: 22px; font-weight: 700; margin: 0 0 4px; }
+h3 { font-size: 16px; font-weight: 700; margin: 0; }
+.lede { max-width: 68ch; color: var(--ink-2); margin: 0 0 4px; }
+.meta { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); margin: 0; }
+code { font-family: var(--font-mono); font-size: 0.86em; }
+section { margin-top: 40px; }
+.sec-lede { color: var(--ink-2); margin: 0 0 16px; max-width: 70ch; }
+
+/* map */
+figure { margin: 20px 0 0; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 6px; }
+.scroll svg { display: block; width: 100%; min-width: 1060px; height: auto; color: var(--ink); font-family: var(--font-body); }
+.band { fill-opacity: 0.055; }
+.chip { fill-opacity: 0.16; }
+.band-pm, .chip-pm { fill: var(--c-pm); } .band-notion, .chip-notion { fill: var(--c-notion); }
+.band-context, .chip-context { fill: var(--c-context); } .band-code, .chip-code { fill: var(--c-code); }
+.band-git, .chip-git { fill: var(--c-git); } .band-release, .chip-release { fill: var(--c-release); }
+.lane-t { font-size: 12.5px; font-weight: 700; fill: var(--ink); letter-spacing: 0.02em; }
+.node { fill: var(--surface); stroke-width: 1.3; }
+.n-pm { stroke: var(--c-pm); } .n-notion { stroke: var(--c-notion); } .n-context { stroke: var(--c-context); }
+.n-code { stroke: var(--c-code); } .n-git { stroke: var(--c-git); } .n-release { stroke: var(--c-release); }
+.node.wide, .node.anytime { stroke: var(--ink-2); }
+.node.anytime { stroke-dasharray: 5 4; }
+.nt { font-size: 11.5px; fill: var(--ink); }
+.nt.mono { font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+.edge { stroke: currentColor; stroke-width: 1.3; fill: none; opacity: 0.72; }
+.edge.relay { stroke-dasharray: 5 4; }
+.edge.gate { stroke: var(--accent); opacity: 1; stroke-width: 1.7; }
+.accent-fill { fill: var(--accent); }
+.el { font-size: 10px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.gate-l { fill: var(--accent); font-weight: 700; }
+.stage { font-family: var(--font-display); font-size: 14px; font-weight: 700; fill: var(--ink); }
+.cmd { font-family: var(--font-mono); font-size: 10.5px; fill: var(--ink-2); }
+.sep { stroke: var(--line); stroke-width: 1; }
+.session { fill: var(--c-session); fill-opacity: 0.1; stroke: var(--c-session); stroke-opacity: 0.55; stroke-dasharray: 3 3; }
+.session-t { font-size: 12.5px; font-weight: 700; fill: var(--ink); }
+.session-s { font-size: 10.5px; fill: var(--ink-2); }
+.bm { fill: var(--amber); } .bmt { font-size: 10px; font-weight: 700; fill: var(--on-amber); }
+.br { fill: var(--surface); stroke: var(--ink); stroke-width: 1.3; } .brt { font-size: 10px; font-weight: 700; fill: var(--ink); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 14px 2px 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--ink-2); }
+.legend li { display: flex; align-items: center; gap: 8px; }
+.legend svg { flex: none; }
+.lg-line { stroke: var(--ink); stroke-width: 1.5; opacity: 0.75; }
+.lg-dash { stroke-dasharray: 5 4; }
+.lg-gate { stroke: var(--accent); opacity: 1; stroke-width: 2; }
+.lg-m { fill: var(--amber); } .lg-mt { fill: var(--on-amber); font: 700 10px var(--font-body); }
+.lg-r { fill: var(--surface); stroke: var(--ink); stroke-width: 1.3; } .lg-rt { fill: var(--ink); font: 700 10px var(--font-body); }
+.lg-band { fill: var(--c-session); fill-opacity: 0.18; stroke: var(--c-session); stroke-dasharray: 3 3; }
+figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width: 90ch; }
+
+/* status ladders */
+.ladder { margin: 0 0 18px; }
+.ladder h3 { margin-bottom: 10px; }
+.steps { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 0; flex: 1 1 150px; max-width: 230px; }
+.step b { display: block; font-size: 14px; }
+.step span { display: block; font-size: 12.5px; color: var(--ink-2); line-height: 1.4; margin-top: 2px; }
+.step.side { border-style: dashed; }
+.note { font-size: 13.5px; color: var(--ink-2); margin: 4px 0 0; }
+
+/* layer cards */
+.layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+.layer { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 14px; min-width: 0; }
+.layer header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.layer .num { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+.layer .where { font-size: 12.5px; color: var(--ink-2); margin: 0 0 8px; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; align-self: center; }
+.layer ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.layer li { margin: 3px 0; }
+.lock { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; margin-right: 4px; vertical-align: 1px; }
+.modes { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 4px; }
+.modes th, .modes td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.modes th { font-weight: 700; color: var(--ink-2); font-size: 12.5px; }
+.foot { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13.5px; max-width: 90ch; }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Relay Workflow Map</h1>
+    <p class="lede">How work moves from the PM's requirement to a release, and which part of relay handles each step. Each column is one of relay's layers; each row is a step, top to bottom.</p>
+    <p class="meta">relay 0.16.0 · 20 November 2026</p>
+  </header>
+
+  <figure>
+    <div class="scroll"><!--SVG--></div>
+    <ul class="legend" aria-label="Legend">
+      <li><svg width="34" height="10" aria-hidden="true"><line class="lg-line" x1="2" y1="5" x2="32" y2="5"/></svg>relay does it</li>
+      <li><svg width="34" height="10" aria-hidden="true"><line class="lg-line lg-dash" x1="2" y1="5" x2="32" y2="5"/></svg>said in person; recorded when you tell relay (<code>/relay:feedback</code>)</li>
+      <li><svg width="34" height="10" aria-hidden="true"><line class="lg-line lg-gate" x1="2" y1="5" x2="32" y2="5"/></svg>a gate that must pass first</li>
+      <li><svg width="20" height="20" aria-hidden="true"><circle class="lg-m" cx="10" cy="10" r="8.5"/><text class="lg-mt" x="10" y="13.6" text-anchor="middle">M</text></svg>works differently in mvp and professional mode</li>
+      <li><svg width="20" height="20" aria-hidden="true"><circle class="lg-r" cx="10" cy="10" r="8.5"/><text class="lg-rt" x="10" y="13.6" text-anchor="middle">R</text></svg>works differently on the <code>branches</code> and <code>tags</code> release models</li>
+      <li><svg width="16" height="20" aria-hidden="true"><rect class="lg-band" x="2" y="1" width="12" height="18" rx="3"/></svg>enforced by code, under every step</li>
+    </ul>
+    <figcaption>The PM writes the RD and BRD in Notion and gives feedback in person; everything else in Notion (TAD, tickets, sprints, reports, statuses) is written by relay. Code and docs go to the repos, PRs and merges to GitHub, and releases out through branches or tags. The right-hand band is the only part guaranteed by code; the rest is relay's skills, which Claude follows.</figcaption>
+  </figure>
+
+  <section aria-labelledby="ladders">
+    <h2 id="ladders">Who moves each status</h2>
+    <p class="sec-lede">The Notion statuses in order, with what moves each one. Relay translates these to each project's own status names.</p>
+
+    <div class="ladder">
+      <h3>RD</h3>
+      <ol class="steps">
+        <li class="step"><b>BRD Drafting → Review → Finalized</b><span>the PM</span></li>
+        <li class="step"><b>TAD Started → TAD Completed</b><span><code>/relay:tad</code></span></li>
+        <li class="step"><b>Reconciling → Locked</b><span><code>/relay:feedback</code>, from what the PM said</span></li>
+        <li class="step"><b>In Development</b><span>its first ticket starts</span></li>
+        <li class="step"><b>Staging</b><span>all its tickets reach Staging</span></li>
+        <li class="step"><b>Released</b><span>all its tickets are Released</span></li>
+        <li class="step side"><b>On Hold · Rejected</b><span>the PM</span></li>
+      </ol>
+      <p class="note">An RD only moves forward. Spike and cancelled tickets don't count toward its status.</p>
+    </div>
+
+    <div class="ladder">
+      <h3>Ticket</h3>
+      <ol class="steps">
+        <li class="step"><b>Backlog → To Do</b><span><code>/relay:tickets</code>, <code>/relay:sprint</code></span></li>
+        <li class="step"><b>In Progress</b><span>branch created</span></li>
+        <li class="step"><b>In Review</b><span>PR opened</span></li>
+        <li class="step"><b>Staging</b><span>mvp: merged · professional: verified on Staging · <code>tags</code> with a hosted Staging: its rc deployed there</span></li>
+        <li class="step"><b>Ready for Release</b><span>the PM passed it, with the version tested</span></li>
+        <li class="step"><b>Released</b><span>the release went out, with its version</span></li>
+        <li class="step side"><b>Cancelled</b><span>dropped</span></li>
+      </ol>
+      <p class="note">Spike tickets are the only ones allowed before the RD is Locked.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="layers">
+    <h2 id="layers">The eight layers</h2>
+    <p class="sec-lede">What each layer holds, and where it shows up on the map. <span class="lock">code</span> marks what a hook enforces; everything else is a skill Claude follows or a Claude Code setting.</p>
+    <div class="layers">
+      <article class="layer">
+        <header><span class="num">1</span><h3>Setup and configuration</h3></header>
+        <p class="where">On the map: the top row</p>
+        <ul>
+          <li>Relay is off everywhere except projects that switch it on (a Claude Code setting)</li>
+          <li><code>.claude/relay.json</code>: Notion links, status map, people, mode, Production's identifiers, and each repo's apps, shared folders, checks (with <code>deps</code>) and release model</li>
+          <li><code>/relay:context create</code> and <code>/relay:init</code> build it</li>
+        </ul>
+      </article>
+      <article class="layer">
+        <header><span class="swatch" style="background: var(--c-notion)"></span><span class="num">2</span><h3>Notion: project management</h3></header>
+        <p class="where">On the map: the Notion column</p>
+        <ul>
+          <li>The PM writes the RD and BRD; relay writes the TAD, tickets, sprints, weekly reports and statuses</li>
+          <li><code>/relay:feedback</code> turns what the PM said in person into dated records</li>
+          <li><code>/relay:status</code> shows where things stand, drift, and changes the BRD is still missing</li>
+          <li>Rules: preview before writing, append dated lines, the BRD is the PM's</li>
+          <li><span class="lock">code</span>The secret hook blocks any Notion write or message to another session that holds a secret value</li>
+          <li><span class="lock">code</span>In Plane projects, what Claude may change follows <code>tracker.writes</code>: nothing, or new items only, each on your yes (the TAD page and an RD's tickets), never a change to what's there</li>
+        </ul>
+      </article>
+      <article class="layer">
+        <header><span class="swatch" style="background: var(--c-context)"></span><span class="num">3</span><h3>Context and knowledge</h3></header>
+        <p class="where">On the map: the Context repo column</p>
+        <ul>
+          <li><code>NOW.md</code>, <code>PRODUCT.md</code>, <code>ARCHITECTURE.md</code>, <code>ENVIRONMENTS.md</code>, decisions (ADRs), research</li>
+          <li>Each code repo's own docs in <code>claude-context/</code>, updated in the same PR as the code</li>
+          <li>One home per fact: links, not copies; <code>/relay:context check</code> finds drift and copied files</li>
+        </ul>
+      </article>
+      <article class="layer">
+        <header><span class="swatch" style="background: var(--c-code)"></span><span class="num">4</span><h3>Code and engineering quality</h3></header>
+        <p class="where">On the map: the Code &amp; quality column</p>
+        <ul>
+          <li><code>/relay:implement</code>, <code>/relay:fix</code>, <code>/relay:verify</code></li>
+          <li>Automatic: a ticket brief from a read-only agent (Sonnet), test-first, the smallest complete change (lean), debugging, evidence, and review by a read-only reviewer agent (Opus)</li>
+          <li>Pages against their designs, and before/after pairs, looked at by a screen-checker agent (Sonnet), so the images stay out of the conversation</li>
+          <li>TypeScript code intelligence (Claude Code's <code>LSP</code> tool), switched on per project; session start says when it's on but not installed</li>
+          <li>Twelve-factor I–IX, XI and XII: one codebase per app, with shared code as a declared dependency; dependencies declared and locked; config through one settings module per app; one client module per backing service, with a copy per environment; every release a pushed commit, under a name that never moves; processes that keep nothing that has to last, with where state lives written down; servers that listen on the port they're given, each lane on its own ports; more work met by more copies, with timed work run once by one scheduler; processes that start fast and stop cleanly; logs as a stream to standard output, never holding secrets or personal data; one-off tasks as committed scripts run from the release</li>
+        </ul>
+      </article>
+      <article class="layer">
+        <header><span class="swatch" style="background: var(--c-git)"></span><span class="num">5</span><h3>Git and GitHub</h3></header>
+        <p class="where">On the map: the Git &amp; GitHub column</p>
+        <ul>
+          <li><span class="lock">code</span>Git guard: protected branches, branch names, Conventional Commits, secret files and secret values (in commits, messages and PR text), lockfiles, installs, PR base, professional merges, release tags, releases from your machine, and commands that would reach Production</li>
+          <li>Push, merge, rebase and reset ask first (permission settings in the context repo)</li>
+          <li>PRs get no CI on the free plan; under <code>tags</code> a local gate runs before merging</li>
+        </ul>
+      </article>
+      <article class="layer">
+        <header><span class="swatch" style="background: var(--c-release)"></span><span class="num">6</span><h3>Release and deploy</h3></header>
+        <p class="where">On the map: the Release &amp; deploy column and the R badges</p>
+        <ul>
+          <li><code>branches</code>: Staging runs <code>staging</code>; Production runs <code>main</code> after the release PR, tagged <code>vX.Y.Z</code></li>
+          <li><code>tags</code>: <code>relay:release</code> tags an rc for Staging, then <code>vX.Y.Z</code> on its commit for Production (new projects, and Sample App)</li>
+          <li><span class="lock">code</span>On both models, deploys, rollbacks and host config changes from your machine ask first, saying what differs from git (mvp), or are blocked (professional); a deploy that would upload an untracked <code>.env</code> is blocked</li>
+          <li>Before the PM tests, <code>relay:release</code> checks Staging's env vars and its <code>/health</code> report: the release's commit, and no Production service attached. Before a release with a migration, it checks the previous release still runs on the new schema</li>
+        </ul>
+      </article>
+      <article class="layer">
+        <header><span class="swatch" style="background: var(--c-session)"></span><span class="num">7</span><h3>Claude Code session</h3></header>
+        <p class="where">On the map: the band on the right</p>
+        <ul>
+          <li><span class="lock">code</span>Every session is told the project, mode, base branch, rules and automatic skills, and warned when a local <code>.env</code> or Supabase link points at Production</li>
+          <li><span class="lock">code</span>The secret hook asks before Claude reads a real <code>.env</code>, key or credentials file</li>
+          <li><span class="lock">code</span>The project room: each session reads other sessions' heads-ups, stages and holds at its next prompt without being woken, and lines addressed to it mid-turn; you post with <code>room: …</code>, and the guard posts PRs, merges, tags and deploys once they succeed</li>
+          <li><span class="lock">code</span>A direct message to another session is only for a question that can't wait, its answer, or your or the PM's word: heads-ups go to the room. A hold on Production, Staging, the local database or merges makes the guard ask before another session's command reaches it</li>
+          <li>When a finished ticket leaves a large conversation, you're told to <code>/clear</code> before the next one</li>
+          <li>Short chat replies, with full sentences for anything saved, questions and warnings</li>
+          <li>rtk output compression is optional; the guard checks <code>rtk</code> commands too</li>
+        </ul>
+      </article>
+      <article class="layer">
+        <header><span class="swatch" style="background: var(--amber)"></span><span class="num">8</span><h3>Modes</h3></header>
+        <p class="where">On the map: the M badges</p>
+        <table class="modes">
+          <thead><tr><th scope="col"></th><th scope="col">mvp</th><th scope="col">professional</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Who merges</th><td>you, after saying yes</td><td>the Dev Champ</td></tr>
+            <tr><th scope="row">Verified means</th><td>works locally</td><td>works on Staging</td></tr>
+            <tr><th scope="row">Tickets before Locked</th><td>a warning</td><td>blocked</td></tr>
+            <tr><th scope="row">Production tag</th><td>Claude, when asked</td><td>the Dev Champ</td></tr>
+          </tbody>
+        </table>
+      </article>
+    </div>
+  </section>
+
+  <p class="foot">Behind the scenes: 1,175 automated tests cover the guard, the secret hook, the project room, the session-start and turn-end notes, the plugin passes Claude Code's validation, and the reference docs hold the rules every skill shares, so each rule is written once.</p>
+</div>

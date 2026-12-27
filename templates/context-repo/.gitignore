@@ -1,0 +1,13 @@
+# The code repos live here as their own git repos (see AGENTS.md)
+repos/*/
+
+# Claude Code's own worktrees: relay's lanes take their place
+.claude/worktrees/
+
+# Secrets never go in this repo
+.env*
+*.pem
+*.key
+
+.DS_Store
+node_modules/

@@ -1,0 +1,84 @@
+{
+  "enabledPlugins": {
+    "relay@skills-dir": true,
+    "typescript-lsp@claude-plugins-official": true
+  },
+  "autoCompactWindow": 300000,
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "high"
+    },
+    "claude-sonnet-5-5": {
+      "effortLevel": "high"
+    }
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v rtk >/dev/null 2>&1 || exit 0; input=$(cat); printf '%s' \"$input\" | /usr/bin/grep -Eq '\"command\" *: *\"(([^\"\\\\]|\\\\.)*([ ;&|(`]|\\\\[nt]))?(rtk +)?(e?grep|rg) ' && exit 0; printf '%s' \"$input\" | rtk hook claude"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git branch *)",
+      "Bash(git fetch *)",
+      "Bash(git switch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(gh pr view*)",
+      "Bash(gh pr list*)",
+      "Bash(gh pr diff*)",
+      "Bash(gh pr checks*)",
+      "Bash(python3 /*/hooks-handlers/lane.py *)",
+      "Bash(python3 \"/*/hooks-handlers/lane.py\" *)"
+    ],
+    "ask": [
+      "Bash(git push*)",
+      "Bash(git rebase*)",
+      "Bash(git reset --hard*)",
+      "Bash(git -C * push*)",
+      "Bash(git -C * rebase*)",
+      "Bash(git -C * reset --hard*)",
+      "Bash(git *--output*)",
+      "Bash(git *--upl*)",
+      "Bash(gh pr create*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh repo create*)",
+      "Bash(rtk git push*)",
+      "Bash(rtk git rebase*)",
+      "Bash(rtk git reset --hard*)",
+      "Bash(rtk git -C * push*)",
+      "Bash(rtk git -C * rebase*)",
+      "Bash(rtk git -C * reset --hard*)",
+      "Bash(rtk git *--output*)",
+      "Bash(rtk git *--upl*)",
+      "Bash(rtk gh pr create*)",
+      "Bash(rtk gh pr merge*)",
+      "Bash(rtk gh repo create*)",
+      "Bash(git branch -D*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git -C * branch -D*)",
+      "Bash(git -C * stash drop*)",
+      "Bash(git -C * stash clear*)",
+      "Bash(rtk git branch -D*)",
+      "Bash(rtk git stash drop*)",
+      "Bash(rtk git stash clear*)",
+      "Bash(rtk git -C * branch -D*)",
+      "Bash(rtk git -C * stash drop*)",
+      "Bash(rtk git -C * stash clear*)",
+      "Bash(python3 * *hooks-handlers/lane.py*)"
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+# rg: keep the git-ignored code repos searchable. Claude Code's grep ignores this file:
+# from here, name the folder (grep -rn X repos/<repo>).
+!repos/*/
+# ...but not the lanes (one worktree per ticket), or every search finds each lane's copy of the code.
+repos/*.worktrees/
