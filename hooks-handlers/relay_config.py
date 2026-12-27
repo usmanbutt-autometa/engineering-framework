@@ -145,10 +145,15 @@ class Project:
 
     @property
     def tracker(self):
-        """Where the project's tickets live: "notion" (the default) or "plane"."""
+        """Where the project's tickets live: "notion" (the default), "plane" or "github" (GitHub Issues, reached only
+        through tickets.py: reference/tickets.md)."""
         t = self.cfg.get("tracker")
         kind = t.get("kind") if isinstance(t, dict) else None
         return kind if kind in TRACKERS else "notion"
+
+    @property
+    def tracker_name(self):
+        return TRACKER_NAMES[self.tracker]
 
     @property
     def tracker_writes(self):
@@ -175,6 +180,13 @@ class Project:
             if _convention_ok(key, value):
                 return tuple(value) if isinstance(value, list) else value
         return CONVENTION_DEFAULTS[key]
+
+
+def session_roles(environ=os.environ):
+    """(the session's roles, the names in RELAY_ROLE that aren't roles)."""
+    names = [re.sub(r"[\s-]+", "_", r.strip().lower()) for r in environ.get("RELAY_ROLE", "").split(",")]
+    names = list(dict.fromkeys(r for r in names if r))
+    return [r for r in names if r in SESSION_ROLES], [r for r in names if r not in SESSION_ROLES]
 
 
 def _read(root):
@@ -314,7 +326,11 @@ MERGE_METHODS = ("merge", "squash", "rebase")
 ROLES = ("full", "developer")
 CADENCES = ("ticket", "batch")
 OWN_DIR = ".relay"  # a shared context repo's own folder for relay's notes (NOW.md, the conventions file): local
-TRACKERS = ("notion", "plane")
+TRACKERS = ("notion", "plane", "github")
+TRACKER_NAMES = {"notion": "Notion", "plane": "Plane", "github": "GitHub Issues"}
+# Who a session acts for, set when it's started: RELAY_ROLE, one or more of these with commas (tickets.md).
+SESSION_ROLES = {"product_owner": "Product owner", "engineering_owner": "Engineering owner",
+                 "principal_engineer": "Principal engineer"}
 TRACKER_WRITES = ("none", "create", "all")  # what Claude may change in the tracker (tracker.writes)
 TEXT_DIRS = ("ltr", "rtl")
 ENGINES = ("chromium", "webkit")
@@ -472,7 +488,12 @@ def validate(cfg):
         _choice(out, t, "kind", TRACKERS, "tracker.")
         _choice(out, t, "writes", TRACKER_WRITES, "tracker.")
         if t.get("writes") == "create" and t.get("kind") != "plane":
-            out.append('tracker.writes: "create" works only with tracker.kind "plane"; for Notion, use "none" or "all"')
+            out.append('tracker.writes: "create" works only with tracker.kind "plane"; for any other, use "none" or "all"')
+        repo = t.get("repo")
+        if repo is not None and not (isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo)):
+            out.append(f'tracker.repo: must be the repo that holds the issues, as "owner/name", not {_shown(repo)}')
+        if t.get("kind") == "github" and repo is None:
+            out.append('tracker.repo: missing; tracker.kind "github" needs the repo that holds the issues, as "owner/name"')
         for key in ("workspace", "project", "url"):
             _typed(out, t, key, str, "tracker.")
 

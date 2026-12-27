@@ -337,7 +337,7 @@ class TrackerWrites(unittest.TestCase):
             self.assertTrue(problems[0].startswith('tracker.writes: must be "none" or "create" or "all", not '),
                             problems)
         self.assertEqual(relay_config.validate({"tracker": {"writes": "create"}}),
-                         ['tracker.writes: "create" works only with tracker.kind "plane"; for Notion, use "none" or '
+                         ['tracker.writes: "create" works only with tracker.kind "plane"; for any other, use "none" or '
                           '"all"'])
 
 
