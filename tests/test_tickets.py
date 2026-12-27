@@ -191,50 +191,61 @@ class Process(unittest.TestCase):
 
 
 FAKE_GH = r'''#!%s
-"""A stand-in for GitHub: gh api, over a JSON file. It answers as GitHub's REST API does for what the connector uses."""
+"""A stand-in for GitHub: gh api, over a JSON file, for what the connector uses. Items are read only with GraphQL:
+REST's lists show a new issue some seconds late, so here they fail."""
 import json, os, re, sys
 path = os.environ["FAKE_GITHUB"]
 db = json.load(open(path)) if os.path.exists(path) else {"issues": [], "labels": ["bug"], "comments": {}}
 a = sys.argv[1:]
 assert a[0] == "api", a
-url, method = a[1], a[a.index("-X") + 1] if "-X" in a else "GET"
-data = json.load(sys.stdin) if "--input" in a else None
-where = url.split("?")[0].replace("repos/someone/sample/", "")
+def out(x):
+    json.dump(db, open(path, "w")); print(json.dumps(x)); sys.exit(0)
 def issue(n):
     for i in db["issues"]:
         if i["number"] == int(n): return i
-    sys.exit("gh: Not Found (HTTP 404)")
-def out(x):
-    json.dump(db, open(path, "w")); print(json.dumps([x[:2], x[2:]] if "--slurp" in a else x)); sys.exit(0)
-def labels(names):
-    missing = [n for n in names if n not in db["labels"]]
-    db["labels"] += missing
-    return [{"name": n} for n in names]
+    sys.exit("gh: Could not resolve to an Issue with the number of " + n + ".")
+def shown(i):
+    return {"number": i["number"], "title": i["title"], "body": i["body"], "state": i["state"].upper(), "url": i["html_url"],
+            "labels": {"nodes": [{"name": n} for n in i["labels"]]}, "parent": i["parent"]}
+if a[1] == "graphql":
+    given = dict(v.split("=", 1) for f, v in zip(a, a[1:]) if f in ("-f", "-F"))
+    q = given["query"]
+    assert (given["owner"], given["name"]) == ("someone", "sample") and q.count("{") == q.count("}"), q
+    def pages(name, nodes):  # two pages, as --paginate --slurp gives them
+        assert "--paginate" in a and "--slurp" in a and "$endCursor: String" in q and "pageInfo" in q, a
+        found = [{name: {"nodes": part}} for part in (nodes[:2], nodes[2:])]
+        out([{"data": {"repository": {"issue": f} if "number" in given else f}} for f in found])
+    if "subIssues(" in q:
+        issue(given["number"])
+        pages("subIssues", [shown(i) for i in db["issues"] if i["parent"] and i["parent"]["number"] == int(given["number"])])
+    if "comments(" in q:
+        issue(given["number"]); pages("comments", db["comments"].get(given["number"], []))
+    if "number" in given:
+        out({"data": {"repository": {"issue": shown(issue(given["number"]))}}})
+    if "issues(" in q:
+        want = set(json.loads(re.search(r"issues\(labels: (\[.*?\])", q).group(1)))
+        pages("issues", [shown(i) for i in reversed(db["issues"]) if want & set(i["labels"])])
+    pages("labels", [{"name": n} for n in db["labels"]])
+where, method = a[1].replace("repos/someone/sample/", ""), a[a.index("-X") + 1] if "-X" in a else "GET"
+if method == "GET": sys.exit("read with GraphQL, not REST: " + where)
+data = json.load(sys.stdin)
+db["labels"] += [n for n in data.get("labels", []) if n not in db["labels"]]
 if where == "labels":
-    if method == "GET": out([{"name": n} for n in db["labels"]])
     db["labels"].append(data["name"]); out(data)
-if where == "issues" and method == "GET":
-    want = re.search(r"labels=([^&]*)", url)
-    want = want and want.group(1).replace("%%20", " ")
-    out([i for i in db["issues"] if not want or want in [l["name"] for l in i["labels"]]])
 if where == "issues":
     n = len(db["issues"]) + 1
     db["issues"].append({"number": n, "id": 9000 + n, "title": data["title"], "body": data["body"], "state": "open",
-        "labels": labels(data["labels"]), "html_url": "https://github.com/someone/sample/issues/%%d" %% n, "parent_issue_url": None})
+        "labels": data["labels"], "html_url": "https://github.com/someone/sample/issues/%%d" %% n, "parent": None})
     out(db["issues"][-1])
 n, what = (where.split("/") + [""])[1:3]
 i = issue(n)
-if what == "sub_issues" and method == "GET": out([x for x in db["issues"] if (x["parent_issue_url"] or "").endswith("/" + n)])
 if what == "sub_issues":
     child = [x for x in db["issues"] if x["id"] == data["sub_issue_id"]][0]
-    child["parent_issue_url"] = "https://api.github.com/repos/someone/sample/issues/" + n; out(child)
-if what == "comments" and method == "GET": out(db["comments"].get(n, []))
+    child["parent"] = {"number": int(n), "url": i["html_url"]}; out(child)
 if what == "comments":
-    db["comments"].setdefault(n, []).append({"body": data["body"], "user": {"login": "someone"},
-        "created_at": "2027-01-04T10:00:00Z", "author_association": "OWNER"}); out(data)
-if method == "PATCH":
-    if "labels" in data: data["labels"] = labels(data["labels"])
-    i.update(data)
+    db["comments"].setdefault(n, []).append({"body": data["body"], "author": {"login": "someone"},
+        "createdAt": "2027-01-04T10:00:00Z", "authorAssociation": "OWNER"}); out(data)
+i.update(data)
 out(i)
 ''' % sys.executable
 
@@ -287,7 +298,7 @@ class OnGitHub(unittest.TestCase):
         self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text="It 404s.")
         self.assertEqual(self.go("engineering_owner", "move", "1", "in_progress")[0], 0)
         found = self.github()["issues"][0]
-        self.assertEqual([l["name"] for l in found["labels"]], ["bug", "stage: in progress"])
+        self.assertEqual(found["labels"], ["bug", "stage: in progress"])
         self.go("engineering_owner", "move", "1", "released")
         found = self.github()["issues"][0]
         self.assertEqual((found["state"], found["state_reason"]), ("closed", "completed"))
@@ -300,7 +311,7 @@ class OnGitHub(unittest.TestCase):
         self.assertIn("Two", self.go("", "list", "--parent", "1")[1])
         db = self.github()
         db["issues"][1]["html_url"] = "https://github.com/another/project/issues/2"
-        db["issues"][0]["parent_issue_url"] = "https://api.github.com/repos/another/project/issues/2"
+        db["issues"][0]["parent"] = {"number": 2, "url": "https://github.com/another/project/issues/2"}
         with open(self.db, "w") as f:
             json.dump(db, f)
         self.assertEqual(self.go("", "list", "--parent", "1")[1], "nothing found")
@@ -314,7 +325,7 @@ class OnGitHub(unittest.TestCase):
         self.assertNotIn(secret, said)
         self.assertIn("isn't a role", self.go("boss", "list")[1])
         self.assertIn("isn't an issue number", self.go("", "show", "abc")[1])
-        self.assertIn("Not Found", self.go("", "show", "99")[1])
+        self.assertIn("Could not resolve", self.go("", "show", "99")[1])
         self.assertIn("an issue holds 65,536", self.go("product_owner", "create", "rd", "--title", "T", "--file", "-",
                                                       text="x" * 70000)[1])
         add_config(self.repo, extra={"tracker": dict(TRACKER["tracker"], writes="none")})
