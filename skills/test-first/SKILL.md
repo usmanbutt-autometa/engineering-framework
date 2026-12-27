@@ -20,7 +20,7 @@ Exceptions, each one said out loud to the user first:
 - configuration files and generated code
 - static prototypes in the context repo's `prototypes/`
 - documentation
-- behaviour automation can't reach, such as a live voice call, a phone in a pocket, or a third-party UI. Test everything around it automatically, and put the exact manual steps in the ticket's Testing Requirements, after a preview (`${CLAUDE_PLUGIN_ROOT}/reference/notion.md`, rule 1).
+- behaviour automation can't reach, such as a live voice call, a phone in a pocket, or a third-party UI. Test everything around it automatically, and put the exact manual steps in the PR and the report.
 
 MVP mode doesn't relax this. It relaxes review and merging, not tests.
 
@@ -36,10 +36,10 @@ MVP mode doesn't relax this. It relaxes review and merging, not tests.
    - it fails because the behaviour is missing, not because of a typo
 
    If it passes, you're testing behaviour that already exists, so fix the test. If it errors, fix the error and run it again.
-3. **Green: the least code that passes.** `relay:lean` says how: what the codebase, the platform or an installed dependency already has comes before new code. Add no options, refactors or improvements the test doesn't ask for. Anything else you notice goes in the ticket's Open Questions after a preview (`notion.md`, rule 1), not in this change.
+3. **Green: the least code that passes.** `relay:lean` says how: what the codebase, the platform or an installed dependency already has comes before new code. Add no options, refactors or improvements the test doesn't ask for. Anything else you notice goes in your report for the user to decide, not in this change.
 4. **Watch it pass, and run the rest.** Run the folder's full test command from `checks`, not just your file. A green test file isn't a green suite. If another test fails, fix it now. If it was already failing before you started, name it in your report: a red test you saw and didn't mention is a false report.
 5. **Refactor while green.** Remove duplication and improve names. Add no behaviour, and keep the suite green.
-6. **Repeat** for the next acceptance criterion.
+6. **Repeat** for the next line of "Done when".
 
 Commit at green points, using Conventional Commits.
 
@@ -64,7 +64,7 @@ Stop and go back to red if you notice any of these:
 - [ ] Every new behaviour has a test that you watched fail first, for the expected reason
 - [ ] The least code was written to pass each test
 - [ ] The folder's full suite passes, and its output is clean (no new warnings)
-- [ ] Edge cases and error paths in the acceptance criteria are covered
+- [ ] Edge cases and error paths in "Done when" are covered
 - [ ] Anything that can't be automated is listed as manual steps in the ticket
 
 Then make the claim with evidence (`relay:evidence`).

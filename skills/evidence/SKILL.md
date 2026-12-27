@@ -1,6 +1,6 @@
 ---
 name: evidence
-description: No claim that something is done, passing, fixed or working without fresh evidence from this turn. Identify the command that proves it, run it in full, read the output, then state the result with that evidence. Use before claiming that something is done, passing, fixed or working, before ticking a checkbox in Notion or a PR, before opening a PR, before moving a ticket to in_review, staging or ready_for_release, and before trusting a subagent's report. Not for every commit or other status moves.
+description: No claim that something is done, passing, fixed or working without fresh evidence from this turn. Identify the command that proves it, run it in full, read the output, then state the result with that evidence. Use before claiming that something is done, passing, fixed or working, before ticking a checkbox in a PR, before opening a PR, before moving a ticket to in_review, staging or ready_for_release, and before trusting a subagent's report. Not for every commit or other status moves.
 user-invocable: false
 ---
 
@@ -25,7 +25,7 @@ Before saying, ticking or moving anything that implies success:
 | Lint or type-check clean | That command's output: 0 errors | Another check passing |
 | It builds | The build command: exit 0 | Lint passing |
 | Bug fixed | The original reproduction steps no longer reproduce it, and the regression test went red then green | "The code changed, so it's fixed" |
-| An acceptance criterion is met | The criterion, checked line by line, with its proof | "The tests pass" |
+| A line of "Done when" is met | That line, checked by itself, with its proof | "The tests pass" |
 | A subagent did the work | The actual diff and a re-run of its checks | Its own report of success |
 | It works for users | Run it: the screen, the call, the endpoint, as the ticket's manual steps say | "It looks right" |
 
@@ -33,10 +33,10 @@ If rtk is installed and filtered output hides what you need, such as test counts
 
 ## Where this applies in relay
 - **Chat:** every "done", "passing", "fixed" or "ready", and any wording that implies it.
-- **Notion:**
-  - ticking a ticket's acceptance criteria or Definition of Done
-  - moving a ticket to `in_review`, `staging` or `ready_for_release`
-  - "shipped" in a weekly report
+- **Tickets:**
+  - a note that says something works
+  - moving one to `in_review`, `staging` or `ready_for_release`
+  - "shipped" in a report
 - **GitHub:** the PR template's checklist, and "How to test" steps you haven't run yourself.
 - **The context repo:** a research verdict marked hands-on, or `NOW.md` saying something shipped.
 

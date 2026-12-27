@@ -13,7 +13,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   revise <id> --file <f> --why <t> [--to <role>]
       replace its text and note why, and print the lines that changed; an approval given to the old text no longer
       counts
-  move <id> <stage>                  change its stage
+  start <id> --file <plan>
+      begin building a ticket, bug or UI change, with the coding plan the engineering owner approved: the plan is kept as
+      a comment, it goes to in_progress, and its RD to in_development. Refused while its TAD isn't approved
+  move <id> <stage> [--text <t>] [--to <role>]
+      change its stage, one step at a time (NEXT), with a comment when there's one to leave
   note <id> --text <t> | --file <f> [--to <role>]
   approve <id> --version <v> [--text <t>]
       only a role that may (APPROVERS), and only the version that was read: `show` gives it
@@ -51,8 +55,18 @@ DONE = ("released", "cancelled", "rejected")  # an item in one of these is close
 KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change"}
 APPROVERS = {"tad": ("principal_engineer",)}  # who may approve each kind that needs it
 WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner"}  # who alone writes a kind
-# The stages only a kind's writer moves it to; building, testing and releasing move the others.
-WRITER_STAGES = {"rd": ("draft", "ready", "on_hold", "rejected"), "tad": ("draft", "in_review")}
+# Which roles move a kind to a stage; one that isn't here, anyone does.
+_WORK_ROLES = {"in_progress": ("engineering_owner", "product_owner"), "in_review": ("engineering_owner",),
+               "staging": ("engineering_owner",), "ready_for_release": ("product_owner",)}
+STAGE_ROLES = {"rd": dict.fromkeys(("draft", "ready", "on_hold", "rejected"), ("product_owner",)),
+               "tad": dict.fromkeys(("draft", "in_review"), ("engineering_owner",)),
+               "ticket": _WORK_ROLES, "bug": _WORK_ROLES, "ui": _WORK_ROLES}
+FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review")}  # where a new one may start; work: backlog or todo
+# Where a ticket, bug or UI change goes from each stage. Only `start` takes one from backlog or todo to in_progress.
+NEXT = {"backlog": ("todo", "cancelled"), "todo": ("backlog", "cancelled"),
+        "in_progress": ("in_review", "todo", "cancelled"), "in_review": ("staging", "in_progress", "cancelled"),
+        "staging": ("ready_for_release", "in_progress"), "ready_for_release": ("released", "in_progress"),
+        "released": ("ready_for_release",), "cancelled": ("backlog", "todo")}
 BUILDABLE = ("ready", "in_development")  # an RD's stages while a TAD and tickets may be made for it
 TEMPLATES = os.path.join(HERE, "..", "templates")  # rd.md, tad.md, ticket.md: their ## headings are what each needs
 COVERS_RE = re.compile(r"^\*\*Covers:\*\*[ \t]*(\S.*)$", re.M)  # a ticket's first line
@@ -206,12 +220,15 @@ class Tickets:
                 earlier = "rd changed" if m.group(3) == now[0] else "changed"
         return answer or (earlier or "waiting", None)
 
-    def need_writer(self, kind, doing):
-        role = WRITERS.get(kind)
-        if role and role not in self.roles:
+    def need_role(self, may, doing):
+        """Refuse what only some roles (may; none when anyone may) do."""
+        if may and not set(may) & set(self.roles):
             mine = " and ".join(ROLES[r] for r in self.roles) or "none"
-            raise Refused(f"only the {ROLES[role]} {doing}. This session's role: {mine}. A role is set when the session is "
-                          "started; to say something about it, leave them a note")
+            raise Refused(f"only the {' or '.join(ROLES[r] for r in may)} {doing}. This session's role: {mine}. A role is set "
+                          "when the session is started; to say something about it, leave them a note")
+
+    def need_writer(self, kind, doing):
+        self.need_role((WRITERS[kind],) if kind in WRITERS else (), doing)
 
     @staticmethod
     def need_complete(kind, body, stage, rd=None):
@@ -232,6 +249,8 @@ class Tickets:
         stage = self.stage(kind, stage or STAGES[kind][0])
         if kind == "tad" and stage == "approved":
             raise Refused("a TAD becomes approved with `approve`, not when it's made")
+        if stage not in FIRST.get(kind, ("backlog", "todo")):
+            raise Refused(f"a new {KINDS[kind]} starts at {' or '.join(FIRST.get(kind, ('backlog', 'todo')))}")
         above = self.tool.get(parent) if parent else None
         if kind == "rd" and above:
             raise Refused("an RD has nothing above it")
@@ -255,10 +274,10 @@ class Tickets:
             raise Refused(f"{same} is already open: {same.url}")
         return self.tool.create(kind, title, signed(body, self.roles), stage, above and above.id)
 
-    def need_approved_tad(self, rd):
+    def need_approved_tad(self, rd, blocked="no tickets yet"):
         tad = self.tad_of(rd)
         if tad is None:
-            raise Refused(f"no tickets yet: {rd} has no TAD")
+            raise Refused(f"{blocked}: {rd} has no TAD")
         state, _ = self.approval(tad)
         if state != "approved":
             who = " or ".join(ROLES[r] for r in APPROVERS["tad"])
@@ -266,23 +285,59 @@ class Tickets:
                    "changed": f"changed after it was approved, so the {who} has to look again",
                    "rd changed": f"was approved for an earlier {rd}, which has changed since: see whether the TAD still "
                                  f"holds, then the {who} looks again"}[state]
-            raise Refused(f"no tickets yet: TAD {tad.id} {why} ({tad.url})")
+            raise Refused(f"{blocked}: TAD {tad.id} {why} ({tad.url})")
 
     def stage(self, kind, stage):
         if stage not in STAGES[kind]:
             raise Refused(f"a {KINDS[kind]} has no stage \u201c{stage}\u201d; it has {', '.join(STAGES[kind])}")
         return stage
 
-    def move(self, id, stage):
+    def need_startable(self, item):
+        """Refuse to start what can't be built yet: anything but a ticket, bug or UI change that nobody has started, and
+        a ticket whose RD is on hold or whose TAD isn't approved as both are now."""
+        if STAGES.get(item.kind) != WORK:
+            raise Refused(f"{item} isn't built: its tickets are")
+        if item.stage not in ("backlog", "todo"):
+            raise Refused(f"{item} is already at {item.stage}: see whose lane it has before you touch it")
+        if item.kind == "ticket":
+            rd = self.above(item)
+            if rd is None:
+                raise Refused(f"{item} isn't under an RD, so there's no TAD to build it by")
+            if rd.stage not in BUILDABLE:
+                raise Refused(f"{item} can't start: {rd} is at {rd.stage}")
+            self.need_approved_tad(rd, f"{item} can't start")
+
+    def start(self, id, plan):
+        item = self.tool.get(id)
+        self.need_role(("engineering_owner",), f"starts {item}")
+        self.need_startable(item)
+        if not plan.strip():
+            raise Refused("the coding plan is empty")
+        self.tool.note(item.id, self.says(f"coding plan approved {self.today}", role="engineering_owner") + "\n\n" + plan.strip())
+        self.tool.update(item.id, stage="in_progress")
+        rd = self.above(item)
+        if rd and rd.kind == "rd" and rd.stage == "ready":
+            self.tool.update(rd.id, stage="in_development")
+        return item
+
+    def move(self, id, stage, text="", to=None):
         item = self.tool.get(id)
         self.stage(item.kind, stage)
+        if stage == item.stage:
+            raise Refused(f"{item} is already at {stage}")
         if item.kind in APPROVERS and stage == "approved":
             raise Refused(f"{item} becomes approved with `approve`, by the "
                           + " or ".join(ROLES[r] for r in APPROVERS[item.kind]))
-        if stage in WRITER_STAGES.get(item.kind, ()):
-            self.need_writer(item.kind, f"moves {item} to {stage}")
+        self.need_role(STAGE_ROLES[item.kind].get(stage, ()), f"moves {item} to {stage}")
+        if STAGES[item.kind] == WORK and item.stage:
+            if stage == "in_progress" and item.stage in ("backlog", "todo"):
+                raise Refused(f"{item} is started with `start` and the coding plan that was approved")
+            if stage not in NEXT[item.stage]:
+                raise Refused(f"{item} is at {item.stage}, and goes from there to {' or '.join(NEXT[item.stage])}")
         if (item.kind, stage) in (("rd", "ready"), ("tad", "in_review")):
             self.need_complete(item.kind, item.body, stage, self.above(item))
+        if text.strip():
+            self.note(item.id, text, to)
         self.tool.update(item.id, stage=stage)
         if item.kind == "rd":  # its TAD has no end of its own: it closes with the RD, and opens with it
             tad = self.tad_of(item)
@@ -407,9 +462,14 @@ def parser():
     c.add_argument("--file", required=True)
     c.add_argument("--why", required=True)
     c.add_argument("--to", choices=list(ROLES))
+    c = sub.add_parser("start")
+    c.add_argument("id")
+    c.add_argument("--file", required=True)
     c = sub.add_parser("move")
     c.add_argument("id")
     c.add_argument("stage")
+    c.add_argument("--text", default="")
+    c.add_argument("--to", choices=list(ROLES))
     c = sub.add_parser("note")
     c.add_argument("id")
     how = c.add_mutually_exclusive_group(required=True)
@@ -455,6 +515,11 @@ def run(args, tickets, out=print):
         if item.kind in ("rd", "tad") and item.stage in ("draft", "in_review"):
             for reason in missing(item.kind, item.body, above and above.body):
                 out(f"still needs: {reason}")
+        if STAGES[item.kind] == WORK and item.stage in ("backlog", "todo"):
+            try:
+                tickets.need_startable(item)
+            except Refused as e:
+                out(f"not yet: {e}")
         if item.kind == "rd" and any(c.kind == "ticket" for c in children):
             for title in uncovered(item, children):
                 out(f"no ticket covers: {title}")
@@ -479,8 +544,13 @@ def run(args, tickets, out=print):
         for changed in difflib.ndiff(plain(item.body).split("\n"), plain(body).split("\n")):
             if changed[:2] in ("- ", "+ ") and changed[2:].strip():
                 out(changed)
+    elif act == "start":
+        plan = read_text(args.file)
+        no_secrets(plan)
+        out(f"started {tickets.start(args.id, plan)}: it's at in_progress, with its plan in the comments")
     elif act == "move":
-        item = tickets.move(args.id, args.stage)
+        no_secrets(args.text)
+        item = tickets.move(args.id, args.stage, args.text, args.to)
         out(f"moved {item} to {args.stage}")
         for child in tool.children(item.id) if item.kind == "rd" and args.stage in DONE else []:
             if child.open and child.kind != "tad":

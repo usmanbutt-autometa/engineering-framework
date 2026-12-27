@@ -1,6 +1,6 @@
 # Lanes, the project room and messages between sessions
 
-Two or three sessions often work on one project at once. They share each code repo's main checkout, the context repo, Notion and the local database, so each session builds in its own lane and never sweeps up another's work, and the sessions tell each other only what they need to know, in the project room or, for a question that can't wait, by message. Rules the guard enforces are marked 🔒.
+Two or three sessions often work on one project at once. They share each code repo's main checkout, the context repo, the tickets and the local database, so each session builds in its own lane and never sweeps up another's work, and the sessions tell each other only what they need to know, in the project room or, for a question that can't wait, by message. Rules the guard enforces are marked 🔒.
 
 Sections: "Lanes" · "Making a lane" · "Ports" · "A ticket in two repos" · "Moving work out of a main checkout" · "Docs lane" · "The room and messages".
 
@@ -48,7 +48,7 @@ Lanes run side by side on one machine, so each lane's servers have ports of thei
 - **The local Supabase stack** is one per machine, on its own fixed ports, and every lane shares it (guard.md, "The local database").
 
 ## A ticket in two repos
-A ticket that changes two repos gets two lanes with the same key, one in each repo's lanes folder, and one PR in each. The two lanes share one port slot ("Ports"), so their apps reach each other on it. Build and merge the shared or database side first (the repo that owns the contract or the migration), so the other PR builds on what's merged. Both PRs go under the ticket's "PRs:" line, and its PR property holds the main one (notion.md, rule 2).
+A ticket that changes two repos gets two lanes with the same key, one in each repo's lanes folder, and one PR in each. The two lanes share one port slot ("Ports"), so their apps reach each other on it. Build and merge the shared or database side first (the repo that owns the contract or the migration), so the other PR builds on what's merged. Both PRs' links go on the ticket, the main one first.
 
 ## Moving work out of a main checkout
 Work from before lanes may sit on a branch in a main checkout. Move it into a lane before going on:
@@ -69,7 +69,7 @@ A change to a code repo that isn't a ticket's (a `claude-context/` edit, an ADR 
 
 ## The room and messages
 Sessions on one project tell each other things in two ways. The project room is a log every session reads at its next prompt, without being woken: heads-ups, stages, holds and relay's own lines go there. A direct message (Claude Code's `SendMessage` tool, with `ListAgents` to see who's there) starts a turn in the session it reaches, so it's kept for what can't wait.
-- **Never the record.** Lanes, git and Notion stay the record, and nothing lives only in the room or a message. Never rely on a line being read or a message arriving: the hooks' refusals and questions protect the work either way. Where messaging isn't available (an older Claude Code, or messages switched off or refused), skip it without comment; the room doesn't need it.
+- **Never the record.** Lanes, git and the tickets stay the record, and nothing lives only in the room or a message. Never rely on a line being read or a message arriving: the hooks' refusals and questions protect the work either way. Where messaging isn't available (an older Claude Code, or messages switched off or refused), skip it without comment; the room doesn't need it.
 - **The room.** One per project: `room.jsonl` in the project's roster folder (`relay-roster/`, in the git folder of the repo that holds `.claude/relay.json`, so a context-repo project's code repos share it), never committed or pushed. Each post is one line of 300 characters at most: a longer one is refused, not cut, so put the detail on the ticket or the PR and link it. A line holding a secret value is refused too. Lines are kept for 3 days. A project folder outside git has no room.
 - **What reaches a session, and when.** Each session keeps its own place in the room, so it reads each line once.
   - At each prompt (relay's UserPromptSubmit hook; another session's message and a subagent's report count as prompts): the new lines about it since its last prompt. Those are lines addressed to it or to all, holds and their ends, the user's lines, lines posted outside any lane (the whole project's, unless they name recipients), lines about Production, Staging or the local database (every repo's), and lines from lanes in a repo where it holds a lane or works; never its own. Addressed lines come first, then the user's, then holds, then the rest, 10 lines and 1,500 characters at most, with the others counted ("+3 more lines about other work: lane.py room"). Nothing new adds nothing, so a quiet room costs no tokens.
