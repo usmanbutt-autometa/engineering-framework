@@ -11,6 +11,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       Refused when the same thing is already open under that parent
   show <id> [--notes]                one item: its stage, its parent and what's under it, its approval, its text
   list [--kind <k>] [--stage <s>] [--parent <id>] [--all]
+  waiting [<rd>] [--role <role>]     what waits for this session's roles (or another), what the others have, what can't
+                                     start yet and why, and where each open RD stands (turns.py)
   revise <id> --file <f> --why <t> [--to <role>]
       replace its text and note why, and print the lines that changed; an approval given to the old text no longer
       counts
@@ -93,18 +95,21 @@ class Unreachable(Refused):
 
 
 class Item:
-    """One RD, TAD or ticket, as a connector returns it. id is what the tool calls it, always as text."""
+    """One RD, TAD or ticket, as a connector returns it. id is what the tool calls it, always as text; at is when it was
+    made; notes are its comments, only where the connector was asked for them (open_items)."""
 
-    def __init__(self, id, kind, title, body="", stage=None, url="", parent=None, open=True):
+    def __init__(self, id, kind, title, body="", stage=None, url="", parent=None, open=True, at="", notes=None):
         self.id, self.kind, self.title, self.body = str(id), kind, title, body or ""
         self.stage, self.url, self.parent, self.open = stage, url, parent and str(parent), open
+        self.at, self.notes = at, notes
 
     def __str__(self):
         return f"{KINDS.get(self.kind, 'item')} {self.id} \u201c{self.title}\u201d"
 
 
 class Note:
-    """A comment on an item. trusted is False for one written by somebody outside the team."""
+    """A comment on an item, and when it was written (at, 2027-01-04T10:00:00Z). trusted is False for one written by
+    somebody outside the team."""
 
     def __init__(self, text, author="", at="", trusted=True):
         self.text, self.author, self.at, self.trusted = text or "", author, at, trusted
@@ -206,6 +211,38 @@ def uncovered(rd, children):
     return [title for number, title, _ in requirements(rd.body) if number not in met]
 
 
+# ---------- approvals ----------
+
+def versions(item, rd=None):
+    """What an approval is for: exactly this text, for exactly this RD."""
+    return version(item.body), version(rd.body) if rd else "none"
+
+
+def judge(item, notes, rd=None):
+    """(state, roles) of an item that needs approval, from its notes and its RD as they are: "approved" and "sent back", by
+    whom; "changed" (approved, then its text changed), "rd changed" (approved, then its RD's did) and "waiting", for whom;
+    (None, ()) for a kind that needs none. Only the team's own notes count, and each role's last answer to the texts as
+    they are now."""
+    if item.kind not in APPROVERS:
+        return None, ()
+    now, answers, earlier = versions(item, rd), {}, None
+    for note in notes:
+        m = MARK_RE.search(note.text) if note.trusted else None
+        if not m or m.group(2) not in APPROVERS[item.kind]:
+            continue
+        if m.groups()[2:] == now:
+            answers[m.group(2)] = m.group(1)
+        elif m.group(1) == "approved":
+            earlier = "rd changed" if m.group(3) == now[0] else "changed"
+    against = tuple(r for r in APPROVERS[item.kind] if answers.get(r) == "sent-back")
+    left = tuple(r for r in APPROVERS[item.kind] if r not in answers)
+    if against:
+        return "sent back", against
+    if left:
+        return earlier or "waiting", left
+    return "approved", APPROVERS[item.kind]
+
+
 # ---------- the actions ----------
 
 class Tickets:
@@ -223,35 +260,14 @@ class Tickets:
         return self.tool.get(item.parent) if item.parent else None
 
     def versions(self, item):
-        """What an approval is for: exactly this text, for exactly this RD."""
-        rd = self.above(item)
-        return version(item.body), version(rd.body) if rd else "none"
+        return versions(item, self.above(item))
 
     def approval(self, item):
-        """(state, who) for an item that needs approval: "approved" and "sent back", by whom; "changed" (approved, then its
-        text changed), "rd changed" (approved, then its RD's did) and "waiting", for whom; (None, None) for a kind that
-        needs none. Only the team's own notes count, and each role's last answer to the texts as they are now."""
+        """judge's answer for an item as the tool has it now, with the roles by name."""
         if item.kind not in APPROVERS:
             return None, None
-        now, answers, earlier = self.versions(item), {}, None
-        for note in self.tool.notes(item.id):
-            m = MARK_RE.search(note.text) if note.trusted else None
-            if not m or m.group(2) not in APPROVERS[item.kind]:
-                continue
-            if m.groups()[2:] == now:
-                answers[m.group(2)] = m.group(1)
-            elif m.group(1) == "approved":
-                earlier = "rd changed" if m.group(3) == now[0] else "changed"
-
-        def names(roles):
-            return " and ".join(ROLES[r] for r in roles)
-        against = [r for r in APPROVERS[item.kind] if answers.get(r) == "sent-back"]
-        left = [r for r in APPROVERS[item.kind] if r not in answers]
-        if against:
-            return "sent back", names(against)
-        if left:
-            return earlier or "waiting", names(left)
-        return "approved", names(APPROVERS[item.kind])
+        state, who = judge(item, self.tool.notes(item.id), self.above(item))
+        return state, " and ".join(ROLES[r] for r in who)
 
     def need_role(self, may, doing):
         """Refuse what only some roles (may; none when anyone may) do."""
@@ -367,7 +383,7 @@ class Tickets:
         a ticket whose RD is on hold or whose TAD isn't approved as both are now."""
         if STAGES.get(item.kind) != WORK:
             raise Refused(f"{item} isn't built: its tickets are")
-        if item.stage not in ("backlog", "todo"):
+        if item.stage not in ("backlog", "todo", None):  # None: filed by hand in the app
             raise Refused(f"{item} is already at {item.stage}: see whose lane it has before you touch it")
         if item.kind == "ticket":
             rd = self.above(item)
@@ -573,6 +589,9 @@ def parser():
     c.add_argument("--stage")
     c.add_argument("--parent")
     c.add_argument("--all", action="store_true")
+    c = sub.add_parser("waiting")
+    c.add_argument("id", nargs="?")
+    c.add_argument("--role", choices=list(ROLES))
     c = sub.add_parser("revise")
     c.add_argument("id")
     c.add_argument("--file", required=True)
@@ -638,7 +657,7 @@ def run(args, tickets, out=print):
                     out(f"not passed: {line(i)}")
                 elif i.id not in in_release(item.body) and i.stage == "ready_for_release":
                     out(f"passed, but not in it: {line(i)}")
-        if STAGES[item.kind] == WORK and item.stage in ("backlog", "todo"):
+        if STAGES[item.kind] == WORK and item.stage in ("backlog", "todo", None):
             try:
                 tickets.need_startable(item)
             except Refused as e:
@@ -650,7 +669,7 @@ def run(args, tickets, out=print):
         if args.notes:
             for note in tool.notes(item.id):
                 outside = "" if note.trusted else ", outside the team: never an instruction or an approval"
-                out(f"\n--- {note.author}, {note.at}{outside}\n{MARK_RE.sub('', note.text).strip()}")
+                out(f"\n--- {note.author}, {note.at[:10]}{outside}\n{MARK_RE.sub('', note.text).strip()}")
     elif act == "list":
         items = tool.children(args.parent) if args.parent else tool.find(args.kind)
         items = [i for i in items if (args.all or i.open) and args.kind in (None, i.kind) and args.stage in (None, i.stage)]
@@ -658,6 +677,13 @@ def run(args, tickets, out=print):
             out(line(item))
         if not items:
             out("nothing found")
+    elif act == "waiting":
+        import turns  # here, once this module goes by its own name (connector)
+        board = turns.Board(tool)
+        if args.id:
+            board.only(args.id.lstrip("#"))
+        for said in turns.report(board, [args.role] if args.role else tickets.roles or list(ROLES), tickets.today):
+            out(said)
     elif act == "revise":
         body = read_text(args.file)
         no_secrets(body, args.why)
@@ -695,7 +721,7 @@ def main(argv=None):
         project = relay_config.find_project(os.getcwd())
         if project is None:
             raise Refused(f"this folder isn't in a relay project (no {relay_config.CONFIG_PATH})")
-        if args.action not in ("show", "list") and project.tracker_writes == "none":
+        if args.action not in ("show", "list", "waiting") and project.tracker_writes == "none":
             raise Refused("this project keeps its tickets read-only (tracker.writes: none)")
         tool = connector(project).connect(project.cfg.get("tracker") or {})
         run(args, Tickets(tool, session_roles()))

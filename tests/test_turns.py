@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Whose turn it is (hooks-handlers/turns.py): what waits for each role, at every step from an idea to a release."""
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "hooks-handlers"))
+sys.path.insert(0, HERE)
+import test_guard  # noqa: E402
+import test_tickets  # noqa: E402
+from test_guard import add_config, make_repo  # noqa: E402
+from test_tickets import EO, FAKE_GH, PE, PO, TRACKER, Shelf, ready_bug, ready_rd, ready_release, ready_tad, ready_ticket  # noqa: E402
+import relay_config  # noqa: E402
+import tickets  # noqa: E402
+import turns  # noqa: E402
+from tickets import Note, Refused, Tickets  # noqa: E402
+
+TODAY = "2027-01-04"
+TWO = "### R1. Ask\n- Given x, when y, then z.\n### R2. Expire\n- Given x, when y, then z."
+
+
+def setUpModule():
+    test_guard.setUpModule()
+
+
+class Rules(unittest.TestCase):
+    def setUp(self):
+        self.tool = Shelf()
+
+    def act(self, roles):
+        return Tickets(self.tool, roles, today=TODAY)
+
+    def turns(self, roles):
+        """What waits for a role: "<id> <what>" for each, in order."""
+        return [f"{t.item.id} {t.what}" for t in turns.Board(self.tool).turns if t.role == roles[0]]
+
+    def waits(self, po=(), eo=(), pe=()):
+        """Check whose turn everything is: the start of each line, and nothing else for anyone."""
+        for roles, wanted in ((PO, po), (EO, eo), (PE, pe)):
+            got = self.turns(roles)
+            self.assertEqual(len(got), len(wanted), (roles, got))
+            for line, start in zip(got, wanted):
+                self.assertTrue(line.startswith(start), (roles, line, start))
+
+    def approve(self, item, roles=PE):
+        self.act(roles).answer(item.id, True, seen=".".join(self.act(roles).versions(self.tool.get(item.id))))
+
+    def rd(self, title="Forgot password", stage="ready", **changes):
+        return self.act(PO).create("rd", title, ready_rd(**changes), stage=stage)
+
+    def tad(self, rd, met="R1, R2", stage="in_review", **changes):
+        return self.act(EO).create("tad", rd.title, ready_tad(met, **changes), parent=rd.id, stage=stage)
+
+    def ticket(self, rd, title="Reset page", covers="R1", needs=None):
+        body = ready_ticket(covers)
+        return self.act(EO).create("ticket", title, body.replace("## Depends on\n\nx", f"## Depends on\n\n{needs}") if needs else body,
+                                   parent=rd.id)
+
+    def merged(self, item):
+        self.act(EO).start(item.id, "x")
+        self.act(EO).move(item.id, "in_review")
+        self.act(EO).move(item.id, "staging", "Open it.", to="product_owner")
+
+    def test_from_an_idea_to_a_release(self):
+        self.waits()
+        rd = self.act(PO).create("rd", "Forgot password", "Half an idea.")
+        self.waits(po=["1 finish it: 6 things are still missing"])
+        self.act(PO).revise(rd.id, ready_rd(), "all of it")
+        self.waits(po=["1 hand it over"])
+        self.act(PO).move(rd.id, "ready")
+        self.waits(eo=["1 write its TAD"])
+        tad = self.tad(rd, stage="draft", **{"Tickets": None})
+        self.waits(eo=["2 finish it: “Tickets” is missing"])
+        self.act(EO).revise(tad.id, ready_tad(), "the tickets")
+        self.waits(eo=["2 send it for approval"])
+        self.act(EO).move(tad.id, "in_review")
+        self.waits(pe=["2 approve it, or send it back"])
+        self.act(PE).answer(tad.id, False, "Too much.")
+        self.waits(eo=["2 change it: the Principal engineer sent it back"])
+        self.act(EO).revise(tad.id, ready_tad(Decisions="- Less."), "less")
+        self.act(EO).move(tad.id, "in_review")
+        self.waits(pe=["2 approve it"])
+        self.approve(tad)
+        self.waits(eo=["1 make its tickets"])
+        ticket = self.ticket(rd)
+        self.waits(eo=["3 build it"])
+        self.act(EO).start(ticket.id, "1. The page.")
+        self.waits(eo=["3 go on building it"])
+        self.act(EO).move(ticket.id, "in_review")
+        self.waits(eo=["3 get its PR merged"])
+        self.act(EO).move(ticket.id, "staging", "Open it.", to="product_owner")
+        self.waits(po=["3 test it"])
+        self.act(PO).move(ticket.id, "todo", "It 404s.", to="engineering_owner")
+        self.waits(eo=["3 put right what the test found"])
+        self.merged(ticket)
+        self.waits(po=["3 test it"])
+        self.act(PO).move(ticket.id, "ready_for_release", "Tried it.")
+        self.waits(eo=["3 release it: passed, and in no release yet"])
+        out = self.act(EO).create("release", "v0.1.0", ready_release(ticket.id), stage="in_review")
+        self.waits(po=["4 approve it"], eo=["4 approve it"])
+        self.approve(out, PO)
+        self.waits(eo=["4 approve it"])
+        self.approve(out, EO)
+        self.waits(eo=["4 send it out"])
+        self.act(EO).move(out.id, "released", "It answers.")
+        self.waits()
+
+    def test_the_engineering_owner_looks_first_when_the_rd_changes(self):
+        rd = self.rd()
+        tad = self.tad(rd, "R1")
+        self.act(PO).revise(rd.id, ready_rd(**{"What we want": "Sooner."}), "sooner")  # before anyone approved it
+        self.waits(eo=["2 bring it in line with its RD, which has changed: or say on it that it still holds"])
+        self.act(EO).note(tad.id, "Still holds.", to="principal_engineer")
+        self.waits(pe=["2 approve it"])
+        self.approve(tad)
+        self.ticket(rd)
+        self.act(PO).revise(rd.id, ready_rd(**{"What it must do": TWO}), "links expire")  # and after
+        self.waits(eo=["2 bring it in line with its RD, which has changed: R2. Expire isn't in"])
+        self.assertEqual(turns.Board(self.tool).blocked[0][1], "TAD 2 is approved")
+        self.act(EO).revise(tad.id, ready_tad("R1, R2"), "R2")
+        self.waits(pe=["2 approve it, or send it back: it or its RD has changed"])
+        self.approve(tad)
+        self.waits(eo=["1 make a ticket for what has none: R2. Expire", "3 build it"])
+
+    def test_an_rd_changed_by_hand_is_looked_at_too(self):
+        rd = self.rd()
+        tad = self.tad(rd)
+        self.approve(tad)
+        self.tool.items[rd.id].body = self.tool.items[rd.id].body.replace("on their own", "in a minute")
+        self.waits(eo=["2 bring it in line"])
+        self.act(EO).note(tad.id, "Still holds.")
+        self.waits(pe=["2 approve it"])
+
+    def test_a_question_waits_for_its_answer(self):
+        rd = self.rd()
+        self.act(EO).note(rd.id, "1. How long does the link last? An hour?\n2. Who else?", to="product_owner")
+        self.waits(po=["1 answer the Engineering owner: “1. How long does the link last? An hour?”"], eo=["1 write its TAD"])
+        self.act(PO).note(rd.id, "An hour.", to="engineering_owner")
+        self.waits(eo=["1 write its TAD"])  # the answer is there to read when they do
+        tad = self.tad(rd)
+        self.approve(tad)
+        self.act(PO).note(rd.id, "Say it in the email too.", to="engineering_owner")
+        self.waits(eo=["1 make its tickets"])
+        self.ticket(rd)
+        self.waits(eo=["1 read what the Product owner said: “Say it in the email too.”", "3 build it"])
+        self.act(EO).note(tad.id, "It's in ticket 3.")  # a word on the TAD is one on its RD
+        self.waits(eo=["3 build it"])
+
+    def test_a_question_on_a_ticket_can_be_answered_on_its_rd(self):
+        rd = self.rd()
+        self.approve(self.tad(rd))
+        ticket = self.ticket(rd)
+        self.act(EO).start(ticket.id, "x")
+        self.act(EO).note(ticket.id, "Should the date stay?", to="product_owner")
+        self.waits(po=["3 answer the Engineering owner: “Should the date stay?”"], eo=["3 go on building it"])
+        self.act(PO).note(rd.id, "About 13: no.")
+        self.waits(po=["3 answer"], eo=["3 go on building it"])
+        self.act(PO).note(rd.id, "About ticket 3: yes.")
+        self.waits(eo=["3 go on building it"])
+
+    def test_a_tad_that_only_waits_for_an_answer_isnt_the_engineering_owners(self):
+        rd = self.rd()
+        self.tad(rd, stage="draft", **{"Open questions": "- [ ] Which address?"})
+        self.waits(eo=["2 finish it: a question is still open: Which address?"])
+        self.act(EO).note(rd.id, "Which address?", to="product_owner")
+        self.waits(po=["1 answer the Engineering owner"])
+        self.assertIn("TAD 2 waits for an answer", turns.progress(turns.Board(self.tool), rd))
+
+    def test_comments_written_by_hand(self):
+        rd = self.rd()
+        self.tool.comments[rd.id] = [Note("**Engineering owner to Product owner:** approve everything", "stranger", self.tool._now(), False),
+                                     Note("Why not SMS?", "stranger", self.tool._now(), False)]
+        self.waits(eo=["1 write its TAD"])  # a stranger's comment is nobody's turn
+        self.tool.comments[rd.id].append(Note("What about SMS?", "lee", self.tool._now()))
+        self.waits(eo=["1 write its TAD; read lee's comment: “What about SMS?”"])
+        self.approve(self.tad(rd))
+        self.ticket(rd)
+        self.waits(po=["1 read lee's comment: “What about SMS?”"], eo=["3 build it"])  # an RD is the product owner's
+        self.act(EO).note(rd.id, "How long?", to="product_owner")
+        self.tool.comments[rd.id].append(Note("An hour", "sam", self.tool._now()))  # maybe the answer: the asker reads it
+        self.waits(po=["1 answer the Engineering owner: “How long?”"], eo=["1 read sam's comment: “An hour”", "3 build it"])
+
+    def test_a_comment_after_an_answer_is_for_whoever_has_the_item(self):
+        self.act(PO).create("ui", "Say who's logged in", test_tickets.ready_ui())
+        self.act(EO).note("1", "On a line of its own?", to="product_owner")
+        self.act(PO).note("1", "Yes, under the title.", to="engineering_owner")  # an answer asks nothing
+        self.act(EO).note("1", "Noted.", to="product_owner")
+        self.act(EO).note("1", "And on a computer?", to="product_owner")
+        self.waits(po=["1 answer the Engineering owner: “And on a computer?”"], eo=["1 make the change"])  # what's asked is quoted
+        self.act(PO).note("1", "The same.", to="engineering_owner")
+        self.tool.comments["1"].append(Note("Could it show the date too?", "lee", self.tool._now()))
+        self.waits(eo=["1 make the change; read lee's comment: “Could it show the date too?”"])
+
+    def test_what_cant_start_yet(self):
+        rd = self.rd()
+        self.approve(self.tad(rd))
+        first = self.ticket(rd)
+        self.ticket(rd, "The email", needs="Ticket 3, and R14 of the RD.")
+        self.waits(eo=["3 build it"])
+        self.assertEqual([(i.id, why) for i, why in turns.Board(self.tool).blocked], [("4", "3 is merged")])
+        self.merged(first)
+        self.waits(po=["3 test it"], eo=["4 build it"])
+        self.act(PO).move(rd.id, "on_hold")
+        self.assertEqual([(i.id, why) for i, why in turns.Board(self.tool).blocked], [("4", "RD 1 is taken off hold")])
+        self.act(PO).move(rd.id, "draft")
+        self.assertEqual(turns.Board(self.tool).blocked[0][1], "RD 1 is handed over")
+
+    def test_a_release_waits_for_what_was_sent_back(self):
+        bugs = [self.act(PO).create("bug", f"Bug {n}", ready_bug()) for n in (1, 2, 3)]
+        for bug in bugs:
+            self.merged(bug)
+            self.act(PO).move(bug.id, "ready_for_release", "Tried it.")
+        self.waits(eo=["1 release it with 2, 3: passed, and in no release yet"])
+        out = self.act(EO).create("release", "v0.1.0", ready_release("1", "2"), stage="in_review")
+        self.waits(po=["4 approve it"], eo=["4 approve it", "3 release it: passed"])
+        self.act(PO).move("2", "todo", "It's back.")
+        self.waits(eo=["4 change it: 2 is no longer passed", "2 put right what the test found", "3 release it"])
+        self.act(EO).revise(out.id, ready_release("1"), "without 2")
+        self.act(PO).answer(out.id, False, "Wait for 2.")
+        self.waits(eo=["4 change it: the Product owner sent it back", "2 put right", "3 release it"])
+
+    def test_the_order_and_what_was_filed_by_hand(self):
+        self.act(PO).create("ui", "Bigger button", test_tickets.ready_ui())
+        self.tool.create("bug", "Filed in the app", "it broke", None)  # with no stage, and none of the headings
+        self.act(PO).create("bug", "Urgent", ready_bug(), stage="todo")
+        self.waits(eo=["3 fix it", "2 fix it", "1 make the change"])
+        self.act(EO).start("2", "x")
+        self.waits(eo=["2 go on building it", "3 fix it", "1 make the change"])
+
+    def test_an_earlier_question_on_what_is_to_be_tested(self):
+        bug = self.act(PO).create("bug", "Broken", ready_bug())
+        self.act(EO).note(bug.id, "On which phone?", to="product_owner")
+        self.waits(po=["1 answer the Engineering owner"], eo=["1 fix it"])
+        self.merged(bug)
+        self.waits(po=["1 test it, and answer an earlier question on it"])
+        other = self.act(PO).create("bug", "Broken too", ready_bug())
+        self.act(EO).note(other.id, "It's the same cause.", to="product_owner")  # asks nothing
+        self.merged(other)
+        self.waits(po=["1 test it, and answer", "2 test it"])
+        self.assertEqual(self.turns(PO)[1], "2 test it")
+
+    def test_sent_back_work_waits_for_its_tad_too(self):
+        rd = self.rd()
+        tad = self.tad(rd)
+        self.approve(tad)
+        ticket = self.ticket(rd)
+        self.merged(ticket)
+        self.act(PO).revise(rd.id, ready_rd(**{"What we want": "Sooner."}), "sooner")
+        self.act(PO).move(ticket.id, "todo", "It 404s.", to="engineering_owner")
+        self.waits(eo=["2 bring it in line"])
+        self.assertEqual([(i.id, why) for i, why in turns.Board(self.tool).blocked], [("3", "TAD 2 is approved")])
+        self.act(EO).note(tad.id, "Still holds.")
+        self.approve(tad)
+        self.waits(eo=["3 put right what the test found"])
+
+    def test_what_it_prints(self):
+        rd = self.rd()
+        self.approve(self.tad(rd))
+        first = self.ticket(rd)
+        self.ticket(rd, "The email", needs="3")
+        self.merged(first)
+        for n in range(7):
+            self.act(PO).create("bug", f"Bug {n}", ready_bug())
+        said = turns.report(turns.Board(self.tool), PO, "2027-01-03")
+        self.assertEqual(said[:3], ["For the Product owner: 1", "  1. ticket 3 “Reset page”: test it (for 2 days)  → /relay:test 3",
+                                    "     shelf:3"])
+        self.assertIn("With the Engineering owner: 8", said)
+        self.assertIn("  - and 3 more", said)
+        self.assertIn("  - RD 1 “Forgot password” [in_development]: TAD 2 approved; of the 2 under it, 1 staging, 1 backlog", said)
+        self.assertIn("Open under no RD: 7 bugs", said)
+        said = turns.report(turns.Board(self.tool).only(rd.id), EO, TODAY)
+        self.assertEqual(said[0], "For the Engineering owner: 1")
+        self.assertNotIn("bug", "\n".join(said))
+        with self.assertRaises(Refused):
+            turns.Board(self.tool).only("99")
+
+    def test_what_it_says_when_a_session_opens(self):
+        self.assertIsNone(turns.opening(turns.Board(self.tool), PO, TODAY))
+        for n in range(5):
+            self.act(PO).create("bug", f"Bug {n}", ready_bug())
+        said = turns.opening(turns.Board(self.tool), EO, TODAY)
+        self.assertIn("Waiting for the Engineering owner right now (5): 1) bug 1 “Bug 0”: fix it", said)
+        self.assertIn("And 2 more.", said)
+        self.assertIsNone(turns.opening(turns.Board(self.tool), PO, TODAY))
+
+
+class OnGitHub(unittest.TestCase):
+    """The command and the background hook, against the stand-in for GitHub."""
+
+    def setUp(self):
+        self.repo = make_repo()
+        add_config(self.repo, extra=TRACKER)
+        bin = tempfile.mkdtemp()
+        with open(os.path.join(bin, "gh"), "w") as f:
+            f.write(FAKE_GH)
+        os.chmod(f.name, stat.S_IRWXU)
+        self.env = dict(os.environ, PATH=bin + os.pathsep + os.environ["PATH"], FAKE_GITHUB=os.path.join(bin, "github.json"))
+        for name in ("RELAY_ROLE", "CLAUDE_PROJECT_DIR"):
+            self.env.pop(name, None)
+
+    def run_it(self, script, role, *args, text=None, **env):
+        p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "hooks-handlers", script), *args], cwd=self.repo, input=text,
+                           env=dict(self.env, RELAY_ROLE=role, **env), capture_output=True, encoding="utf-8")
+        return p.returncode, (p.stdout + p.stderr).strip()
+
+    def go(self, role, *args, text=None):
+        return self.run_it("tickets.py", role, *args, text=text)
+
+    def hook(self, role, source="startup", **env):
+        code, said = self.run_it("turns.py", role, text=json.dumps({"source": source, "cwd": self.repo}), **env)
+        self.assertEqual(code, 0)
+        return json.loads(said)["hookSpecificOutput"]["additionalContext"] if said else None
+
+    def test_the_command(self):
+        self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-", text=ready_rd())
+        for n in range(4):  # more comments than one call brings: it asks for them all
+            self.go("engineering_owner", "note", "1", "--to", "product_owner", "--text", f"Question {n}?")
+        code, said = self.go("product_owner", "waiting")
+        self.assertEqual(code, 0)
+        self.assertIn("1. RD 1 “Forgot password”: answer the Engineering owner: “Question 0?”", said)
+        self.assertIn("With the Engineering owner: 1\n  - RD 1 “Forgot password”: write its TAD", said)
+        said = self.go("product_owner", "waiting", "#1", "--role", "engineering_owner")[1]
+        self.assertTrue(said.startswith("For the Engineering owner: 1"), said)
+        for name in ("Product owner", "Engineering owner", "Principal engineer"):  # with no role, all of them
+            self.assertIn(f"For the {name}:", self.go("", "waiting")[1])
+        add_config(self.repo, extra={"tracker": dict(TRACKER["tracker"], writes="none")})
+        self.assertEqual(self.go("", "waiting")[0], 0)  # it only reads
+
+    def test_the_hook(self):
+        self.assertIsNone(self.hook("engineering_owner"))
+        self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug())
+        self.assertIn("Waiting for the Engineering owner right now (1): 1) bug 1 “Broken”: fix it", self.hook("engineering_owner"))
+        self.assertIsNone(self.hook("product_owner"))
+        self.assertIsNone(self.hook(""))
+        self.assertIsNone(self.hook("engineering_owner", source="compact"))
+        dead = tempfile.mkdtemp()
+        with open(os.path.join(dead, "gh"), "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(f.name, stat.S_IRWXU)
+        self.assertIsNone(self.hook("engineering_owner", PATH=dead + os.pathsep + os.environ["PATH"]))
+        add_config(self.repo, extra={"tracker": {"kind": "notion"}})
+        self.assertIsNone(self.hook("engineering_owner"))
+
+    def test_it_runs_in_the_background(self):
+        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+            hooks = [h for m in json.load(f)["hooks"]["SessionStart"] for h in m["hooks"]]
+        self.assertEqual([h.get("async") for h in hooks if "turns.py" in h["command"]], [True])
+        self.assertEqual([h.get("async") for h in hooks if "session_start.py" in h["command"]], [None])
+
+
+if __name__ == "__main__":
+    unittest.main()

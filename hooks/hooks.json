@@ -1,5 +1,5 @@
 {
-  "description": "relay: project context at session start, the Autometa git rules on every Bash call, secret values kept out of the conversation, Notion, Plane and messages to other sessions, the project room (heads-ups, stages and holds every session reads at its next prompt), edits checked against other sessions' lanes and uncommitted changes, a note to the user when a finished ticket leaves a large conversation, and a sound when a session needs the user, finishes its turn or stops on an error, in relay projects",
+  "description": "relay: project context at session start, and what's waiting for the session's role, the Autometa git rules on every Bash call, secret values kept out of the conversation, Notion, Plane and messages to other sessions, the project room (heads-ups, stages and holds every session reads at its next prompt), edits checked against other sessions' lanes and uncommitted changes, a note to the user when a finished ticket leaves a large conversation, and a sound when a session needs the user, finishes its turn or stops on an error, in relay projects",
   "hooks": {
     "SessionStart": [
       {
@@ -8,6 +8,12 @@
             "type": "command",
             "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session_start.py\" --wired 0.24.0",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/turns.py\" --wired 0.24.0",
+            "async": true,
+            "timeout": 60
           }
         ]
       }

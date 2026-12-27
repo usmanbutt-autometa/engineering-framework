@@ -58,7 +58,7 @@ Finish with its link and what's next: the principal engineer answers with `/rela
 ## 6. Revise one
 `show <tad> --notes` and `show <rd> --notes` say why:
 - **Sent back:** the note says what to change. Answer each point, in the text or, when you disagree, to the user first.
-- **The RD changed:** find what changed in its latest notes and text, and carry it through every section. If the TAD still holds as it is, say so to the user; it only needs the approver's second look.
+- **The RD changed:** find what changed in its latest notes and text, and carry it through every section. If the TAD still holds as it is, say so to the user, and on their yes leave that on it: `note <tad> --to principal_engineer --text "Still holds: <why the change doesn't touch it>"`. Until you've written something on it, it waits for you and not for the approver.
 - **The user wants something else:** the same, from their words.
 
 Show only what changes, old and new. On their yes, send the whole text straight from here, no temporary files, with `revise <tad> --why "<what changed>" --file - <<'TAD_ENDS'`, and check that the lines it prints are the ones they agreed to. An approved one goes back to waiting by itself; a draft goes with `move <tad> in_review`.
