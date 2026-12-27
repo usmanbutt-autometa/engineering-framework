@@ -17,7 +17,7 @@ Read the ticket and the code it touches. List every place the change must reach:
 ## The smallest complete change
 
 Take the first option that fully works:
-1. **Does it need to exist?** Build what the acceptance criteria ask for. Skip options, flexibility and features nobody asked for, and name them in one line in your report. One worth having goes in the ticket's Open Questions after a preview (`${CLAUDE_PLUGIN_ROOT}/reference/notion.md`, rule 1). Outside a ticket, a vague request gets the smallest version that does the core job.
+1. **Does it need to exist?** Build what "Done when" asks for. Skip options, flexibility and features nobody asked for, and name them in one line in your report. One worth having goes in your report, for the user to decide. Outside a ticket, a vague request gets the smallest version that does the core job.
 2. **Is it already in this codebase?** A helper, component, service, hook or pattern: use it the way the code around it does. Code two apps need lives in its shared home, never copied between them.
 3. **Does the standard library or the platform do it?** Use that, unless the project has its own: a house component beats a native widget.
 4. **Does an installed dependency do it?** Use it. Never add a dependency for a few lines, and give a new one a reason in the ticket or the PR (twelve-factor II).

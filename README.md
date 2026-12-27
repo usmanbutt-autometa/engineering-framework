@@ -2,7 +2,7 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't switch it on in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve` and `tickets` are moved, and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve`, `tickets`, `implement` and `fix` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
 
 ## relay
 
@@ -108,9 +108,9 @@ The first interactive session in a new context repo asks you to trust the folder
 | `/relay:approve` | Approval, with the principal engineer | Reads what's waiting against its RD and the code, says what matters, and records the answer |
 | `/relay:tickets` | Decomposition, with the engineering owner | Makes the tickets from an approved TAD, each buildable on its own, and checks that every requirement has one |
 | `/relay:sprint` | Monday planning | Plan, start or close a sprint; carry unfinished work over |
-| `/relay:implement` | Build | Ticket → its own lane (a worktree on a branch off the base branch) → code + tests → checks → local gate → PR → Notion status and PR field |
-| `/relay:fix` | Bugs | Reproduce → root cause in the ticket → failing regression test → fix → PR |
-| `/relay:verify` | Before PR / done | Acceptance criteria and Definition of Done checked with evidence; flags scope creep |
+| `/relay:implement` | Build | Ticket → a coding plan you approve → its own lane (a worktree on a branch off the base branch) → code + tests → checks → review → PR → merge on your go, with the ticket moved along |
+| `/relay:fix` | Bugs | Reproduce → root cause and the fix you approve → failing regression test → fix → PR |
+| `/relay:verify` | Before PR / done | "Done when" and the Definition of Done checked with evidence; flags scope creep |
 | `/relay:weekly-report` | End of week | Weekly Report sub-page under the active sprint, from live data and the template |
 | `/relay:context` | Any time | Create, adopt or check the project's context repo (or, with none, a single code repo's tables), and rewrite its `NOW.md` |
 
@@ -122,7 +122,7 @@ The first interactive session in a new context repo asks you to trust the folder
 | `relay:test-first` | A failing test before any production code; the folder's full suite before "done" | implement, fix |
 | `relay:lean` | The smallest complete change: what the codebase, the platform or an installed dependency already has comes before new code; nothing the ticket didn't ask for; validation, error handling, security and the twelve-factor rules never cut | implement, fix, the reviewer's "Overbuilt" check |
 | `relay:debugging` | Root cause before any fix; stop after three failed fixes | fix, unexpected failures |
-| `relay:evidence` | No "done", "passing" or "fixed" (in chat, Notion or a PR) without fresh proof | everything |
+| `relay:evidence` | No "done", "passing" or "fixed" (in chat, a ticket or a PR) without fresh proof | everything |
 | `relay:review` | The `relay:reviewer` agent, told to stay read-only (it has Bash), reviews the diff before the PR; feedback is checked, not just agreed with | implement, fix |
 | `relay:release` | Releases to Staging or Production on either model (under `tags` an rc, then `vX.Y.Z` on its commit; under `branches` the newest `staging`, then the release PR and `vX.Y.Z` on `main`), checks each environment's config and health report, tests that the previous release still runs before one with a migration, rolls back, and moves the tickets and RD in Notion | you, when you ask to release or roll back; `/relay:status` suggests it |
 
