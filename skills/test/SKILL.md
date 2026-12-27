@@ -1,6 +1,6 @@
 ---
 name: test
-description: Take the product owner through testing finished work, and record the answer. Lists what's waiting, gets the product running or gives its address, goes through the steps in plain words, and passes the work or sends it back. Files what else turns up. Use when the product owner asks "what's ready to test?", "what's waiting for me?", names a ticket to try, or says that something they tried works or doesn't.
+description: Take the product owner through testing finished work, and record the answer. Lists what's waiting, gets the product running or gives its address, goes through the steps in plain words, and passes the work or sends it back. Files what else turns up. Use when the product owner asks "what's ready to test?", names a ticket to try, or says that something they tried works or doesn't.
 argument-hint: "[ticket's or bug's number]"
 ---
 

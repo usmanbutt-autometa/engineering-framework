@@ -71,7 +71,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" revise <id> --to engin
 <the RD>
 RD_ENDS
 ```
-It prints the lines that changed. If one isn't what they agreed to, put it right at once and tell them. If the answers change nothing in the text, `note <id> --to engineering_owner --text "<the answers>"` is enough.
+It prints the lines that changed. If one isn't what they agreed to, put it right at once and tell them. If the answers change nothing in the text, `note <id> --to engineering_owner --text "<the answers>"` is enough. When one was asked on a ticket, the `--why` or the note names that ticket ("Your question on ticket 14: …"), so it stops waiting there.
 
 ## 7. Change one that's handed over
 `show` lists what's under the RD. If it has a TAD or tickets, tell the user before anything else that work has begun on it, and how far it has got.

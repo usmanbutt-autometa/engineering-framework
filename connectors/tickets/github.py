@@ -17,7 +17,7 @@ KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73
                 "release": "0052cc"}
 STAGE = "stage: "
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
-ISSUE = "number title body state url labels(first: 100) { nodes { name } } parent { number url }"
+ISSUE = "number title body state url createdAt labels(first: 100) { nodes { name } } parent { number url }"
 NOTE = "body createdAt authorAssociation author { login }"
 MAX_BODY = 65536  # GitHub's own limit on an issue's text
 
@@ -91,7 +91,7 @@ class GitHub:
         kind = next((k for k, label in KIND_LABELS.items() if label in names), None)
         stage = next((s for s in STAGES.get(kind, ()) if stage_label(s) in names), None)
         return Item(d["number"], kind, d["title"], d["body"], stage, d["url"],
-                    d["parent"]["number"] if self.ours(d["parent"]) else None, d["state"] == "OPEN")
+                    d["parent"]["number"] if self.ours(d["parent"]) else None, d["state"] == "OPEN", d["createdAt"])
 
     def get(self, id):
         item = self.item(self.read(ISSUE, self.number(id)))
@@ -104,9 +104,19 @@ class GitHub:
         return [i for i in (self.item(d) for d in found if self.ours(d)) if i.kind]
 
     def find(self, kind=None):
-        labels = json.dumps([KIND_LABELS[kind]] if kind else list(KIND_LABELS.values()))
-        order = "orderBy: {field: CREATED_AT, direction: DESC}"
-        return [self.item(d) for d in self.read(f"issues(labels: {labels}, {order})", each=ISSUE)]
+        return [self.item(d) for d in self.issues([kind] if kind else KIND_LABELS, ISSUE)]
+
+    def open_items(self):
+        items = []
+        for d in self.issues(KIND_LABELS, f"{ISSUE} comments(last: 100) {{ totalCount nodes {{ {NOTE} }} }}", "states: OPEN, "):
+            item, said = self.item(d), d["comments"]
+            item.notes = [self.comment(c) for c in said["nodes"]] if said["totalCount"] <= len(said["nodes"]) else self.notes(item.id)
+            items.append(item)
+        return items
+
+    def issues(self, kinds, fields, which=""):
+        labels = json.dumps([KIND_LABELS[k] for k in kinds])
+        return self.read(f"issues({which}labels: {labels}, orderBy: {{field: CREATED_AT, direction: DESC}})", each=fields)
 
     def create(self, kind, title, body, stage, parent=None):
         self.fits(body)
@@ -139,8 +149,11 @@ class GitHub:
         self.send(f"issues/{self.number(id)}/comments", {"body": text})
 
     def notes(self, id):
-        return [Note(c["body"], (c["author"] or {}).get("login") or "", c["createdAt"][:10], c["authorAssociation"] in TEAM)
-                for c in self.read("comments()", self.number(id), each=NOTE)]
+        return [self.comment(c) for c in self.read("comments()", self.number(id), each=NOTE)]
+
+    @staticmethod
+    def comment(c):
+        return Note(c["body"], (c["author"] or {}).get("login") or "", c["createdAt"], c["authorAssociation"] in TEAM)
 
     def setup(self):
         """Make the labels that are missing; the ones there stay as they are."""
