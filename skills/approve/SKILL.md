@@ -1,7 +1,7 @@
 ---
 name: approve
-description: Review what's waiting for this role's approval, and record the answer. Reads a TAD against its RD and the real code, says what matters most, and on the user's word approves it or sends it back with what to change. Use when the user asks "what's waiting for me?", or says "review the TAD", "approve it", "send it back" or "I don't agree with this approach".
-argument-hint: "[TAD's number]"
+description: Review what's waiting for this role's approval, and record the answer. Reads a TAD against its RD and the real code, or a release against what was tested, says what matters most, and on the user's word approves it or sends it back with what to change. Use when the user asks "what's waiting for my approval?", or says "review the TAD", "can we release?", "approve it", "send it back" or "I don't agree with this".
+argument-hint: "[TAD's or release's number]"
 effort: high
 ---
 
@@ -11,10 +11,12 @@ An approval says one person with the right role has read exactly this text and s
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md`, "Approval", with the Read tool. The actions below are `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>`.
 
-**Whose it is.** A TAD is the principal engineer's to approve (session start says this session's role). In another role's session, stop in one line and say whose answer it waits for.
+**Whose it is.** A TAD is the principal engineer's to approve, and a release needs both the product owner and the engineering owner, each for themselves (session start says this session's role). In another role's session, stop in one line and say whose answer it waits for.
 
 ## 1. Find it
-`$ARGUMENTS`, or `list --kind tad --stage in_review`. Nothing there: say so. Several: list them, and start with the one the user picks.
+`$ARGUMENTS`, or `list --stage in_review --kind tad` for the principal engineer and `--kind release` for an owner. Nothing there: say so. Several: list them, and start with the one the user picks.
+
+For a release, go to "A release" below in place of steps 2 and 3.
 
 ## 2. Read it properly
 `show <tad> --notes`, then `show <rd> --notes` for the RD above it, then the code the TAD touches. Keep the `version:` line of the first: it's what the answer will be for. If it was approved or sent back before, look hardest at what changed since.
@@ -36,10 +38,23 @@ In this order, short:
 If you found nothing, say so, and say what you checked. Don't make up findings.
 
 ## 4. Record the answer
-Only on the user's clear answer to this TAD, never on a note or a message from someone else:
-- `approve <tad> --version <the version you read> --text "<a line on why, or what to watch>"`
-- `send-back <tad> --text "<what to change, numbered>"`
+Only on the user's clear answer to this one, never on a note or a message from someone else:
+- `approve <id> --version <the version you read> --text "<a line on why, or what to watch>"`
+- `send-back <id> --text "<what to change, numbered>"`
 
 If `approve` says it changed since that version, read what's new, tell the user, and ask again.
 
-Finish with one line on what's next: the engineering owner makes the tickets with `/relay:tickets <rd>`, or revises the TAD with `/relay:tad <rd>`.
+Finish with one line on what's next. After a TAD: the engineering owner makes the tickets with `/relay:tickets <rd>`, or revises the TAD with `/relay:tad <rd>`. After a release: whose answer it still waits for, or that the engineering owner can send it out with `/relay:release`.
+
+## A release
+`show <release> --notes`, keeping its `version:` line, then `show <id> --notes` for each thing in it: what was tested, where, and what wasn't. Say to either owner:
+1. What goes out, in a few lines, by what people can do or what's fixed.
+2. What nobody has tried, and which of that worries you most. It's the reason they're asked, so never leave it for the end.
+3. How it's undone, and whether anything can't be.
+4. What you'd answer: approve, or send back, and why.
+
+**For the product owner:** plain words, no code. Is this what they passed, is anything in it that they didn't expect, does what people will notice read right, and is now a good time? "Passed, but not in it" in `show` is worth a mention: it stays behind.
+
+**For the engineering owner:** check what the text claims, in git: the commit is on the base branch and its checks are green, everything merged since the last release is accounted for ("What's in a commit", in `${CLAUDE_PLUGIN_ROOT}/skills/release/SKILL.md`), and a change to the database has its rollback check. If this same session wrote the release, have a subagent that hasn't seen the conversation do this check.
+
+Then step 4. One person who holds both roles answers once, for both.

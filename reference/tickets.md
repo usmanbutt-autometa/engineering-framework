@@ -39,10 +39,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `ticket` | one piece of the work | its RD, once the TAD is approved | `backlog` → `todo` → `in_progress` → `in_review` → `staging` → `ready_for_release` → `released`, or `cancelled` |
 | `bug` | something that doesn't work | an RD, or nothing | as a ticket's |
 | `ui` | a change to how it looks | an RD, or nothing | as a ticket's |
+| `release` | what goes to production together, titled with its version | nothing | `draft` → `in_review` → `approved` → `released`, or `cancelled`; from `released`, `rolled_back` |
 
 A bug or UI change needs no TAD. An RD, a bug or a UI change may start at its first or second stage, and nothing starts further on.
 
-**Work goes one stage at a time.** `start` is the only way from `backlog` or `todo` to `in_progress`, and it's refused while a ticket's TAD isn't approved as it is now, or its RD is on hold; `show` says "not yet" and why. From there it goes to `in_review` with its PR, `staging` once it's merged and works, `ready_for_release` once the product owner has passed it, and `released`. A review's changes take it from `in_review` back to `in_progress`. What a test finds takes it from `staging` or `ready_for_release` back to `todo`, to be started again with a plan for just that. A skipped stage is refused, and so is passing or sending back tested work without `--text` saying what was tried and seen.
+**Work goes one stage at a time.** `start` is the only way from `backlog` or `todo` to `in_progress`, and it's refused while a ticket's TAD isn't approved as it is now, or its RD is on hold; `show` says "not yet" and why. From there it goes to `in_review` with its PR, `staging` once it's merged and works, `ready_for_release` once the product owner has passed it, and `released` with the release it's in, never by itself. A review's changes take it from `in_review` back to `in_progress`. What a test finds takes it from `staging` or `ready_for_release` back to `todo`, to be started again with a plan for just that. A skipped stage is refused, and so is passing or sending back tested work without `--text` saying what was tried and seen.
 
 Moving an item to `released`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
 
@@ -53,8 +54,9 @@ A session acts for one role or more, set by the user when they start it: `RELAY_
 | Role | What only it does |
 |---|---|
 | Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected`; passes work that was tested (`ready_for_release`) |
-| Engineering owner | writes and changes a TAD and tickets, and moves a TAD to `draft` or `in_review`; starts work, and moves it to `in_review` and `staging` |
+| Engineering owner | writes and changes a TAD and tickets, and moves a TAD to `draft` or `in_review`; starts work, and moves it to `in_review` and `staging`; writes a release, and moves it to `released` or `rolled_back` |
 | Principal engineer | approves a TAD, or sends it back |
+| Product owner and engineering owner, both | approve a release, or send it back |
 
 Anyone can leave a note on anything.
 
@@ -68,6 +70,14 @@ An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_rev
 - **An RD:** a check for each numbered requirement, `- Given …, when …, then …`, and an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which the TAD answers. A requirement that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`.
 - **A TAD:** each of the RD's requirements by number under "How each requirement is met", and no open question. Its RD is at `ready` or `in_development`.
 - **A ticket:** a first line `**Covers:** R1, R2` that names requirements the RD has. `show <rd>` lists the ones no ticket covers.
+
+- **A release:** the full ID of the commit that ships, and in "What's in it" a line for each thing, `- 14: …`, all of them passed (`ready_for_release`).
+
+## A release
+
+Production takes only what both owners have approved. The release names one commit and everything in it, and each owner approves exactly that, so changing it, or sending back something in it, stops it until both have looked again. Where the project's app has a connector, the guard looks the release up before a production tag is made: it's refused without both approvals or for another commit, and asked about when the app can't be reached.
+
+`move <release> released --text "<what was checked where it runs>"` takes everything in it to `released`, and each RD whose work is all out. `move <release> rolled_back --text "<what went wrong, and what runs now>"` takes it all back to `ready_for_release`, and the RDs to `in_development`. A release that's out is never changed: the next one takes its place.
 
 ## Approval
 
@@ -88,7 +98,7 @@ This stops mistakes and shortcuts. It isn't proof against somebody on the team w
 
 ## Adding an app
 
-One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. Items and notes are `tickets.Item` and `tickets.Note`, and a failure is `tickets.Refused` with a reason a person can act on.
+One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. Items and notes are `tickets.Item` and `tickets.Note`, and a failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take.
 
 | Operation | What it does |
 |---|---|

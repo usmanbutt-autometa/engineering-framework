@@ -2707,6 +2707,38 @@ def tag_request(args):
             bool(flags & {"-f", "--force"}) or "f" in short, bool(annotated))
 
 
+RELEASE_LOOKUP_SECONDS = 9  # each of the two calls that say whether a release is approved
+
+
+def check_release_approved(name, sha, repo):
+    """Where the project's tickets go through the ticket actions, a production tag is made only for a release both
+    owners have approved, for the commit it names (or one with exactly its files, as a release PR's merge commit has).
+    Refused when they haven't, and asked about when the tickets can't be read. Looked up only for a production tag,
+    whose push reaches GitHub anyway."""
+    if repo.project.tracker != "github":
+        return
+    try:
+        import tickets
+        tool = tickets.connector(repo.project).connect(repo.project.cfg.get("tracker") or {})
+        tool.seconds = RELEASE_LOOKUP_SECONDS
+
+        def same(planned, commit):
+            trees = [git(repo.dir, "rev-parse", "--verify", "--quiet", f"{c}^{{tree}}") for c in (planned, commit)]
+            return trees[0] is not None and trees[0] == trees[1]
+        try:
+            tickets.Tickets(tool, []).need_released(name, sha, same)
+        except tickets.Unreachable as e:
+            raise RuntimeError(e)
+        except tickets.Refused as e:
+            raise Block(f"{name} would release to Production, and {e}. Leave the tag until it's approved "
+                        "(/relay:release, tickets.md \"A release\").")
+    except Block:
+        raise
+    except Exception:
+        repo.session.ask = (f"{name} would release to Production, and whether both owners approved it couldn't be checked "
+                            "just now. Go ahead only if you know they did.")
+
+
 def check_release_tag(name, target, repo, forced=False, annotated=True, on_github=False):
     """A new release tag (git tag, or one gh makes on GitHub, which on_github says): annotated, named
     [<app>/]vX.Y.Z[-rc.N], on a commit of main, never moved, a production one left to the Dev Champ in
@@ -2746,6 +2778,8 @@ def check_release_tag(name, target, repo, forced=False, annotated=True, on_githu
     if "$" in target:
         return
     sha = git(repo.dir, "rev-parse", "--verify", "--quiet", f"{target}^{{commit}}")
+    if production:
+        check_release_approved(name, sha, repo)
     if sha is None:
         return
     if repo.strip_remote(target) != repo.release:
