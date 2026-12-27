@@ -1070,7 +1070,7 @@ class WiredVersion(LaneChecks):
         with open(os.path.join(HERE, "..", "hooks", "hooks.json")) as f:
             hooks = json.load(f)["hooks"]
         commands = [h["command"] for entries in hooks.values() for m in entries for h in m["hooks"]]
-        self.assertEqual(len(commands), 13)  # 0.22.0: the project room's prompt hook, its Bash events (two), and the
+        self.assertEqual(len(commands), 14)  # what's waiting for the session's role (turns.py, in the background); 0.22.0: the project room's prompt hook, its Bash events (two), and the
         # message check after a SendMessage (it records a message once it has gone); 0.23.0: the sound on a
         # notification; 0.23.1: on a permission request and a failed turn
         for command in commands:

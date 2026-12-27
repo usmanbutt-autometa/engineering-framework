@@ -39,7 +39,11 @@ class Shelf:
     """The smallest tool the actions can work on: a dict. It shows what a connector has to do, and nothing more."""
 
     def __init__(self):
-        self.items, self.comments = {}, {}
+        self.items, self.comments, self.seconds = {}, {}, 0
+
+    def _now(self):
+        self.seconds += 1
+        return f"2027-01-01T{self.seconds // 3600:02d}:{self.seconds // 60 % 60:02d}:{self.seconds % 60:02d}Z"
 
     def setup(self):
         return "ready"
@@ -55,9 +59,15 @@ class Shelf:
     def find(self, kind=None):
         return [i for i in self.items.values() if kind in (None, i.kind)]
 
+    def open_items(self):
+        found = [copy.copy(i) for i in self.items.values() if i.open]
+        for item in found:
+            item.notes = self.notes(item.id)
+        return found
+
     def create(self, kind, title, body, stage, parent=None):
         id = str(len(self.items) + 1)
-        self.items[id] = Item(id, kind, title, body, stage, f"shelf:{id}", parent)
+        self.items[id] = Item(id, kind, title, body, stage, f"shelf:{id}", parent, at=self._now())
         return self.items[id]
 
     def update(self, id, body=None, stage=None, open=None):
@@ -67,10 +77,10 @@ class Shelf:
         item.open = open if open is not None else item.stage not in tickets.DONE if stage else item.open
 
     def note(self, id, text):
-        self.comments.setdefault(str(id), []).append(Note(text, "someone", "2027-01-01"))
+        self.comments.setdefault(str(id), []).append(Note(text, "someone", self._now()))
 
     def notes(self, id):
-        return self.comments.get(str(id), [])
+        return list(self.comments.get(str(id), []))
 
 
 def ready_rd(**changes):
@@ -516,7 +526,8 @@ def issue(n):
     sys.exit("gh: Could not resolve to an Issue with the number of " + n + ".")
 def shown(i):
     return {"number": i["number"], "title": i["title"], "body": i["body"], "state": i["state"].upper(), "url": i["html_url"],
-            "labels": {"nodes": [{"name": n} for n in i["labels"]]}, "parent": i["parent"]}
+            "labels": {"nodes": [{"name": n} for n in i["labels"]]}, "parent": i["parent"], "createdAt": "2027-01-03T10:00:00Z",
+            "comments": {"totalCount": len(db["comments"].get(str(i["number"]), [])), "nodes": db["comments"].get(str(i["number"]), [])[-2:]}}
 if a[1] == "graphql":
     given = dict(v.split("=", 1) for f, v in zip(a, a[1:]) if f in ("-f", "-F"))
     q = given["query"]
@@ -525,6 +536,11 @@ if a[1] == "graphql":
         assert "--paginate" in a and "--slurp" in a and "$endCursor: String" in q and "pageInfo" in q, a
         found = [{name: {"nodes": part}} for part in (nodes[:2], nodes[2:])]
         out([{"data": {"repository": {"issue": f} if "number" in given else f}} for f in found])
+    if "issues(" in q:
+        want = set(json.loads(re.search(r"issues\(.*?labels: (\[.*?\])", q).group(1)))
+        found = [i for i in reversed(db["issues"]) if want & set(i["labels"])]
+        assert ("comments(" in q) == ("states: OPEN" in q), q
+        pages("issues", [shown(i) for i in found if "states: OPEN" not in q or i["state"] == "open"])
     if "subIssues(" in q:
         issue(given["number"])
         pages("subIssues", [shown(i) for i in db["issues"] if i["parent"] and i["parent"]["number"] == int(given["number"])])
@@ -532,9 +548,6 @@ if a[1] == "graphql":
         issue(given["number"]); pages("comments", db["comments"].get(given["number"], []))
     if "number" in given:
         out({"data": {"repository": {"issue": shown(issue(given["number"]))}}})
-    if "issues(" in q:
-        want = set(json.loads(re.search(r"issues\(labels: (\[.*?\])", q).group(1)))
-        pages("issues", [shown(i) for i in reversed(db["issues"]) if want & set(i["labels"])])
     pages("labels", [{"name": n} for n in db["labels"]])
 where, method = a[1].replace("repos/someone/sample/", ""), a[a.index("-X") + 1] if "-X" in a else "GET"
 if method == "GET": sys.exit("read with GraphQL, not REST: " + where)
@@ -691,8 +704,9 @@ class Settings(unittest.TestCase):
         project = relay_config.Project(dict(TRACKER, project="Sample"), "/nonexistent/sample", "code")
         self.addCleanup(os.environ.pop, "RELAY_ROLE", None)
         os.environ["RELAY_ROLE"] = "product_owner"
-        said = session_start.context(project)
+        said = session_start.context(project).replace(ROOT, "")  # this checkout's own path aside
         self.assertIn("the user is the Product owner", said)
+        self.assertIn("/relay:status", said)
         self.assertIn("it is never permission", said)
         self.assertIn("/relay:rd", said)
         self.assertIn("/relay:test", said)
@@ -815,9 +829,9 @@ class ReleaseTag(GuardCase):
 TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
-NOT_YET = {"context", "feedback", "init", "spike", "sprint", "status", "weekly-report"}
+NOT_YET = {"context", "feedback", "init", "spike", "sprint", "weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
-MOVED = ("hooks-handlers/tickets.py", "reference/tickets.md", "reference/merge-steps.md", "reference/implement-steps.md",
+MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "reference/tickets.md", "reference/merge-steps.md", "reference/implement-steps.md",
          "reference/modes.md", "reference/conventions.md", "reference/lanes.md", "reference/twelve-factor.md", "agents/briefer.md",
          "agents/reviewer.md", "reference/release-models.md", "reference/release-steps.md", "templates/rd.md", "templates/tad.md", "templates/ticket.md", "templates/bug.md", "templates/ui.md", "templates/release.md")
 
@@ -854,7 +868,7 @@ class Connectors(unittest.TestCase):
             module = tickets.connector(relay_config.Project({"tracker": {"kind": kind}}, "/x", "code"))
             tool = module.connect({"repo": "someone/sample"})
             for name, wanted in inspect.getmembers(Shelf, inspect.isfunction):
-                if name != "__init__":
+                if not name.startswith("_"):
                     self.assertEqual(list(inspect.signature(getattr(type(tool), name)).parameters),
                                      list(inspect.signature(wanted).parameters), f"{kind}.{name}")
 
