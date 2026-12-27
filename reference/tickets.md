@@ -42,7 +42,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 
 A bug or UI change needs no TAD. An RD, a bug or a UI change may start at its first or second stage, and nothing starts further on.
 
-**Work goes one stage at a time.** `start` is the only way from `backlog` or `todo` to `in_progress`, and it's refused while a ticket's TAD isn't approved as it is now, or its RD is on hold; `show` says "not yet" and why. From there it goes to `in_review` with its PR, `staging` once it's merged and works, `ready_for_release` once the product owner has passed it, and `released`. From any of the middle ones it can go back to `in_progress`, for changes. A skipped stage is refused.
+**Work goes one stage at a time.** `start` is the only way from `backlog` or `todo` to `in_progress`, and it's refused while a ticket's TAD isn't approved as it is now, or its RD is on hold; `show` says "not yet" and why. From there it goes to `in_review` with its PR, `staging` once it's merged and works, `ready_for_release` once the product owner has passed it, and `released`. A review's changes take it from `in_review` back to `in_progress`. What a test finds takes it from `staging` or `ready_for_release` back to `todo`, to be started again with a plan for just that. A skipped stage is refused, and so is passing or sending back tested work without `--text` saying what was tried and seen.
 
 Moving an item to `released`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
 
@@ -62,9 +62,9 @@ A command that sets `RELAY_ROLE` is refused. If a step needs another role, stop,
 
 ## When something is complete
 
-An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_review` and again when it's approved, a ticket when it's made. Until then that's refused, and so is a later change that would leave it incomplete. A draft may lack anything, and `show` lists what.
+An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_review` and again when it's approved, and a ticket, bug or UI change when it's made. Until then that's refused, and so is a later change that would leave it incomplete. A draft may lack anything, and `show` lists what.
 
-- **All of them:** every heading of the kind's template, `templates/rd.md`, `tad.md` or `ticket.md`, each with something under it, and none of the template's own hints. A team changes what's asked by changing the template.
+- **All of them:** every heading of the kind's template (`templates/<kind>.md`), each with something under it, and none of the template's own hints. A team changes what's asked by changing the template.
 - **An RD:** a check for each numbered requirement, `- Given …, when …, then …`, and an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which the TAD answers. A requirement that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`.
 - **A TAD:** each of the RD's requirements by number under "How each requirement is met", and no open question. Its RD is at `ready` or `in_development`.
 - **A ticket:** a first line `**Covers:** R1, R2` that names requirements the RD has. `show <rd>` lists the ones no ticket covers.

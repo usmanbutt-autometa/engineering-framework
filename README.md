@@ -2,7 +2,7 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't switch it on in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve`, `tickets`, `implement` and `fix` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve`, `tickets`, `implement`, `fix`, `test` and `report` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
 
 ## relay
 
@@ -110,6 +110,8 @@ The first interactive session in a new context repo asks you to trust the folder
 | `/relay:sprint` | Monday planning | Plan, start or close a sprint; carry unfinished work over |
 | `/relay:implement` | Build | Ticket → a coding plan you approve → its own lane (a worktree on a branch off the base branch) → code + tests → checks → review → PR → merge on your go, with the ticket moved along |
 | `/relay:fix` | Bugs | Reproduce → root cause and the fix you approve → failing regression test → fix → PR |
+| `/relay:test` | Testing, with the product owner | What's waiting, the product running or its address, the steps in plain words, then passed or sent back with what was seen |
+| `/relay:report` | Anything broken or ugly, from any role | Checks it isn't filed, asks only what the fixer needs, and files a bug or a UI change |
 | `/relay:verify` | Before PR / done | "Done when" and the Definition of Done checked with evidence; flags scope creep |
 | `/relay:weekly-report` | End of week | Weekly Report sub-page under the active sprint, from live data and the template |
 | `/relay:context` | Any time | Create, adopt or check the project's context repo (or, with none, a single code repo's tables), and rewrite its `NOW.md` |
@@ -420,7 +422,7 @@ reference/                   shared knowledge the skills read, split by topic so
   config.md                  .claude/relay.json schema, with a worked example
   context-repo.md            the context repo: layout, one-home rule, formats
 connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
-templates/rd.md, tad.md, ticket.md  what each says; their headings are what one needs before it's handed on
+templates/rd.md, tad.md, ticket.md, bug.md, ui.md  what each says; their headings are what one needs before it's handed on
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
 hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash; its rules are in guard_rules.py), secret_guard.py (Read,
