@@ -2,6 +2,8 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't switch it on in a project that already uses relay.
 
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). `rd`, `tad`, `approve` and `tickets` are moved, and need a project whose app has a connector: GitHub Issues so far. The other skills still work the way relay does, with Notion or Plane.
+
 ## relay
 
 A personal Claude Code workflow for Autometa projects. It runs the engineer's side of the company process, from the PM's RD and BRD through spike, TAD, tickets, build, PM testing and fixes to release and the weekly report. It keeps the project's Notion Delivery databases in step with git, enforces the Autometa git rules, and builds in the twelve-factor practices (all but factor X so far).
@@ -102,8 +104,9 @@ The first interactive session in a new context repo asks you to trust the folder
 | `/relay:feedback` | After talking to the PM | Writes what the PM said in person into Notion: TAD §14/§15, ticket revisions, approvals (→ Locked, → Ready for Release), bug reports |
 | `/relay:spike` | Research | Build-vs-buy or feasibility, verified hands-on; recommendation into the BRD and the ticket |
 | `/relay:rd` | Requirements, with the product owner | Asks what's missing, writes the RD, and hands it over once it's complete; answers engineering's questions on it, and changes it. In any app with a connector (`reference/tickets.md`) |
-| `/relay:tad` | Technical design | Writes the TAD from the template, grounded in the BRD and the repo; revision mode when the BRD changes |
-| `/relay:tickets` | Decomposition | TAD §12 → Ticket-Template-2.0 tickets linked to the RD (once it's Locked; in mvp, after a warning and your go) |
+| `/relay:tad` | Technical design, with the engineering owner | Writes the TAD from the RD and the real code, asks Product only what's theirs, and sends it for approval; revises it when it's sent back or the RD changes |
+| `/relay:approve` | Approval, with the principal engineer | Reads what's waiting against its RD and the code, says what matters, and records the answer |
+| `/relay:tickets` | Decomposition, with the engineering owner | Makes the tickets from an approved TAD, each buildable on its own, and checks that every requirement has one |
 | `/relay:sprint` | Monday planning | Plan, start or close a sprint; carry unfinished work over |
 | `/relay:implement` | Build | Ticket → its own lane (a worktree on a branch off the base branch) → code + tests → checks → local gate → PR → Notion status and PR field |
 | `/relay:fix` | Bugs | Reproduce → root cause in the ticket → failing regression test → fix → PR |
@@ -303,7 +306,7 @@ It links to Notion and to each repo's `claude-context/` rather than copying them
 
 Some projects aren't run through relay's whole process: a client's PM and senior dev keep the tickets and merge the PRs, and you build what's assigned. The config says so (`reference/config.md`), and relay fits the team's way rather than its own:
 - **Tickets in Plane, read-only unless you allow creates** (`tracker.kind: plane`; `role: developer`). relay reads your work items through Plane's MCP server and never changes one (unless `tracker.writes` says otherwise): the secret hook refuses every Plane call that isn't a known read, so a status, an assignee, a label or a comment is the PM's, not Claude's. The PM's skills (tickets, sprint, TAD, weekly report, feedback) and releases stop with a line saying so.
-- **Creating in Plane, with your yes** (`tracker.writes: create`). For an RD assigned to you, `/relay:tad` drafts the TAD locally and, once you approve it, creates it as a Plane page linked from the RD; `/relay:tickets` creates the RD's tickets as its sub-issues, showing each draft first, and a bug ticket you ask for is filed the same way. The secret hook asks you before every create, naming it, and refuses any change to an existing item, so an assignee Plane adds on its own is listed for you to remove by hand.
+- **Creating in Plane, with your yes** (`tracker.writes: create`). relay asks before each new work item, page or link, and refuses any change to an existing one. `/relay:tad` and `/relay:tickets` wait for Plane's connector.
 - **The handoff note.** Each ticket, or each batch, ends with a short note for you to send the PM yourself (on Slack, say): the PR, the preview (once relay has seen it load), what changed, how it was checked, what wasn't, and the open questions. relay copies it to your clipboard and sends nothing (`reference/tracker.md`).
 - **The repo's own conventions.** Its branch and commit types and subject length go in the config, so the guard enforces those rather than the Git Conventions Guide's, and a conventions file measured from its history says how its PRs are written (`reference/conventions.md`).
 - **A day's work in one PR** (`pr_cadence: batch`): tickets go one at a time into a batch's lane, each committed and verified before the next, and one PR closes them all when you ask, usually at the end of the day (`reference/merge-steps.md`, "Batches").
@@ -417,7 +420,7 @@ reference/                   shared knowledge the skills read, split by topic so
   config.md                  .claude/relay.json schema, with a worked example
   context-repo.md            the context repo: layout, one-home rule, formats
 connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
-templates/rd.md              what an RD says; its headings are what one needs before it's ready
+templates/rd.md, tad.md, ticket.md  what each says; their headings are what one needs before it's handed on
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
 hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash; its rules are in guard_rules.py), secret_guard.py (Read,

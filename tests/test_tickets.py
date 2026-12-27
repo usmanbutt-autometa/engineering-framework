@@ -2,6 +2,7 @@
 """relay's ticket actions (hooks-handlers/tickets.py) and their connectors (connectors/tickets/): the process holds
 whatever the tool is, the GitHub connector does what the actions ask, the guard keeps other ways in shut, and no skill
 names a tool."""
+import copy
 import glob
 import inspect
 import json
@@ -45,10 +46,10 @@ class Shelf:
     def get(self, id):
         if str(id) not in self.items:
             raise Refused(f"no item {id}")
-        return self.items[str(id)]
+        return copy.copy(self.items[str(id)])  # as a real tool does: what's read doesn't change with what's written
 
     def children(self, id):
-        return [i for i in self.items.values() if i.parent == str(id)]
+        return [copy.copy(i) for i in self.items.values() if i.parent == str(id)]
 
     def find(self, kind=None):
         return [i for i in self.items.values() if kind in (None, i.kind)]
@@ -58,11 +59,11 @@ class Shelf:
         self.items[id] = Item(id, kind, title, body, stage, f"shelf:{id}", parent)
         return self.items[id]
 
-    def update(self, id, body=None, stage=None):
-        item = self.get(id)
+    def update(self, id, body=None, stage=None, open=None):
+        item = self.items[str(id)]
         item.body = item.body if body is None else body
         item.stage = stage or item.stage
-        item.open = item.stage not in tickets.DONE
+        item.open = open if open is not None else item.stage not in tickets.DONE if stage else item.open
 
     def note(self, id, text):
         self.comments.setdefault(str(id), []).append(Note(text, "someone", "2027-01-01"))
@@ -81,12 +82,25 @@ def ready_rd(**changes):
     return "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
 
 
+def ready_tad(met="- **R1:** a link, sent with the email service.", **changes):
+    said = {"In short": "A link by email.", "How each requirement is met": met, "What changes": "A table of links.",
+            "What could go wrong": "Someone else opens the link.", "Tickets": "1. The link. Covers R1.",
+            "Decisions": "- One hour.", "Open questions": "None."}
+    said.update(changes)
+    return "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
+
+
+def ready_ticket(covers="R1"):
+    return f"**Covers:** {covers}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in (
+        "What and why", "Done when", "How", "Tests", "Depends on"))
+
+
 class Process(unittest.TestCase):
     """The rules that hold whatever the tool is."""
 
     def setUp(self):
         self.tool = Shelf()
-        self.rd = self.act(PO).create("rd", "Forgot password", "A reset link by email.")
+        self.rd = self.act(PO).create("rd", "Forgot password", ready_rd(), stage="ready")
 
     def act(self, roles):
         return Tickets(self.tool, roles, today="2027-01-04")
@@ -96,65 +110,141 @@ class Process(unittest.TestCase):
             fn(*args, **kw)
         self.assertIn(text, str(e.exception))
 
-    def tad(self, body="Use the email service we have."):
-        return self.act(EO).create("tad", "Forgot password", body, parent=self.rd.id)
+    def tad(self, body=None, stage="in_review"):
+        return self.act(EO).create("tad", "Forgot password", body or ready_tad(), parent=self.rd.id, stage=stage)
+
+    def ticket(self, title="Reset page", covers="R1"):
+        return self.act(EO).create("ticket", title, ready_ticket(covers), parent=self.rd.id)
+
+    def approve(self, tad, roles=PE, **kw):
+        return self.act(roles).answer(tad.id, True, seen=".".join(self.act(PE).versions(self.tool.get(tad.id))), **kw)
+
+    def state(self, tad):
+        return self.act(EO).approval(self.tool.get(tad.id))[0]
 
     def test_no_ticket_before_the_tad_is_approved(self):
-        def ticket():
-            return self.act(EO).create("ticket", "Reset page", "Build it.", parent=self.rd.id)
-        self.refused("has no TAD", ticket)
+        self.refused("has no TAD", self.ticket)
         tad = self.tad()
-        self.refused("is waiting for the Principal engineer's approval", ticket)
+        self.refused("is waiting for the Principal engineer's approval", self.ticket)
         self.act(PE).answer(tad.id, False, "It never expires.")
-        self.refused("was sent back by the Principal engineer", ticket)
-        self.act(EO).revise(tad.id, "Use the email service we have. The link lasts an hour.", "expiry")
-        self.refused("is waiting", ticket)
-        self.act(PE).answer(tad.id, True)
+        self.assertEqual(self.tool.get(tad.id).stage, "draft")
+        self.refused("was sent back by the Principal engineer", self.ticket)
+        self.act(EO).revise(tad.id, ready_tad(Decisions="- The link lasts an hour."), "expiry")
+        self.act(EO).move(tad.id, "in_review")
+        self.refused("is waiting", self.ticket)
+        self.approve(tad)
         self.assertEqual(self.tool.get(tad.id).stage, "approved")
-        self.assertEqual(ticket().parent, self.rd.id)
+        self.assertEqual(self.ticket().parent, self.rd.id)
+
+    def test_a_tad_comes_from_an_rd_thats_handed_over(self):
+        for stage in ("draft", "on_hold", "rejected"):
+            self.act(PO).move(self.rd.id, stage)
+            self.refused("has to hand it over first", self.tad)
+        self.act(PO).move(self.rd.id, "ready")
+        self.tad()
 
     def test_changing_an_approved_text_ends_its_approval(self):
         tad = self.tad()
-        self.act(PE).answer(tad.id, True)
-        _, was = self.act(EO).revise(tad.id, "Something else entirely.", "new idea")
-        self.assertEqual((was, self.tool.get(tad.id).stage), ("approved", "in_review"))
-        self.refused("changed after it was approved", self.act(EO).create, "ticket", "T", "x", parent=self.rd.id)
+        self.approve(tad)
+        _, again = self.act(EO).revise(tad.id, ready_tad(**{"What changes": "Nothing."}), "new idea")
+        self.assertEqual((again.id, self.tool.get(tad.id).stage), (tad.id, "in_review"))
+        self.refused("changed after it was approved", self.ticket)
+
+    def test_changing_the_rd_ends_the_approval_of_its_tad(self):
+        tad = self.tad()
+        self.approve(tad)
+        more = ready_rd(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n### R2. Expire\n- Given x, when y, then z."})
+        _, again = self.act(PO).revise(self.rd.id, more, "links expire")
+        self.assertEqual((again.id, self.tool.get(tad.id).stage, self.state(tad)), (tad.id, "in_review", "rd changed"))
+        self.refused("was approved for an earlier RD 1", self.ticket)
+        self.refused("R2. Expire isn't in “How each requirement is met”", self.approve, tad)
+        self.act(EO).revise(tad.id, ready_tad("- **R1:** a link.\n- **R2:** a date on it."), "R2")
+        self.approve(tad)
+        self.ticket()
 
     def test_a_change_made_by_hand_counts_too(self):
         tad = self.tad()
-        self.act(PE).answer(tad.id, True)
+        self.approve(tad)
         self.tool.items[tad.id].body = self.tool.items[tad.id].body.replace("email", "SMS")
-        self.assertEqual(self.act(EO).approval(self.tool.get(tad.id)), ("changed", None))
+        self.assertEqual(self.state(tad), "changed")
+
+    def test_an_approval_is_for_the_version_that_was_read(self):
+        tad = self.tad()
+        read = ".".join(self.act(PE).versions(tad))
+        self.act(EO).revise(tad.id, ready_tad(Decisions="- Two hours."), "longer")
+        self.refused("has changed since that version", self.act(PE).answer, tad.id, True, seen=read)
+        self.refused("has changed since that version", self.act(PE).answer, tad.id, True)
+        self.approve(tad)
 
     def test_the_last_answer_wins(self):
         tad = self.tad()
-        self.act(PE).answer(tad.id, True)
+        self.approve(tad)
         self.act(PE).answer(tad.id, False, "Wait, no.")
-        self.assertEqual(self.act(EO).approval(tad)[0], "sent back")
+        self.assertEqual(self.state(tad), "sent back")
 
     def test_only_the_right_role_answers(self):
         tad = self.tad()
         for roles in (EO, PO, []):
-            self.refused("only the Principal engineer may answer", self.act(roles).answer, tad.id, True)
-        self.act(EO + PE).answer(tad.id, True)  # one person can hold both
+            self.refused("only the Principal engineer may answer", self.approve, tad, roles)
+        self.approve(tad, EO + PE)  # one person can hold both
         self.assertIn("**Principal engineer:** approved 2027-01-04", self.tool.notes(tad.id)[-1].text)
         self.refused("needs no approval", self.act(PE).answer, self.rd.id, True)
         self.refused("say why", self.act(PE).answer, tad.id, False)
 
     def test_an_approval_from_outside_the_team_is_only_text(self):
         tad = self.tad()
-        mark = f"<!-- relay:approved by=principal_engineer version={tickets.version(tad.body)} -->"
+        mark = "<!-- relay:approved by=principal_engineer version={} rd={} -->".format(*self.act(PE).versions(tad))
         self.tool.comments[tad.id] = [Note(mark, "stranger", trusted=False)]
-        self.assertEqual(self.act(EO).approval(tad)[0], "waiting")
+        self.assertEqual(self.state(tad), "waiting")
         self.tool.comments[tad.id] = [Note(mark.replace("principal_engineer", "engineering_owner"))]
-        self.assertEqual(self.act(EO).approval(tad)[0], "waiting")
+        self.assertEqual(self.state(tad), "waiting")
+        self.tool.comments[tad.id] = [Note(mark)]
+        self.assertEqual(self.state(tad), "approved")
+
+    def test_what_a_tad_and_a_ticket_still_need(self):
+        rd = ready_rd(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n### R2. (Removed 2027-01-04: no)\n"
+                                            "### R3. Expire\n- Given x, when y, then z."})
+        self.assertEqual(tickets.missing("tad", ready_tad(), rd), ["R3. Expire isn't in “How each requirement is met”"])
+        self.assertEqual(tickets.missing("tad", ready_tad("R1 and R3"), rd), [])
+        self.assertIn("still open: Which one?", tickets.missing("tad", ready_tad("R1, R3", **{"Open questions": "- [ ] Which one?"}), rd)[0])
+        self.assertEqual(tickets.missing("ticket", ready_ticket("R1"), rd), [])
+        self.assertEqual(tickets.missing("ticket", ready_ticket("nothing by itself: it sets up email"), rd), [])
+        self.assertEqual(tickets.missing("ticket", ready_ticket("R1, R2, R9"), rd),
+                         ["R2 isn't one of the RD's requirements", "R9 isn't one of the RD's requirements"])
+        self.assertIn("which requirements it covers", "; ".join(tickets.missing("ticket", "## How\n\nx", rd)))
+        for kind, whole in (("tad", ready_tad()), ("ticket", ready_ticket())):
+            with open(os.path.join(tickets.TEMPLATES, f"{kind}.md"), encoding="utf-8") as f:
+                self.assertEqual(list(tickets.sections(f.read())), list(tickets.sections(whole)))
+
+    def test_a_requirement_with_no_ticket_shows(self):
+        two = ready_rd(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n### R2. Expire\n- Given x, when y, then z."})
+        self.act(PO).revise(self.rd.id, two, "x")
+        self.approve(self.tad(ready_tad("R1, R2")))
+        first = self.ticket()
+        self.assertEqual(tickets.uncovered(self.tool.get(self.rd.id), self.tool.children(self.rd.id)), ["R2. Expire"])
+        self.ticket("Expiry", "R2")
+        self.act(EO).move(first.id, "cancelled")
+        self.assertEqual(tickets.uncovered(self.tool.get(self.rd.id), self.tool.children(self.rd.id)), ["R1. Ask"])
+
+    def test_a_tad_closes_and_opens_with_its_rd(self):
+        tad = self.tad()
+        self.act(PO).move(self.rd.id, "rejected")
+        self.assertEqual((self.tool.get(tad.id).open, self.tool.get(tad.id).stage), (False, "in_review"))
+        self.act(PO).move(self.rd.id, "ready")
+        self.assertTrue(self.tool.get(tad.id).open)
+
+    def test_a_tad_and_tickets_are_the_engineering_owners(self):
+        self.refused("only the Engineering owner writes a TAD", self.act(PO).create, "tad", "T", ready_tad(), parent=self.rd.id)
+        tad = self.tad()
+        self.refused("only the Engineering owner changes TAD", self.act(PE).revise, tad.id, ready_tad(), "x")
+        self.approve(tad)
+        self.refused("only the Engineering owner writes a ticket", self.act(PO).create, "ticket", "T", ready_ticket(), parent=self.rd.id)
 
     def test_no_side_door_to_approved(self):
+        self.refused("becomes approved with `approve`", self.tad, stage="approved")
         tad = self.tad()
         self.refused("becomes approved with `approve`", self.act(PE).move, tad.id, "approved")
-        self.refused("becomes approved with `approve`", self.act(EO).create, "tad", "x", "y", parent=self.rd.id,
-                     stage="approved")
-        mark = f"<!-- relay:approved by=principal_engineer version={tickets.version(tad.body)} -->"
+        mark = "<!-- relay:approved by=principal_engineer version={} rd={} -->".format(*self.act(PE).versions(tad))
         self.refused("can't carry an approval", self.act(EO).note, tad.id, "ok " + mark)
         self.refused("can't carry an approval", self.act(PE).answer, tad.id, False, "no " + mark)
 
@@ -176,10 +266,8 @@ class Process(unittest.TestCase):
 
     def test_stages_belong_to_their_kind(self):
         self.refused("has no stage “todo”", self.act(PO).move, self.rd.id, "todo")
-        self.assertEqual(self.rd.stage, "draft")
-        self.act(PO).revise(self.rd.id, ready_rd(), "all of it")
-        self.act(PO).move(self.rd.id, "ready")
-        self.assertEqual(self.tool.get(self.rd.id).stage, "ready")
+        self.assertEqual(self.act(PO).create("rd", "Another", "Half an idea.").stage, "draft")
+        self.assertEqual(self.tad(stage=None).stage, "draft")
 
     def test_every_write_says_who(self):
         self.assertTrue(self.rd.body.endswith("_Product owner, with relay_"))
@@ -192,19 +280,21 @@ class Process(unittest.TestCase):
         text = "Line one.\r\n\r\nLine two.\n"
         self.assertEqual(tickets.version(text), tickets.version(tickets.signed(text, PO)))
         self.assertEqual(tickets.plain(tickets.signed(tickets.signed(text, PO), EO)), "Line one.\n\nLine two.")
-        self.refused("nothing to change", self.act(PO).revise, self.rd.id, "A reset link by email.", "x")
+        self.refused("nothing to change", self.act(PO).revise, self.rd.id, ready_rd() + "\n", "x")
 
     def test_an_rd_is_the_product_owners(self):
         for roles in (EO, PE, []):
             self.refused("only the Product owner writes an RD", self.act(roles).create, "rd", "Mine", "x")
             self.refused("only the Product owner changes RD 1", self.act(roles).revise, self.rd.id, "Mine.", "x")
-            self.refused("only the Product owner moves an RD to rejected", self.act(roles).move, self.rd.id, "rejected")
+            self.refused("only the Product owner moves RD 1", self.act(roles).move, self.rd.id, "rejected")
         self.act(EO).note(self.rd.id, "How long does the link last?", to="product_owner")  # but anyone can ask
         self.act(EO).move(self.rd.id, "in_development")  # and building it moves it on
-        self.act(EO + PO).revise(self.rd.id, ready_rd(), "one person with both roles")
+        self.act(EO + PO).revise(self.rd.id, ready_rd(**{"What we want": "They can, alone."}), "one person with both roles")
 
     def test_an_rd_is_ready_only_when_its_complete(self):
-        self.refused("“What we want” is missing", self.act(PO).move, self.rd.id, "ready")
+        draft = self.act(PO).create("rd", "Half", "People who forget their password can't get back in.")
+        self.refused("“What we want” is missing", self.act(PO).move, draft.id, "ready")
+        self.act(PO).revise(draft.id, ready_rd(**{"What we want": None}), "a draft may still lack things")
         self.refused("“What it won't do” is empty", self.act(PO).create, "rd", "T", ready_rd(**{"What it won't do": ""}),
                      stage="ready")
         new = self.act(PO).create("rd", "Whole", ready_rd(), stage="ready")
@@ -214,7 +304,7 @@ class Process(unittest.TestCase):
 
     def test_what_an_rd_still_needs(self):
         def lacks(**changes):
-            return "; ".join(tickets.missing(ready_rd(**changes)))
+            return "; ".join(tickets.missing("rd", ready_rd(**changes)))
         self.assertEqual(lacks(), "")
         self.assertIn("no numbered requirement", lacks(**{"What it must do": "Send an email."}))
         self.assertIn("“R2. Expire” has no check", lacks(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n"
@@ -223,13 +313,13 @@ class Process(unittest.TestCase):
                                                      "not needed)"}), "")
         self.assertIn("still open: How long?", lacks(**{"Open questions": "- [x] Who? **Answer:** everyone.\n- [ ] How long?"}))
         self.assertEqual(lacks(**{"Open questions": "- [ ] Engineering owner: can we send email today?"}), "")
-        self.assertEqual(tickets.missing(ready_rd().replace("won't", "won\u2019t").replace("\n", "\r\n")), [])
-        self.assertIn("“The problem” is missing", tickets.missing("```\n## The problem\nx\n```")[0])
+        self.assertEqual(tickets.missing("rd", ready_rd().replace("won't", "won\u2019t").replace("\n", "\r\n")), [])
+        self.assertIn("“The problem” is missing", tickets.missing("rd", "```\n## The problem\nx\n```")[0])
 
     def test_the_template_is_an_rd_with_everything_still_to_say(self):
-        with open(tickets.RD_TEMPLATE, encoding="utf-8") as f:
+        with open(os.path.join(tickets.TEMPLATES, "rd.md"), encoding="utf-8") as f:
             template = f.read()
-        lacking = tickets.missing(template)
+        lacking = tickets.missing("rd", template)
         self.assertTrue(all("template's <" in x or "still open" in x for x in lacking), lacking)
         self.assertEqual(list(tickets.sections(template)), list(tickets.sections(ready_rd())))
 
@@ -326,32 +416,47 @@ class OnGitHub(unittest.TestCase):
     def test_an_rd_to_its_first_ticket(self):
         self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 18 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
-        code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--file", "-", text="By email.")
-        self.assertEqual((code, said), (0, "created 1  RD  [draft]  Forgot password  https://github.com/someone/sample/issues/1"))
-        self.go("engineering_owner", "create", "tad", "--title", "TAD", "--parent", "#1", "--file", "-", text="Our service.")
-        code, said = self.go("engineering_owner", "create", "ticket", "--title", "Page", "--parent", "1", "--file", "-", text="x")
+        code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
+                             text=ready_rd())
+        self.assertEqual((code, said), (0, "created 1  RD  [ready]  Forgot password  https://github.com/someone/sample/issues/1"))
+        self.go("engineering_owner", "create", "tad", "--title", "TAD", "--parent", "#1", "--stage", "in_review", "--file", "-",
+                text=ready_tad())
+        ticket = ["engineering_owner", "create", "ticket", "--title", "Page", "--parent", "1", "--file", "-"]
+        code, said = self.go(*ticket, text=ready_ticket())
         self.assertEqual(code, 1)
         self.assertIn("TAD 2 is waiting for the Principal engineer's approval", said)
-        self.assertEqual(self.go("engineering_owner", "approve", "2")[0], 1)
-        self.assertEqual(self.go("principal_engineer", "approve", "2", "--text", "Good.")[0], 0)
-        self.assertEqual(self.go("engineering_owner", "create", "ticket", "--title", "Page", "--parent", "1", "--file", "-",
-                                 text="x")[0], 0)
+        version = re.search(r"^version: (\S+)$", self.go("", "show", "2")[1], re.M).group(1)
+        self.assertEqual(self.go("engineering_owner", "approve", "2", "--version", version)[0], 1)
+        self.assertIn("has changed since", self.go("principal_engineer", "approve", "2", "--version", "old")[1])
+        self.assertEqual(self.go("principal_engineer", "approve", "2", "--version", version, "--text", "Good.")[0], 0)
+        self.assertEqual(self.go(*ticket, text=ready_ticket())[0], 0)
         shown = self.go("", "show", "2", "--notes")[1]
-        for line in ("under: 1  RD  [draft]", "approval: approved (Principal engineer)", "Our service.",
+        for line in ("under: 1  RD  [ready]", "approval: approved (Principal engineer)", "A link by email.",
                      "--- someone, 2027-01-04\n**Principal engineer:** approved"):
             self.assertIn(line, shown)
         self.assertNotIn("<!--", shown)
+        more = ready_rd(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n### R2. Expire\n- Given x, when y, then z."})
+        said = self.go("product_owner", "revise", "1", "--why", "expiry", "--file", "-", text=more)[1]
+        self.assertIn("the approval of TAD 2 “TAD” no longer counts", said)
+        self.assertIn("no ticket covers: R2. Expire", self.go("", "show", "1")[1])
+        shown = self.go("", "show", "2")[1]
+        self.assertIn("approval: none now: its RD changed after it was approved", shown)
+        self.assertIn("still needs: R2. Expire isn't in", shown)
+        said = self.go("product_owner", "move", "1", "rejected")[1]
+        self.assertIn("still open under it: 3  ticket", said)
+        self.assertEqual([i["state"] for i in self.github()["issues"]], ["closed", "closed", "open"])
+        self.go("product_owner", "move", "1", "ready")
         listed = self.go("", "list", "--parent", "1")[1].splitlines()
-        self.assertEqual([l.split("  ")[1:3] for l in listed], [["TAD", "[approved]"], ["ticket", "[backlog]"]])
+        self.assertEqual([l.split("  ")[1:3] for l in listed], [["TAD", "[in_review]"], ["ticket", "[backlog]"]])
 
     def test_show_says_what_a_draft_still_needs(self):
         self.go("product_owner", "create", "rd", "--title", "One", "--file", "-", text=ready_rd(**{"Open questions": None}))
-        self.assertIn("before it's ready: “Open questions” is missing", self.go("", "show", "1")[1])
+        self.assertIn("still needs: “Open questions” is missing", self.go("", "show", "1")[1])
         code, said = self.go("product_owner", "revise", "1", "--why", "asked", "--to", "engineering_owner", "--file", "-",
                              text=ready_rd())
         self.assertEqual(code, 0)
         self.assertEqual(said.splitlines()[2:], ["+ ## Open questions", "+ None."])  # only what changed
-        self.assertNotIn("before it's ready", self.go("", "show", "1")[1])
+        self.assertNotIn("still needs", self.go("", "show", "1")[1])
         self.assertEqual(self.go("product_owner", "move", "1", "ready")[0], 0)
 
     def test_a_stage_is_one_label_and_a_finished_item_is_closed(self):
@@ -478,7 +583,7 @@ TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|A
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
 NOT_YET = {"brief", "context", "evidence", "feedback", "fix", "implement", "init", "release", "review", "spike", "sprint",
-           "status", "tad", "tickets", "verify", "weekly-report"}
+           "status", "verify", "weekly-report"}
 
 
 class NoToolNames(unittest.TestCase):
