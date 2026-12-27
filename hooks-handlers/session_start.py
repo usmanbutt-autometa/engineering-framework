@@ -954,6 +954,8 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         champ = next(iter(champs.values()), None) or dev_champ(project)
     mode = cfg.get("mode") if isinstance(cfg.get("mode"), str) and cfg.get("mode") else "mvp"
     name = cfg.get("project") if isinstance(cfg.get("project"), str) else "current"
+    if relay_config.session_roles()[0] == ["product_owner"]:
+        return fit("\n".join(product_owner_lines(project, name, compact)))
 
     if project.kind == "context" and project.shared:
         listed = cfg.get("repos") if isinstance(cfg.get("repos"), list) else []
@@ -1038,6 +1040,23 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
     if cfg.get("voice", "terse") != "normal":
         lines.append(TERSE_VOICE)
     return fit("\n".join(lines))
+
+
+def product_owner_lines(project, name, compact):
+    """The context of a session that acts only for the product owner. They write no code, so it has none of the rules
+    for that, nothing about lanes or the project's own upkeep, and its replies are for someone who may not read code."""
+    return [
+        f"relay: this is the {name} project.",
+        *([after_compaction()] if compact else []),
+        role_line(project, *relay_config.session_roles()),
+        "They may not read code. Say what people see and do in the product, never file names, commands or git, and say "
+        "nothing about how the project or relay is set up unless it stops them. Read the product's code and docs when "
+        "that answers a question, but change none of it here: a change starts as an RD, a bug or a UI change, which the "
+        "engineering owner builds.",
+        UNTRUSTED_TEXT,
+        "When they describe something people need, or an idea, use /relay:rd by yourself; a command isn't needed.",
+        "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
+    ]
 
 
 def after_compaction():
