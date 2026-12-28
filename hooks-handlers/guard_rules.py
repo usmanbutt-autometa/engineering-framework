@@ -5375,7 +5375,8 @@ def check_approval(program, args, session, inputs):
 
 def ask_approval(action, id, plan, where, project, session):
     """Ask the user for their decision on an item, unless the conversation shows it."""
-    if action == "start" and (plans.read(project, id) or {}).get("kind") == "spike":
+    kind = (plans.read(project, id) or {}).get("kind")
+    if (action, kind) in (("start", "spike"), ("pass", "chore")):  # nobody tries a chore: the checks say that it holds
         return
     why = plans.unsaid(transcript, id, plan, asked=None if action == "start" else action)
     if why:

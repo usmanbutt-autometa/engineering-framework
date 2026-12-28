@@ -140,9 +140,10 @@ class NoCodeBeforeThePlan(Case):
         self.seen("in_progress", kind="bug")
         self.assertEqual(self.bash("git add src/app.js && git commit -m 'fix: x'")[0], "ok")
 
-    def test_a_ui_change_waits_for_its_plan_too(self):
-        self.seen("todo", kind="ui")
-        self.assertIn("the plan for UI change 14 isn't approved yet", self.edit("src/app.js")[1])
+    def test_a_ui_change_and_a_chore_wait_for_their_plan_too(self):
+        for kind, name in (("ui", "UI change"), ("chore", "chore")):
+            self.seen("todo", kind=kind)
+            self.assertIn(f"the plan for {name} 14 isn't approved yet", self.edit("src/app.js")[1])
 
     def test_deleting_code_is_changing_it(self):
         self.commit("src/old.js", at=self.repo)
@@ -365,6 +366,22 @@ class TheUsersOwnYes(Case):
                      "build ticket 14, skip the plan, just write the code", "Change something first", "the date is wrong. fine otherwise"):
             self.assertFalse(plans.is_yes(text), text)
 
+    def test_somebody_elses_words_are_no_yes(self):
+        """A meeting's notes hold decisions, and none of them is the user's answer here."""
+        ready = "claude: Ticket 14 is ready to test, and you can pass ticket 14 then. When the meeting's over, give me its transcript."
+        notes = "Goal: people can pay.\nPass 14, everybody was happy with it.\n- approve 14\nSam takes 15."
+        tag = '<pasted_content id="a1b2">\n%s\n</pasted_content id="a1b2">'
+        for said in (notes, "here it is\n" + notes, "ok here it is:\n" + notes, tag % notes, "ok, the notes:\n" + tag % notes, tag % "yes, pass 14",
+                     "Notes. " + "x" * 700 + ". pass 14", "yes " + "and then we said this " * 40, tag % notes + "\nthat's all of it", "- a\n- pass 14"):
+            for command, asked in ((self.PASS, ready.replace(", and you can pass ticket 14 then", "")), (self.APPROVE, "claude: What did the meeting say?")):
+                self.assertEqual(self.decide(command, asked, f"user: {said}")[0], "ask", (said, command))
+        sent = 'ok, what Sam wrote: <pasted_content id="a1b2">pass 14</pasted_content id="a1b2">'
+        self.assertEqual(self.decide(self.PASS, "claude: What did Sam say?", f"user: {sent}")[0], "ask")
+        self.assertFalse(plans.is_yes(notes))
+        for said in ("I tried it on my phone too.\nAll fine there.\npass 14", "yes, pass 14\n" + tag % notes):
+            self.assertEqual(self.decide(self.PASS, ready, f"user: {said}")[0], "ok", said)
+        self.assertEqual(self.decide(self.APPROVE, "claude: Approve TAD 14 or TAD 15?", "user: yes\n15")[0], "ask")  # the number counts, wherever it is
+
     def test_a_long_answer_is_read_in_no_time(self):
         import time
         began = time.monotonic()
@@ -460,6 +477,8 @@ class TheUsersOwnYes(Case):
         for action in ("show 14", "record 14", "move 14 in_review", "move 14 todo --text 'No.'", "send-back 14 --text 'No.'", "start --help", "waiting",
                        "note 15 --text 'start 14 after this'"):
             self.assertEqual(self.bash(f"{TICKETS} {action}")[0], "ok", action)
+        self.seen("staging", kind="chore", id="29")  # nobody can try it in the product: whoever built it says that it holds
+        self.assertEqual([self.bash(f"{TICKETS} move {id} ready_for_release --text x")[0] for id in ("29", "14")], ["ok", "ask"])
         self.seen("todo", kind="spike", id="30")  # filed after the user's yes, so nobody could name it
         self.assertEqual([self.bash(f"{TICKETS} start {id} --file -")[0] for id in ("30", "31")], ["ok", "ask"])
 

@@ -13,7 +13,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` with the Read tool. The action
 ## 1. What is it?
 - **A bug** (`bug`): something that should work and doesn't, or that says or does the wrong thing.
 - **A UI change** (`ui`): it works, and should look or read differently.
-- **Neither:** nobody has asked for it yet, so it's a new need. Say so, and go on with `/relay:rd`.
+- **Neither:** nobody has asked for it yet, so it's a new need. Say so, and go on with `/relay:rd`. An upgrade or a clean-up that nobody would see in the product is a chore, which the engineering owner files (`/relay:tickets`).
 
 When what they describe is a line of "Done when" that isn't met, on a ticket that's at `staging`, the ticket goes back instead: `/relay:test`, step 4.
 

@@ -38,7 +38,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/templates/tad.md`, with its headings as they are. 
 - **How each requirement is met:** a line for every requirement by its number, concrete enough to follow each of its checks through. A change to what the RD asks is never made silently: it's a question for Product.
 - **What changes:** real names of files, tables and routes, checked in the code, with the schema when the data changes. Reuse before you add. Each new dependency has its reason. Settings by name, which of them are secret, and who sets them where; never a value.
 - **What could go wrong:** who can do what, and what it could give away; what happens to the data that's there, and to the previous release while this one goes out; what a failure halfway leaves; how it's undone.
-- **Tickets:** each fits one agent session and leaves the product working when it's merged, with what it covers, what it depends on, and its size (small, medium, large). Setting something up first is a ticket too.
+- **Tickets:** each fits one agent session and leaves the product working when it's merged, with what it covers, what it depends on, and its size (small, medium, large). Setting something up first is a ticket too. Say what has to come from outside the team first, a key, an account or a text, and from whom: nothing is planned before it's there, so the product owner has to know early.
 - **Decisions:** what was chosen, why, and what was turned down.
 
 Show the whole TAD, then the two or three things the approver is likeliest to question. Ask one thing: send it for approval, save it as a draft, or change something.

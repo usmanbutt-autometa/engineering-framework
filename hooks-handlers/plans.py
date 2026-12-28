@@ -26,7 +26,7 @@ ALLOWED_FILE = "relay-allowed"  # in a lane's own git folder, beside its claim
 BUILDING = ("in_progress", "in_review")  # the stages at which an approved plan is being built
 UNSTARTED = ("backlog", "todo", None)
 BUILT = ("staging", "ready_for_release", "released")  # merged: what's left is bringing a merge home (finishing)
-WORK_KINDS = {"ticket": "ticket", "bug": "bug", "ui": "UI change"}
+WORK_KINDS = {"ticket": "ticket", "bug": "bug", "ui": "UI change", "chore": "chore"}
 # What isn't code: documents, the notes, how the repo itself is set up. A PR of only these needs no line in the notes.
 NOT_CODE_RE = re.compile(r"^(?:claude-context|docs|\.github|\.claude|\.vscode)/|\.md$|"
                          r"(?:^|/)(?:LICEN[CS]E(?:\.\w+)?|\.\w+ignore|\.gitattributes|\.editorconfig)$")
@@ -192,7 +192,7 @@ def check(project, top, linked, rels, commit=False):
         return ("ask", f"{why}. Let Claude write code in {lane} ({code[0]})? relay asks this once for each such piece of work.",
                 "If the user says no, show them the plan for this batch's first ticket instead." if batch else
                 "There's no ticket for this, so no approved plan. If the user says no, show them what you'd change, in a "
-                "few lines, or file it first (/relay:report for a bug or a UI change).", top)
+                "few lines, or file it first: a bug or a UI change with /relay:report, an upgrade or a clean-up as a chore.", top)
     seen = read(project, id)
     if seen is None:
         return "deny", (f"relay can't tell yet whether the plan for {id} is approved, and there's no code before it is. Run "
@@ -233,10 +233,12 @@ _DOUBT = re.compile(r"\?|n['’]t\b|\b(?:no|nope|not|never|dont|cant|isnt|withou
 _STOP = re.compile(r"\?|\b(?:wait|hold (?:on|off)|stop|not yet|until|unless|but first|before you|nahin?|pehle|ruko)\b|"
                    r"\b(?:do not|don['’]?t) (?:start|build|begin|do|go|write|code|touch|approve|release|pass)\b", re.I)
 _LISTED = re.compile(r"(?:^|(?<=\s))\d+\s*[.)]\s+")  # "1. yes 2. no": a list's own numbers name nothing
-_CALLED = r"(?:tickets?|bugs?|tads?|rds?|ui changes?|releases?|spikes?|items?|numbers?|no\.)"
+_CALLED = r"(?:tickets?|bugs?|tads?|rds?|ui changes?|chores?|releases?|spikes?|items?|numbers?|no\.)"
 _REFUSED = "The user doesn't want to proceed with this tool use"  # how Claude Code tells Claude of a prompt they declined
 _PLAN_YES = "User has approved your plan"  # and of a plan they approved in plan mode
 _NOT_WORDS = ("<local-command", "<bash-", "<system-reminder")  # what it records in their name
+_PASTED = re.compile(r"<pasted_content\b[^>]*>.*?(?:</pasted_content\b[^>]*>|\Z)", re.S)  # what they pasted, in what they typed
+LONG = 600  # a longer message is an account of something, such as a meeting's notes, and not an answer
 SHOWN = 0.5  # the share of a plan's pairs of words that Claude has to have shown: 0.65 at least for real ones, 0.33 at most by chance
 
 
@@ -288,11 +290,21 @@ def _human(d):
 
 
 def is_yes(text):
-    """Whether a reply is a clear yes: it opens like one, or says so in as many words further on, and nothing in it takes
-    that back or leaves it open."""
-    first, *more = [t for t in re.split(r"[.!;\n]+", _LISTED.sub("\n", text)) if t.strip()] or [""]
-    said = [first] if YES_RE.match(first) else [t for t in more if _DECIDED.match(t)][:1]
-    return bool(said) and not _DOUBT.search(said[0]) and not _STOP.search(text)
+    return _yes(text) is not None
+
+
+def _yes(text):
+    """The line of a reply that's a clear yes, or None: it opens like one, or its last line says so in as many words, and nothing
+    in it takes that back or leaves it open. One in the middle of several lines may be from somebody's notes."""
+    lines = [t for t in text.split("\n") if t.strip()] if len(text) <= LONG else []
+    if not lines:
+        return None
+    first, *more = [t for t in re.split(r"[.!;]+", _LISTED.sub(".", lines[0])) if t.strip()] or [""]
+    if not YES_RE.match(first):
+        more = more if len(lines) == 1 else re.split(r"[.!;]+", lines[-1]) if not re.match(r"\s*[-*\u2022]\s", lines[-1]) else []
+        first = next((t for t in more if _DECIDED.match(t)), None)
+        lines = lines[-1:]
+    return lines[0] if first and not _DOUBT.search(first) and not _STOP.search(text) else None
 
 
 def names(id, text, theirs=False):
@@ -337,6 +349,7 @@ def unsaid(transcript, id, plan=None, asked=None):
     if at is None:
         return "it can't see what you last said"
     _, reply, picks = said[at]
+    reply = _PASTED.sub(" ", reply)  # whatever it says, it's what somebody else said, or somewhere else
     until = next((i for i in range(at + 1, len(said)) if said[i][0] == "user"), len(said))
     before = "\n".join(text for _, text, _ in said[at + 1:until])
     if picks is not None:
@@ -344,7 +357,7 @@ def unsaid(transcript, id, plan=None, asked=None):
         yes = bool(about) and all(is_yes(picks[q]) for q in about)
         reply = "\n".join(about)
     else:
-        yes = is_yes(_picked(reply, before))
+        yes = _yes(_picked(reply, before))
     if not yes:
         return "the last thing you said isn't a clear yes"
     only = _FOR.fullmatch(_LISTED.sub(" ", reply)) if picks is None and not re.fullmatch(r"\W*\d\W*", reply) else None
@@ -353,6 +366,7 @@ def unsaid(transcript, id, plan=None, asked=None):
         return f"your yes was to {' and '.join(chosen)}"
     if plan is not None and _shown(plan, before):
         return None
+    reply = yes if picks is None else reply  # in several lines, what the others name may be from somebody's notes
     if not (names(id, reply, theirs=picks is None) or names(id, before)):
         return f"your yes wasn't to {id} by name"
     if asked and not re.search(rf"\b{asked[:6]}", f"{reply}\n{before}", re.I):

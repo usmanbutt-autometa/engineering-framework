@@ -22,15 +22,19 @@ NAMES = {name: role for role, name in ROLES.items()}
 BUILDING = ("backlog", "todo", "in_progress", "in_review")  # not merged yet: what depends on it waits
 REVISED_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?revised \d{4}-\d{2}-\d{2}:")  # how the note `revise` leaves opens
 HEADING_RE = re.compile(r"\s*\*\*([^*\n]+):\*\*\s*")
+BOX_RE = re.compile(r"\s*[-*] \[([ xX])\]\s*(.*)")  # something from outside the team, which may have any number in it
+CAME_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?came \d{4}-\d{2}-\d{2}:")  # how the note `got` leaves opens
 NAMED = 5  # how many of another role's turns are named
+MEETING = 16  # the rank of a sprint whose meeting hasn't been written down, which a session always hears of
 
 
 class Turn:
     """One thing that waits for a role: what to do about which item, the command for it, and since when. A lower rank
-    comes first: what holds others up, then what's begun, then what's new."""
+    comes first: what holds others up, then what's begun, then what's new. apart: it can be done without opening the item, so
+    what somebody asked there has to be said with it."""
 
-    def __init__(self, role, rank, item, what, run="", since=""):
-        self.role, self.rank, self.item, self.what, self.run, self.since = role, rank, item, what, run, since
+    def __init__(self, role, rank, item, what, run="", since="", apart=False):
+        self.role, self.rank, self.item, self.what, self.run, self.since, self.apart = role, rank, item, what, run, since, apart
 
 
 # ---------- reading the comments ----------
@@ -72,11 +76,11 @@ def last(item, by=None, like=None):
 
 def unanswered(item):
     """{role: the notes to it that it hasn't written anything after}. A note that only says a text was revised asks
-    nothing: what changed shows in the item itself."""
+    nothing: what changed shows in the item itself. One that only says something has come answers nothing."""
     left = {}
     for note in team(item):
         who, to = heading(note.text)
-        for role in who:
+        for role in who if not CAME_RE.match(note.text) else ():
             left.pop(role, None)
         if to and to not in who and not REVISED_RE.match(note.text):
             left.setdefault(to, []).append(note)
@@ -89,8 +93,9 @@ class Board:
     """Everything that's open: whose turn each thing is (turns), what can't start yet and when it can (blocked), and
     what's under each RD that's being worked on, finished or not (under), with its TAD (tads)."""
 
-    def __init__(self, tool):
+    def __init__(self, tool, today=None):
         self.tool, self.turns, self.blocked, self.tads = tool, [], [], {}
+        self.today = today or datetime.date.today().isoformat()
         self.items = tool.open_items()
         self.open = {i.id: i for i in self.items}
         rds = [i for i in self.items if i.kind == "rd"]
@@ -101,6 +106,7 @@ class Board:
         for rd in rds:
             self.rd(rd)
         self.releases()
+        self.sprints()
         for item in self.items:
             if STAGES.get(item.kind) == WORK:
                 self.work(item)
@@ -109,8 +115,8 @@ class Board:
         self.comments()
         self.turns.sort(key=lambda t: (t.rank, t.since, t.item.id))
 
-    def add(self, role, rank, item, what, run="", since=None):
-        self.turns.append(Turn(role, rank, item, what, run, since or last(item) or item.at))
+    def add(self, role, rank, item, what, run="", since=None, apart=False):
+        self.turns.append(Turn(role, rank, item, what, run, since or last(item) or item.at, apart))
 
     def rd(self, rd):
         run = f"/relay:tad {rd.id}"
@@ -190,7 +196,7 @@ class Board:
     def releases(self):
         shipping = set()
         for release in (i for i in self.items if i.kind == "release"):
-            holds, run = tickets.in_release(release.body), f"/relay:release {release.title}"
+            holds, run = tickets.listed(release.body), f"/relay:release {release.title}"
             shipping.update(holds)
             state, who = tickets.judge(release, release.notes)
             bad = [n for n in holds if n not in self.open or self.open[n].stage != "ready_for_release"]
@@ -212,9 +218,30 @@ class Board:
             more = ", ".join(i.id for i in passed[1:])
             self.add(EO, 47, passed[0], f"release it{f' with {more}' if more else ''}: passed, and in no release yet", "/relay:release")
 
+    def sprints(self):
+        """The product owner's: the one whose meeting has still to be written down, and what comes next, once the running one
+        ends."""
+        run, active = "/relay:sprint", sorted((i for i in self.items if i.kind == "sprint" and i.stage == "active"), key=lambda s: s.at)
+        coming = {i.stage: i for i in self.items if i.kind == "sprint" and i.stage in ("planning", "planned")}
+        now, planned = active[-1] if active else None, coming.get("planned")
+        for sprint in active[:-1]:
+            self.add(PO, 11, sprint, f"close it once more: that was cut short, and {now.title} has begun", run, apart=True)
+        if "planning" in coming:
+            self.add(PO, MEETING, coming["planning"], "write it down: give the transcript of its planning meeting, or a short summary", run,
+                     apart=True)
+        end = str((tickets.dates(now.body) or ("", "9"))[1]) if now else ""
+        if planned and now is None:
+            self.add(PO, 17, planned, "begin it: nothing runs before it any more", run, apart=True)
+        elif planned and end < self.today:
+            self.add(PO, 17, now, f"close it: it ended {end}, and {planned.title} is ready to begin", run, end, apart=True)
+        elif now and not coming and end <= self.today:
+            self.add(PO, 17, now, f"plan the next one: this one ends {end}", run, end, apart=True)
+
     def work(self, item):
-        run = f"/relay:{'implement' if item.kind == 'ticket' else 'fix'} {item.id}"
-        if item.stage == "staging":
+        run = f"/relay:{'implement' if item.kind in ('ticket', 'chore') else 'fix'} {item.id}"
+        if item.stage == "staging" and item.kind == "chore":
+            self.add(EO, 27, item, "check that it holds where it runs, and pass it", run)
+        elif item.stage == "staging":
             also = any(map(asking, unanswered(item).get(PO, [])[:-1]))  # the last one hands it over
             self.add(PO, 15, item, "test it" + (", and answer an earlier question on it" if also else ""), f"/relay:test {item.id}")
         elif item.stage == "in_review":
@@ -224,14 +251,16 @@ class Board:
         elif item.stage != "ready_for_release":
             planned = max((n.at for n in team(item) if PLAN in n.text[:120]), default="")
             why = self.not_until(item)
+            for need in tickets.outside(item.body):
+                self.add(EO if need.lower().startswith("engineering owner:") else PO, 14, item, f"get what it waits for: {need}", apart=True)
             if why:
                 self.blocked.append((item, why))
-            elif planned and last(item, by=PO) > planned:
+            elif planned and max((n.at for n in team(item) if tickets.RETURNED in n.text), default="") > planned:
                 self.add(EO, 22, item, "put right what the test found", run)
             else:
                 next_up = item.stage == "todo"
                 rank, what = {"bug": (35 if next_up else 38, "fix it"), "ticket": (39 if next_up else 48, "build it"),
-                              "ui": (45 if next_up else 49, "make the change")}[item.kind]
+                              "ui": (45 if next_up else 49, "make the change"), "chore": (46 if next_up else 50, "do it")}[item.kind]
                 self.add(EO, rank, item, what, run)
 
     def spike(self, item):
@@ -245,16 +274,24 @@ class Board:
         elif not any(map(asking, unanswered(item).get(PO, []))):
             self.add(EO, 30, item, "close it: its answer is written", run)
 
-    def not_until(self, item):
-        """What has to happen before an item can be started, or None."""
+    def first(self, item):
+        """The items an item's "Depends on" names that aren't merged yet."""
+        boxes = [(x, BOX_RE.match(x)) for x in tickets.sections(item.body).get("Depends on", "").split("\n")]
+        needs = "\n".join(x for x, box in boxes if not box or box.group(1) == " " and tickets.NAMES_ITEM_RE.match(box.group(2)))
+        named = {id for id in re.findall(r"(?<![\w.-])[\w-]+", needs) if id in self.open and id != item.id}
+        return [i.id for i in self.items if i.id in named and STAGES.get(i.kind) == WORK and (i.stage or "backlog") in BUILDING]
+
+    def not_until(self, item, among=()):
+        """What has to happen before an item can be started, or None. among: what counts as done by then, such as what's in the
+        same sprint."""
         if item.kind == "ticket" and item.parent not in self.open:
             return "it's under an open RD"
         if item.kind == "ticket" and item.parent in self.held:
             return self.held[item.parent]
-        needs = tickets.sections(item.body).get("Depends on", "")
-        first = [i.id for i in self.items if STAGES.get(i.kind) == WORK and (i.stage or "backlog") in BUILDING and i.id != item.id
-                 and mentions(needs, i.id)]
-        return f"{' and '.join(first)} {'are' if len(first) > 1 else 'is'} merged" if first else None
+        first = [i for i in self.first(item) if i not in among]
+        come = tickets.outside(item.body)
+        return " and ".join([f"{' and '.join(first)} {'are' if len(first) > 1 else 'is'} merged"] * bool(first)
+                            + [f"\u201c{need}\u201d has come" for need in come]) or None
 
     def comments(self):
         """What was said to somebody who hasn't answered, and what somebody wrote by hand that no session has seen."""
@@ -263,12 +300,14 @@ class Board:
             here = [t for t in self.turns if t.item.id == item.id]
             left = {role: notes for role, notes in ((r, self.still_open(item, r, n)) for r, n in unanswered(item).items()) if notes}
             for role, notes in left.items():
-                asks = next(filter(asking, notes), None)
-                if not any(t.role == role for t in here) and (asks or item.id not in later):
-                    note = asks or notes[0]
-                    who = "".join(ROLES[r] for r in heading(note.text)[0][:1]) or "team"
-                    self.add(role, 12, item, f"{'answer' if asks else 'read what'} the {who}{'' if asks else ' said'}: {gist(note)}",
-                             f"/relay:rd {item.id}" if item.kind == "rd" and role == PO else "", note.at)
+                asks, mine = next(filter(asking, notes), None), next((t for t in here if t.role == role), None)
+                note = asks or notes[0]
+                who = "".join(ROLES[r] for r in heading(note.text)[0][:1]) or "team"
+                words = f"{'answer' if asks else 'read what'} the {who}{'' if asks else ' said'}: {gist(note)}"
+                if mine and mine.apart:
+                    mine.what += f"; and {words}"
+                elif not mine and (asks or item.id not in later):
+                    self.add(role, 12, item, words, f"/relay:rd {item.id}" if item.kind == "rd" and role == PO else "", note.at)
             said = team(item)
             if said and by_hand(said[-1]):
                 words = f"read {said[-1].author or 'somebody'}'s comment: {gist(said[-1])}"
@@ -313,7 +352,7 @@ def waited(since, today):
 
 
 def one(turn, today):
-    return f"{turn.item}: {turn.what}{waited(turn.since, today)}"
+    return f"{turn.item}{f' ({turn.item.person})' if turn.item.person else ''}: {turn.what}{waited(turn.since, today)}"
 
 
 def report(board, roles, today):
@@ -337,9 +376,11 @@ def report(board, roles, today):
     if rds:
         out.append("Where each open RD stands:")
         out += [f"  - {rd} [{rd.stage or 'no stage'}]{progress(board, rd)}" for rd in rds]
+    import sprints  # it reads the board this makes
+    out += sprints.standing(board, today)
     loose = [i for i in board.items if STAGES.get(i.kind) == WORK and i.parent not in board.open]
     if loose:
-        counts = {k: sum(i.kind == k for i in loose) for k in ("ticket", "bug", "ui")}
+        counts = {k: sum(i.kind == k for i in loose) for k in ("ticket", "bug", "ui", "chore")}
         out.append("Open under no RD: " + ", ".join(f"{n} {KINDS[k]}{'s' if n > 1 else ''}" for k, n in counts.items() if n))
     return out
 
@@ -362,8 +403,10 @@ def opening(board, roles, today):
     mine = [t for t in board.turns if t.role in roles]
     if not mine:
         return None
+    first = mine[:3]
+    first[2:] = [t for t in mine[2:] if t.rank == MEETING][:1] or first[2:]
     return (f"Waiting for the {' and '.join(ROLES[r] for r in roles)} right now ({len(mine)}): "
-            + " ".join(f"{n}) {one(t, today)}." for n, t in enumerate(mine[:3], 1))
+            + " ".join(f"{n}) {one(t, today)}." for n, t in enumerate(first, 1))
             + (f" And {len(mine) - 3} more." if len(mine) > 3 else "")
             + " Mention it in one plain line of your next reply, whatever they ask about, and start on none of it unasked. "
             "/relay:status has the whole list.")

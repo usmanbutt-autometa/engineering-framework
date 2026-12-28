@@ -1,6 +1,6 @@
 ---
 name: tickets
-description: Turn an RD's approved TAD into tickets, as the engineering owner, each written so that an agent can build it without having seen anything else, and check that every requirement has one. Also adds or changes a single ticket. Use when the user says "create the tickets", "break down the TAD", "split this up", or "add a ticket for…". Not for bugs.
+description: Turn an RD's approved TAD into tickets, as the engineering owner, each written so that an agent can build it without having seen anything else, and check that every requirement has one. Also adds or changes a single ticket, and files a chore, such as an upgrade or a clean-up. Use when the user says "create the tickets", "break down the TAD", "split this up", "add a ticket for…", or "we should upgrade…". Not for bugs.
 argument-hint: "[RD's number]"
 ---
 
@@ -19,10 +19,12 @@ Start from the TAD's "Tickets", and look again now that it's settled: split what
 ## 3. Write each one
 Follow `${CLAUDE_PLUGIN_ROOT}/templates/ticket.md`, with its headings as they are.
 - **Covers:** the RD's requirement numbers. A ticket that only prepares says so: "nothing by itself: it sets up sending email".
+- **Size:** small, medium or large, as the TAD has it. Large is as much as one agent session holds. A sprint's planning goes by it.
 - **What and why:** enough to start cold, naming the RD and TAD by number.
 - **Done when:** the RD's own checks for what it covers, sharpened by the TAD, never invented.
 - **How:** where the change goes, what to reuse, the shape of the data, new dependencies and settings by name, and what not to touch. Check names in the code: it may have moved since the TAD.
 - **Tests:** the ones to write, and what to try by hand.
+- **Depends on:** the tickets that come first, and what has to come from outside the team, a box each, saying from whom: `- [ ] a test key for the payments, from the client`. It can't be planned in a sprint until that has come, and the product owner sees what they have to get. Start it with "Engineering owner:" when it's yours to get.
 
 Show the table and the first ticket in full, and offer the others. One yes covers them all.
 
@@ -33,11 +35,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" create ticket --parent
 <the ticket>
 TICKET_ENDS
 ```
-They start at `backlog`; add `--stage todo` for ones the user wants next. If one is refused, stop and fix that one: "already open" means it's there, so go on to the next.
+They start at `backlog`, where a sprint's planning finds them. Where nobody plans sprints, add `--stage todo` for the ones the user wants next. If one is refused, stop and fix that one: "already open" means it's there, so go on to the next.
 
 Then `show <rd>`. It says "no ticket covers" for a requirement that was missed: propose one. Finish with the links, in the order to build them.
 
 ## One ticket on its own
 The same, under the RD it belongs to. If no requirement asks for it, it isn't a ticket yet: something broken, or that should only look different, is filed with `/relay:report`, and a new need goes to the product owner as an RD.
+
+**An upgrade, a clean-up or a move,** which nobody will see in the product, is a chore: write it by `${CLAUDE_PLUGIN_ROOT}/templates/chore.md`, with what goes wrong while it isn't done, and `create chore --title "<title>" --file -`, under an RD only when it belongs to one. What people would notice is no chore.
 
 To change one, show old and new, then `revise <id> --why "<why>" --file -`, and check that the lines it prints are the ones the user agreed to.

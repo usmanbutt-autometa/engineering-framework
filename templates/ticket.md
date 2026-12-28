@@ -1,4 +1,5 @@
 **Covers:** <R1, R2>
+**Size:** <small, medium or large>
 
 ## What and why
 
@@ -18,4 +19,4 @@
 
 ## Depends on
 
-<The tickets that have to be done first, or "Nothing".>
+<The tickets that have to be done first, what has to come from outside the team first, as `- [ ] a test key from the client`, or "Nothing".>

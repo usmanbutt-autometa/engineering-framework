@@ -9,18 +9,23 @@ Items and notes are read with GraphQL, never with REST's lists: those show a new
 import json
 import re
 import subprocess
+import time
 
 from tickets import DONE, KINDS, STAGES, Item, Note, Refused, Unreachable
 
-KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "spike": "spike",
-               "release": "release"}
-KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04",
-                "spike": "c5def5", "release": "0052cc"}
+KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "chore": "chore",
+               "spike": "spike", "release": "release", "sprint": "sprint"}
+KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04", "chore": "bfd4f2",
+                "spike": "c5def5", "release": "0052cc", "sprint": "d876e3"}
 STAGE = "stage: "
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
-ISSUE = "number title body state url createdAt author { login } labels(first: 100) { nodes { name } } parent { number url }"
+ISSUE = ("number title body state url createdAt author { login } assignees(first: 5) { nodes { login } } "
+         "labels(first: 100) { nodes { name } } parent { number url }")
 NOTE = "body createdAt authorAssociation author { login }"
 MAX_BODY = 65536  # GitHub's own limit on an issue's text
+# What gh says when GitHub dropped the call or never got it, which is no answer at all.
+AGAIN = (1, 3)  # the seconds to wait before a second and a third try
+DROPPED_RE = re.compile(r"error connecting|dial tcp|\bEOF\b|connection (?:reset|refused)|handshake|i/o timeout|HTTP (?:499|5\d\d)", re.I)
 
 
 def connect(settings):
@@ -39,8 +44,9 @@ class GitHub:
         self.repo = repo
         self.seconds = 60  # how long one call may take
 
-    def gh(self, args, data=None):
-        """gh api's answer, read from JSON."""
+    def gh(self, args, data=None, again=()):
+        """gh api's answer, read from JSON. again: how many seconds to wait before each further try when GitHub drops the call.
+        Only a read has any: a write that was dropped may have been made."""
         try:
             p = subprocess.run(["gh", "api", *args], input=json.dumps(data) if data is not None else None,
                                capture_output=True, encoding="utf-8", errors="replace", timeout=self.seconds)
@@ -50,7 +56,13 @@ class GitHub:
             raise Unreachable("GitHub didn't answer in time. Look before trying again: the change may have been made")
         if p.returncode:
             said = (p.stderr or p.stdout).strip()[:400]
-            raise (Unreachable if re.search(r"error connecting|dial tcp|HTTP 5\d\d|gh auth login", said) else Refused)(f"GitHub said no: {said}")
+            if DROPPED_RE.search(said):
+                if again:
+                    time.sleep(again[0])
+                    return self.gh(args, data, again[1:])
+                raise Unreachable(f"GitHub didn't answer ({said})" + ("" if data is None else
+                                  ". Look before trying again: the change may have been made"))
+            raise (Unreachable if "gh auth login" in said else Refused)(f"GitHub said no: {said}")
         return json.loads(p.stdout) if p.stdout.strip() else None
 
     def send(self, path, data, method="POST"):
@@ -70,7 +82,8 @@ class GitHub:
             inside = f"issue(number: $number) {{ {inside} }}"
             taken += ", $number: Int!"
             args += ["-F", f"number={number}"]
-        found = self.gh([*args, "-f", f"query=query({taken}) {{ repository(owner: $owner, name: $name) {{ {inside} }} }}"])
+        found = self.gh([*args, "-f", f"query=query({taken}) {{ repository(owner: $owner, name: $name) {{ {inside} }} }}"],
+                        again=AGAIN if self.seconds > 30 else ())  # the guard has no time for a second try
         pages = [d["data"]["repository"] for d in (found if each else [found])]
         if number:
             pages = [d["issue"] for d in pages]
@@ -93,7 +106,8 @@ class GitHub:
         stage = next((s for s in STAGES.get(kind, ()) if stage_label(s) in names), None)
         return Item(d["number"], kind, d["title"], d["body"], stage, d["url"],
                     d["parent"]["number"] if self.ours(d["parent"]) else None, d["state"] == "OPEN", d["createdAt"],
-                    author=(d.get("author") or {}).get("login", ""))
+                    author=(d.get("author") or {}).get("login", ""),
+                    person=", ".join(a["login"] for a in (d.get("assignees") or {}).get("nodes") or []))
 
     def get(self, id):
         item = self.item(self.read(ISSUE, self.number(id)))
@@ -143,8 +157,14 @@ class GitHub:
             change["labels"] = [name for name in now if not name.startswith(STAGE)] + [stage_label(stage)]
             change["state"] = "closed" if stage in DONE else "open"
             if stage in DONE:
-                change["state_reason"] = "completed" if stage in ("released", "answered") else "not_planned"
+                change["state_reason"] = "completed" if stage in ("released", "answered", "closed") else "not_planned"
         self.send(f"issues/{n}", change, "PATCH")
+
+    def people(self):
+        return [(p["login"], p["name"] or "") for p in self.read("assignableUsers()", each="login name")]
+
+    def assign(self, id, person):
+        self.send(f"issues/{self.number(id)}", {"assignees": [person] if person else []}, "PATCH")
 
     def note(self, id, text):
         self.fits(text)

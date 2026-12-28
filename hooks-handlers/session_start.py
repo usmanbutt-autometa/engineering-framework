@@ -1104,8 +1104,10 @@ def product_owner_lines(project, name, compact):
         "engineering owner builds.",
         UNTRUSTED_TEXT,
         "Use these by yourself; they needn't type a command. What waits for them, what's next, or where things stand: "
-        "/relay:status. Something people need, or an idea: /relay:rd. What's ready to "
-        "test, or how a test went: /relay:test. A release that waits for their approval: /relay:approve. Something that's broken or should look different: /relay:report.",
+        "/relay:status. Something people need, or an idea: /relay:rd. Planning a sprint, what its meeting decided, how it's "
+        "going, or something the team waited for that has come: /relay:sprint. What's ready to test, or how a test went: "
+        "/relay:test. A release that waits for their approval: /relay:approve. Something that's broken or should look "
+        "different: /relay:report.",
         "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
     ]
 

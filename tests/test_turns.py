@@ -15,8 +15,8 @@ sys.path.insert(0, HERE)
 import test_guard  # noqa: E402
 import test_tickets  # noqa: E402
 from test_guard import add_config, make_repo  # noqa: E402
-from test_tickets import (EO, FAKE_GH, PE, PO, TRACKER, Shelf, ready_bug, ready_rd, ready_release, ready_spike,  # noqa: E402
-                          ready_tad, ready_ticket)
+from test_tickets import (EO, FAKE_GH, PE, PO, TRACKER, Shelf, ready_bug, ready_chore, ready_rd, ready_release,  # noqa: E402
+                          ready_spike, ready_sprint, ready_tad, ready_ticket)
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 import turns  # noqa: E402
@@ -164,6 +164,42 @@ class Rules(unittest.TestCase):
         self.waits(po=["3 answer"], eo=["3 go on building it"])
         self.act(PO).note(rd.id, "About ticket 3: yes.")
         self.waits(eo=["3 go on building it"])
+
+    def test_a_question_on_what_waits_for_something_from_outside(self):
+        """Somebody can get the client's key without opening the ticket, so what was asked there is said with it."""
+        chore = self.act(EO).create("chore", "Move the host", ready_chore(needs="- [ ] admin access, from the client"))
+        self.act(EO).note(chore.id, "Can it be down for an hour?", to="product_owner")
+        asked = f"{chore.id} get what it waits for: admin access, from the client; and answer the Engineering owner: “Can it be down for an hour?”"
+        self.waits(po=[asked])
+        self.act(PO).got(chore.id, "admin access")  # which answers nothing
+        self.waits(po=[f"{chore.id} answer the Engineering owner: “Can it be down"], eo=[f"{chore.id} do it"])
+        self.act(PO).note(chore.id, "At night, yes.", to="engineering_owner")
+        self.waits(eo=[f"{chore.id} do it"])
+
+    def test_what_is_said_on_a_sprint(self):
+        bug = self.act(PO).create("bug", "It 404s", ready_bug())
+        sprint = self.act(PO).create("sprint", "Sprint 1", ready_sprint(bug.id))
+        self.act(EO).note(sprint.id, "Three is too many.", to="product_owner")
+        self.waits(po=[f"{sprint.id} write it down: give the transcript of its planning meeting, or a short summary; and read what the "
+                       "Engineering owner said: “Three is too many.”"], eo=[f"{bug.id} fix it"])
+
+    def test_only_a_test_sends_work_back(self):
+        """What somebody says on work that was put down again isn't a test's finding."""
+        bug = self.act(PO).create("bug", "It 404s", ready_bug())
+        self.act(EO).start(bug.id, "The route.")
+        self.act(EO).move(bug.id, "todo", "Something else first.")
+        self.act(PO).note(bug.id, "From the planning meeting: before Friday.")
+        self.waits(eo=[f"{bug.id} fix it"])
+        self.merged(bug)
+        self.act(PO).move(bug.id, "todo", "Still a 404 on a phone.", to="engineering_owner")
+        self.waits(eo=[f"{bug.id} put right what the test found"])
+        self.merged(bug)
+        self.act(PO).move(bug.id, "ready_for_release", "Fine now.")
+        self.act(PO).move(bug.id, "todo", "No, it isn't.", to="engineering_owner")
+        self.waits(eo=[f"{bug.id} put right what the test found"])
+        self.act(EO).start(bug.id, "The other route.")
+        self.act(EO).move(bug.id, "todo", "Not today.")
+        self.waits(eo=[f"{bug.id} fix it"])
 
     def test_a_tad_that_only_waits_for_an_answer_isnt_the_engineering_owners(self):
         rd = self.rd()

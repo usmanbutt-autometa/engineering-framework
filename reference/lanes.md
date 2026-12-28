@@ -62,7 +62,7 @@ After a repo or its lanes folder moves on disk (context-repo.md, "Creating one",
 ## Docs lane
 A change to a code repo that belongs to no ticket (a wrong line in the notes, a "Config changes" row in `claude-context/environments/linking-map.md`, a setting in `.claude/relay.json`, the `.gitattributes` line) goes through a short PR from a docs lane, since the main checkout takes no edits. What a ticket changes in the notes goes in the ticket's own PR (notes.md).
 
-Work that's no ticket's but does change code, such as an upgrade or a clean-up, gets a lane named for what it is: `lane.py add <repo> upgrade-node chore/upgrade-node`. Nobody has approved a plan for it, so relay asks the user once, at its first code (tickets.md, "No code before the plan"). Tell them what you'd change before that question comes. Its PR needs its independent review before the merge, as any that changes code does (merge-steps.md, step 9).
+An upgrade or a clean-up that takes more than a moment is a `chore` (tickets.md), with a lane like any ticket's. A small one that has no item gets a lane named for what it is: `lane.py add <repo> upgrade-node chore/upgrade-node`. Nobody has approved a plan for it, so relay asks the user once, at its first code (tickets.md, "No code before the plan"). Tell them what you'd change before that question comes. Its PR needs its independent review before the merge, as any that changes code does (merge-steps.md, step 9).
 
 1. `lane.py add <repo> docs-<slug> docs/<slug> --kind docs` (a `chore/<slug>` branch for a chore, such as the `.gitattributes` line), then set it up as `/relay:implement` step 3 does.
 2. Make the change in the lane, commit it (`docs(<scope>): …`), and push it: `git push -u origin docs/<slug>`.

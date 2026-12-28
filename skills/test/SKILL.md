@@ -13,7 +13,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` with the Read tool. The action
 **Whose it is.** Only the product owner passes work (session start says this session's role). In another role's session, stop in one line; what they noticed can still be filed (`/relay:report`).
 
 ## 1. What's waiting
-Take `$ARGUMENTS`, or `list --stage staging`: tickets, bugs and UI changes. Say each in a few words by what people can now do, not by its title alone, and suggest which to start with: what others wait for, or what matters most. Nothing there: say so.
+Take `$ARGUMENTS`, or `list --stage staging`: tickets, bugs and UI changes. A chore in it isn't theirs to try: whoever built it passes it. Say each in a few words by what people can now do, not by its title alone, and suggest which to start with: what others wait for, or what matters most. Nothing there: say so.
 
 `show <id> --notes` for the one they pick, and its RD for what was promised. Read the engineering owner's latest note to them: it has the steps to try, what wasn't checked, and any question still waiting for them. Tell them about both of those before they start.
 

@@ -8,7 +8,7 @@ Sections: "What has its home where" · "The files" · "Keeping them true" · "A 
 
 | What | Its home |
 |---|---|
-| What's wanted and why, plans, TADs, tickets, research, test results, who approved what | the tickets (tickets.md). The notes name one by its number and never copy it |
+| What's wanted and why, plans, sprints and what a meeting decided, TADs, tickets, research, test results, who approved what | the tickets (tickets.md). The notes name one by its number and never copy it |
 | How the code is put together, run, tested and hosted; why a technical choice was made; what trips people up | `claude-context/` |
 | What the code says by itself | the code. A note that repeats it goes stale; one that says why, or where to look, doesn't |
 | What ties several repos together | the context repo, when the product has one (context-repo.md) |

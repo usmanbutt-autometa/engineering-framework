@@ -58,7 +58,7 @@ class Shelf:
         return [copy.copy(i) for i in self.items.values() if i.parent == str(id)]
 
     def find(self, kind=None):
-        return [i for i in self.items.values() if kind in (None, i.kind)]
+        return [copy.copy(i) for i in self.items.values() if kind in (None, i.kind)]
 
     def open_items(self):
         found = [copy.copy(i) for i in self.items.values() if i.open]
@@ -79,6 +79,12 @@ class Shelf:
 
     def note(self, id, text):
         self.comments.setdefault(str(id), []).append(Note(text, "someone", self._now()))
+
+    def people(self):
+        return [("sam-k", "Sam Kay"), ("ali", "")]
+
+    def assign(self, id, person):
+        self.items[str(id)].person = person or ""
 
     def notes(self, id):
         return list(self.comments.get(str(id), []))
@@ -124,9 +130,20 @@ def ready_ui():
     return "\n\n".join(f"## {k}\n\nx" for k in ("Where", "Now", "Wanted", "Why", "Done when"))
 
 
-def ready_ticket(covers="R1"):
-    return f"**Covers:** {covers}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in (
+def ready_ticket(covers="R1", size="small"):
+    return f"**Covers:** {covers}\n**Size:** {size}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in (
         "What and why", "Done when", "How", "Tests", "Depends on"))
+
+
+def ready_chore(size="medium", needs="Nothing"):
+    return f"**Size:** {size}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in ("What and why", "Done when", "How")) + f"\n\n## Depends on\n\n{needs}"
+
+
+def ready_sprint(*ids, first="2027-01-04", last="2027-01-15", goal="People can log in again.", **changes):
+    said = {"Goal": goal, "What's in it": "\n".join(f"- {i}: a thing" for i in ids) or "Nothing yet.",
+            "What was left out": "Nothing.", "Decided in the meeting": "Nothing."}
+    said.update(changes)
+    return f"**Dates:** {first} to {last}\n\n" + "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
 
 
 class Process(unittest.TestCase):
@@ -246,8 +263,10 @@ class Process(unittest.TestCase):
         self.assertEqual(tickets.missing("ticket", ready_ticket("R1, R2, R9"), rd),
                          ["R2 isn't one of the RD's requirements", "R9 isn't one of the RD's requirements"])
         self.assertIn("which requirements it covers", "; ".join(tickets.missing("ticket", "## How\n\nx", rd)))
+        self.assertIn("doesn't say its size", tickets.missing("ticket", ready_ticket().replace("**Size:** small\n", ""), rd)[0])
         for kind, whole in (("tad", ready_tad()), ("ticket", ready_ticket()), ("bug", ready_bug()), ("ui", ready_ui()),
-                            ("release", ready_release("1")), ("spike", ready_spike("Yes."))):
+                            ("release", ready_release("1")), ("spike", ready_spike("Yes.")), ("chore", ready_chore()),
+                            ("sprint", ready_sprint("1"))):
             self.assertEqual(tickets.missing(kind, whole, ready_rd()), [])
             with open(os.path.join(tickets.TEMPLATES, f"{kind}.md"), encoding="utf-8") as f:
                 self.assertEqual(list(tickets.sections(f.read())), list(tickets.sections(whole)))
@@ -322,6 +341,30 @@ class Process(unittest.TestCase):
                          "**Engineering owner:** coding plan approved 2027-01-04\n\n1. The table.")
         self.refused("is already at in_progress", self.act(EO).start, ticket.id, "1. The table.")
         self.refused("isn't built: its tickets are", self.act(EO).start, self.rd.id, "x")
+
+    def test_nothing_starts_before_what_it_needs_has_come(self):
+        """Work that begins without the client's key also ends the asking for it."""
+        chore = self.act(EO).create("chore", "Move the host", ready_chore(needs="- [ ] admin access, from the client\n- [ ] #1, for its date"))
+        self.refused("can't start: it waits for admin access, from the client. `got` ticks off what has come", self.act(EO).start, chore.id, "x")
+        self.act(PO).got(chore.id, "admin")
+        self.act(EO).start(chore.id, "The host, then the address.")
+
+    def test_a_box_that_names_an_item(self):
+        """`- [ ] #14` is a ticket that comes first, written as a box; a number of something isn't, and neither is a name with one."""
+        def waits(box):
+            return tickets.outside(ready_chore(needs=f"- [ ] {box}"))
+        for box in ("#14", "14", "#14, for its table", "14 and 15", "#14, #15.", "VA-14", "#VA-14 first"):
+            self.assertEqual(waits(box), [], box)
+        for box in ("14 test accounts, from the client", "an address for 14", "OAuth2", "API-v2", "the client's key", "3 photos", "24/7 access"):
+            self.assertEqual(waits(box), [box], box)
+
+    def test_every_line_of_whats_in_it_names_something(self):
+        for lines, wrong in (("- 14: x\n- **15:** x\n- **16**: x\n* #17: x", None), ("- 14: x\n- 15 \u2013 the page", "- 15 \u2013 the page"),
+                             ("- 14: x\n- The page: x y", "- The page: x y"), ("- Page: x\n- 14: x", "- Page: x")):
+            body = ready_sprint("1").replace("- 1: a thing", lines)
+            said = [x for x in tickets.missing("sprint", body) if "no number to go by" in x]
+            self.assertEqual(said, [f"\u201cWhat's in it\u201d has a line with no number to go by (- 14: \u2026): {wrong}"] if wrong else [])
+        self.assertEqual(tickets.listed(ready_sprint("1").replace("- 1: a thing", "- 14: x\n- **15:** x\n- **16**: x\n* #17: x")), ["14", "15", "16", "17"])
 
     def test_nothing_starts_under_an_rd_on_hold(self):
         self.approve(self.tad())
@@ -584,8 +627,15 @@ path = os.environ["FAKE_GITHUB"]
 db = json.load(open(path)) if os.path.exists(path) else {"issues": [], "labels": ["bug"], "comments": {}}
 a = sys.argv[1:]
 assert a[0] == "api", a
+drops = os.environ.get("FAKE_DROPS")  # a file with how many calls GitHub drops from here on
+if drops and int(open(drops).read() or 0):
+    left = int(open(drops).read()); open(drops, "w").write(str(left - 1))
+    sys.exit('Post "https://api.github.com/graphql": unexpected EOF' if left %% 2 else "gh: HTTP 499")
 def out(x):
-    json.dump(db, open(path, "w")); print(json.dumps(x)); sys.exit(0)
+    if a[1] != "graphql":
+        with open(path + ".new", "w") as f: json.dump(db, f)
+        os.replace(path + ".new", path)
+    print(json.dumps(x)); sys.exit(0)
 def issue(n):
     for i in db["issues"]:
         if i["number"] == int(n): return i
@@ -593,6 +643,7 @@ def issue(n):
 def shown(i):
     return {"number": i["number"], "title": i["title"], "body": i["body"], "state": i["state"].upper(), "url": i["html_url"],
             "labels": {"nodes": [{"name": n} for n in i["labels"]]}, "parent": i["parent"], "createdAt": "2027-01-03T10:00:00Z", "author": {"login": "owner"},
+            "assignees": {"nodes": [{"login": p} for p in i.get("assignees", [])]},
             "comments": {"totalCount": len(db["comments"].get(str(i["number"]), [])), "nodes": db["comments"].get(str(i["number"]), [])[-2:]}}
 if a[1] == "graphql":
     given = dict(v.split("=", 1) for f, v in zip(a, a[1:]) if f in ("-f", "-F"))
@@ -602,6 +653,8 @@ if a[1] == "graphql":
         assert "--paginate" in a and "--slurp" in a and "$endCursor: String" in q and "pageInfo" in q, a
         found = [{name: {"nodes": part}} for part in (nodes[:2], nodes[2:])]
         out([{"data": {"repository": {"issue": f} if "number" in given else f}} for f in found])
+    if "assignableUsers(" in q:
+        pages("assignableUsers", [{"login": "sam-k", "name": "Sam Kay"}, {"login": "ali", "name": None}])
     if "issues(" in q:
         want = set(json.loads(re.search(r"issues\(.*?labels: (\[.*?\])", q).group(1)))
         found = [i for i in reversed(db["issues"]) if want & set(i["labels"])]
@@ -665,7 +718,7 @@ class RealCommand(unittest.TestCase):
 
 class OnGitHub(RealCommand):
     def test_an_rd_to_its_first_ticket(self):
-        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 22 labels made, 1 were there"))
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 28 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
         code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
                              text=ready_rd())
@@ -700,6 +753,38 @@ class OnGitHub(RealCommand):
         self.go("product_owner", "move", "1", "ready")
         listed = self.go("", "list", "--parent", "1")[1].splitlines()
         self.assertEqual([l.split("  ")[1:3] for l in listed], [["TAD", "[in_review]"], ["ticket", "[backlog]"]])
+
+    def test_a_call_that_github_drops(self):
+        """A read is tried again; a write isn't, since it may have been made. Either way it's no refusal."""
+        self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug())
+        self.env["FAKE_DROPS"] = os.path.join(os.path.dirname(self.db), "drops")
+
+        def dropping(n, *args, **kw):
+            with open(self.env["FAKE_DROPS"], "w") as f:
+                f.write(str(n))
+            return self.go("product_owner", *args, **kw)
+        self.assertEqual(dropping(2, "list", "--kind", "bug")[0], 0)
+        code, said = dropping(9, "list", "--kind", "bug")
+        self.assertEqual(code, 1)
+        self.assertTrue(said.startswith("relay tickets: GitHub didn't answer (") and "Look before" not in said, said)
+        module = tickets.connector(relay_config.Project(TRACKER, self.repo, "code"))
+        tool = module.connect(TRACKER["tracker"])
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(module, "time") as clock:
+            slept = clock.sleep
+            for seconds, tries in ((60, 2), (5, 0)):  # the guard gives a call five seconds, and has no time for another
+                tool.seconds = seconds
+                with open(self.env["FAKE_DROPS"], "w") as f:
+                    f.write("9")
+                slept.reset_mock()
+                self.assertRaises(tickets.Unreachable, tool.find)
+                self.assertEqual(slept.call_count, tries)
+            with open(self.env["FAKE_DROPS"], "w") as f:
+                f.write("1")
+            slept.reset_mock()
+            with self.assertRaises(tickets.Unreachable) as r:
+                tool.note("1", "x")
+            self.assertIn("the change may have been made", str(r.exception))
+            self.assertEqual(slept.call_count, 0)
 
     def test_show_says_what_a_draft_still_needs(self):
         self.go("product_owner", "create", "rd", "--title", "One", "--file", "-", text=ready_rd(**{"Open questions": None}))
@@ -1072,11 +1157,11 @@ class ReleaseTag(GuardCase):
 TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
-NOT_YET = {"feedback", "sprint", "weekly-report"}
+NOT_YET = {"feedback", "weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
-MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "agents/briefer.md", "agents/reviewer.md", *(
+MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py", "agents/briefer.md", "agents/reviewer.md", *(
     f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "modes", "conventions", "lanes", "twelve-factor",
-                                        "release-models", "release-steps", "notes", "init-steps", "context-check", "context-repo")), *sorted(
+                                        "release-models", "release-steps", "meetings", "notes", "init-steps", "context-check", "context-repo")), *sorted(
     os.path.relpath(os.path.join(d, f), ROOT) for d, _, files in os.walk(os.path.join(ROOT, "templates")) for f in files))
 
 

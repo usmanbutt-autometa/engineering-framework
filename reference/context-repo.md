@@ -171,7 +171,7 @@ The full rewrite, for when the focus changes (a sprint starts, priorities change
 | `/relay:implement`, `/relay:fix` | `ARCHITECTURE.md`, `ENVIRONMENTS.md` (is Staging hosted?), relevant decisions | a decision that spans repos; `ARCHITECTURE.md` when the change adds an app, a contract, a backing service, a kind of lasting state or a process type; `ENVIRONMENTS.md` for a new service's copies, and a "Config changes" row when a merge sets a var on Staging; `NOW.md` after a merge |
 | `/relay:tickets`, `/relay:verify` | `ARCHITECTURE.md` (apps, shared homes, contracts) | |
 | `relay:release` | `ENVIRONMENTS.md` (the Staging URL, where env vars are set, service copies, rollback steps, the "Logs" table), `ARCHITECTURE.md` ("until hosted" state, "Process types" for jobs a deploy would cut off, and which apps use the database, for the rollback check) | a "Config changes" row for each var it has set; a "One-off tasks" row for each one-off task run on a shared environment; after a rollback, a dated line under "Rolling back" and `NOW.md` |
-| `/relay:sprint` | | `NOW.md` focus when a sprint starts |
+| `/relay:sprint` | | nothing: a sprint is kept with the tickets |
 | `/relay:init` | the config and the templates | `relay_version`; on an upgrade, the template changes the project missed |
 | `/relay:context` | everything | setup, health checks (including `.claude/settings.json` against the template), `NOW.md` rewrites |
 

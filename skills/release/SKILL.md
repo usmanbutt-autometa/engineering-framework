@@ -53,7 +53,7 @@ A release cut earlier may not have finished (a session ended, or a step failed).
 2. **Apply any migrations Staging's database still lacks** ("Migrations on a hosted database"), from `origin/staging`'s newest commit.
 3. **Check Staging** ("Checking an environment", steps 1–4) for `origin/staging`'s newest commit. A missing var or "until hosted" state found here was missed at a merge: set the var and redeploy, or stop as "Checking an environment", step 2 says. A Staging that runs an older commit, or one that isn't on `origin/staging`, is redeployed from `staging` before anyone tests.
 
-**Then, on both models: the tickets.** Once Staging is deployed and configured, move the included tickets that are still at `in_review` to `staging`, where the mode says the move happens now: in `professional` mode, once they're also verified there; under `tags` with a hosted Staging, once the rc is deployed. Under `branches` in `mvp` mode they reached `staging` at the merge. Each move carries the steps to try and Staging's address (from `ENVIRONMENTS.md`), as merge-steps.md step 10 does: `move <ticket> staging --to product_owner --text "…"`. Report it; it follows from the release, so it needs no question of its own.
+**Then, on both models: the tickets.** Once Staging is deployed and configured, move the included tickets that are still at `in_review` to `staging`, where the mode says the move happens now: in `professional` mode, once they're also verified there; under `tags` with a hosted Staging, once the rc is deployed. Under `branches` in `mvp` mode they reached `staging` at the merge. Each move carries the steps to try and Staging's address (from `ENVIRONMENTS.md`), as merge-steps.md step 10 does: `move <ticket> staging --to product_owner --text "…"`. A chore goes to nobody: `move <chore> staging`, then check its "Done when" there and pass it yourself. Report it; it follows from the release, so it needs no question of its own.
 
 A bug found on Staging is fixed through `/relay:fix` into `<base>`, and the fix goes out in the next release. Never move or delete a release tag.
 
@@ -63,12 +63,12 @@ Everything merged since the last release goes out with it, whether anyone meant 
 - each one's PR and its branch, whose number is the ticket's: `gh pr list -R <owner/repo> --state merged --base <base> --limit 100 --json number,title,headRefName,mergeCommit`
 - each ticket's stage: `list --all`
 
-A commit with no ticket (a chore, a dependency) is named to the user, who says whether it's meant to go.
+A commit with no item (a small update nobody filed) is named to the user, who says whether it's meant to go.
 
 ## The release, approved by both
 Production takes only a release that the product owner and the engineering owner have both approved, exactly as it is. The guard refuses the production tag until then, a hotfix's too.
 1. **Pick the commit.** Under `tags`, the commit of the rc that was passed; with no hosted Staging, the newest commit of `<base>` whose work has all been passed, tagged as an rc first ("To Staging", steps 1 to 6), so it has a name. Under `branches`, the commit Staging ran when it was passed (its health report, or the deployment's commit).
-2. **Everything in it is passed.** Work out what's in it (above). Each ticket has to be at `ready_for_release`. If one isn't, say which, and what the choices are: the product owner tests it now (`/relay:test`), an earlier commit goes out without it, or the release waits. Never leave it out of the text and let it go out unsaid.
+2. **Everything in it is passed.** Work out what's in it (above). Each ticket has to be at `ready_for_release`. If one isn't, say which, and what the choices are: the product owner tests it now (`/relay:test`; a chore you check and pass yourself), an earlier commit goes out without it, or the release waits. Never leave it out of the text and let it go out unsaid.
 3. **Write it** from `${CLAUDE_PLUGIN_ROOT}/templates/release.md`, with its headings as they are:
    - the commit's full ID, and a line for each ticket by its number
    - what people will notice, in the product owner's words

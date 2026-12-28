@@ -2,7 +2,7 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't switch it on in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `implement`, `fix`, `test`, `report`, `release` and `status` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. `feedback`, `sprint` and `weekly-report` still work the way relay does, with Notion or Plane.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `sprint`, `implement`, `fix`, `test`, `report`, `release` and `status` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. `feedback` and `weekly-report` still work the way relay does, with Notion or Plane.
 
 ## relay
 
@@ -41,7 +41,7 @@ Both images are generated: after changing relay's flow, run `python3 docs/workfl
 
 ## Before you start
 
-- **The app that keeps the tickets,** signed in as yourself: for GitHub Issues, `gh` (`gh auth status`), which opens the PRs too. `feedback`, `sprint` and `weekly-report` still need the Notion MCP connected (`/mcp`).
+- **The app that keeps the tickets,** signed in as yourself: for GitHub Issues, `gh` (`gh auth status`), which opens the PRs too. `feedback` and `weekly-report` still need the Notion MCP connected (`/mcp`).
 - **`git`** 2.28 or newer (`/relay:context create` runs `git init -b main`) and **`python3`** 3.9 or newer (standard library only) for the hooks.
 - **Searching code:** Claude Code's own `rg` and `grep` are enough. A search that would print a real `.env` asks first, and from a context repo's root `grep` sees no code unless you name the folder (`rg` does).
 - **Optional:** `uv` and `npm` for the dependency checks; the Supabase CLI for a local database copy.
@@ -97,7 +97,7 @@ A product of several code repos gets a context repo as well: see "Several code r
 | `/relay:tad` | Technical design, with the engineering owner | Writes the TAD from the RD and the real code, asks Product only what's theirs, and sends it for approval; revises it when it's sent back or the RD changes |
 | `/relay:approve` | Approval, with the principal engineer | Reads what's waiting against its RD and the code, says what matters, and records the answer |
 | `/relay:tickets` | Decomposition, with the engineering owner | Makes the tickets from an approved TAD, each buildable on its own, and checks that every requirement has one |
-| `/relay:sprint` | Monday planning | Plan, start or close a sprint; carry unfinished work over |
+| `/relay:sprint` | Sprint planning, with the product owner | Before the team's meeting: what's left over, what can be planned, and what can't yet and why. After it: the meeting's transcript or a short summary in, the sprint out, saved with the tickets. Then how it's going, what changes in it, and what was finished |
 | `/relay:implement` | Build | Ticket → a coding plan you approve → its own lane (a worktree on a branch off the base branch) → code + tests → checks → review → PR → merge on your go, with the ticket moved along |
 | `/relay:fix` | Bugs | Reproduce → root cause and the fix you approve → failing regression test → fix → PR |
 | `/relay:test` | Testing, with the product owner | What's waiting, the product running or its address, the steps in plain words, then passed or sent back with what was seen |
@@ -416,7 +416,7 @@ reference/                   shared knowledge the skills read, split by topic so
   config.md                  .claude/relay.json, the project's settings: each field, with an example
   context-repo.md            the context repo of a product with several code repos: layout, making one, formats
 connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
-templates/rd.md, tad.md, ticket.md, bug.md, ui.md, spike.md, release.md  what each says; their headings are what one needs before it's handed on
+templates/rd.md, tad.md, ticket.md, bug.md, ui.md, chore.md, spike.md, release.md, sprint.md  what each says; their headings are what one needs before it's handed on
 templates/repo/              what setting up adds to a code repo: settings, notes, PR template
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
@@ -431,8 +431,9 @@ hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash;
                              and lane.py, which the skills run to add, claim, list and release lanes, to name
                              this session (lane.py name <name>), and for the room (room, stage, hold, who);
                              plans.py, whether a ticket's plan is approved, for the edit check and the guard;
-                             tickets.py, the ticket actions, whatever app keeps the tickets, and turns.py, whose turn each
-                             thing is (`waiting`, and what a session is told in the background when it opens)
+                             tickets.py, the ticket actions, whatever app keeps the tickets, turns.py, whose turn each
+                             thing is (`waiting`, and what a session is told in the background when it opens), and
+                             sprints.py, what can be planned and how far a sprint got (`sprint`)
 tests/test_guard.py          guard tests
 tests/test_session_start.py  session-start tests
 tests/test_lanes.py          lane.py tests
@@ -443,6 +444,7 @@ tests/test_stop.py           the turn-end note
 tests/test_sound.py          the sounds and banners when a session needs you, is done or stops on an error
 tests/test_tickets.py        the ticket actions and their connectors, and that no skill names an app
 tests/test_turns.py          whose turn it is, at every step from an idea to a release
+tests/test_sprints.py        what can be planned, what a sprint held and how far it got, and what still has to come
 tests/test_plans.py          no code before its plan, none from the product owner, and what a pull request shows
 tests/test_developer.py      a developer-role project: Plane read-only, its conventions, guardrails, a shared context repo
 tests/test_room.py           the project room: its log, delivery, mentions, holds and its hooks
