@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""The menus relay shows, as Claude Code's AskUserQuestion takes them: {"questions": […]}, up to four in one call, each with two
+to four options.
+
+They're here, and not in the skills, so that everybody is asked the same plain questions, and so that an app joins its menu by
+having a connector and nothing else (apps). `tickets.py role` prints the one for a person's role, and `tickets.py menu` the ones a
+project is set up with, each with what the answers mean for the project's settings.
+"""
+import json
+
+import acting
+
+LIMIT = 4  # questions in one call, and options in one question
+ROLE = "What's your role in this project? Pick more than one if you have several."
+DOES = {"product_owner": "You say what's needed, plan the sprints, and try finished work before it goes out",
+        "engineering_owner": "You design it, build it with Claude, and release it",
+        "principal_engineer": "You approve how things will be built"}
+NO_ROLE = "None of these"
+HOW_LONG, ONLY_HERE = "For how long?", "Only this session"
+# What a team chooses an app for: the folder its connectors are in, and where the choice goes in the settings. The last option of
+# each is for a team whose app isn't in the list.
+APPS = {"tickets": ("tracker", "Tickets", "Where should your team's tickets live?",
+                    ("Another app", "relay can't use it yet. Pick this to say which one you have")),
+        "chat": ("chat", "Chat", "Where does your team talk?",
+                 ("Nowhere yet", "relay sends no messages"))}
+# The rest of what a project is set up with: (heading, question, ((label, what it is, what it means for relay.json), …)).
+TEAM = (
+    ("Merging", "Who lets finished code in?", (
+        ("Whoever built it", "After a separate Claude has reviewed it. Good while the product is still being built", 'mode "mvp"'),
+        ("One person you name", "They read and merge every change. Good once people rely on the product",
+         'mode "professional", and people.dev_champ: ask who that is, and their account'))),
+    ("Releases", "How do new versions go out?", (
+        ("Straight from main", "Finished work goes into main, and a release gives it a version number. The simplest",
+         'repo.release_model "tags"'),
+        ("Through a staging branch", "Finished work goes into staging, and from there into main",
+         'repo.release_model "branches"'))),
+    ("Online", "Can people reach the product yet?", (
+        ("Not yet", "It only runs on your own computers", "no environments in the notes"),
+        ("Only for testing", "There's an address where the team tries it", "ask for its address, for the notes"),
+        ("Yes, people use it", "It's live, and relay will ask you before anything touches it",
+         "ask for its address, for the notes, and what identifies it, for production.identifiers"))),
+)
+
+
+def ask(question, heading, options, several=False):
+    return {"question": question, "header": heading, "multiSelect": several,
+            "options": [{"label": label, "description": about} for label, about in options]}
+
+
+def role(change=False):
+    """The menu for whom the user acts for; with change, when it's known already, also for how long."""
+    asks = [ask(ROLE, "Your role", [(acting.ROLES[r], DOES[r]) for r in acting.ROLES]
+                + [(NO_ROLE, "You can still look around, ask, and report what's broken")], several=True)]
+    if change:
+        asks.append(ask(HOW_LONG, "How long", (("From now on", "Each time you open this project"),
+                                               (ONLY_HERE, "Everywhere else your role stays as it was"))))
+    return {"questions": asks}
+
+
+def setup(found):
+    """(the calls that ask what a project is set up with, what each answer means for its settings). found: the apps that have a
+    connector, {what for: [(kind, name, what it is, {setting it needs: what that is})]}."""
+    asks, means = [], []
+    for use, (key, heading, question, other) in APPS.items():
+        apps = found.get(use) or []
+        if apps:
+            more = [name for _, name, _, _ in apps[LIMIT - 1:]]  # there's room for three, and the last one names the rest
+            last = (other[0], f"{', '.join(more)}, or one relay can't use yet. Pick this to say which") if more else other
+            asks.append(ask(question, heading, [(name, about) for _, name, about, _ in apps[:LIMIT - 1]] + [last]))
+        for kind, name, _, needs in apps:
+            means.append(f'{name}: {key}.kind "{kind}"' + "".join(f"; {key}.{k}, {what}" for k, what in needs.items()))
+    for heading, question, options in TEAM:
+        asks.append(ask(question, heading, [(label, about) for label, about, _ in options]))
+        means += [f"{label}: {mean}" for label, _, mean in options]
+    return [{"questions": asks[i:i + LIMIT]} for i in range(0, len(asks), LIMIT)], means
+
+
+def text(menu):
+    return json.dumps(menu, ensure_ascii=False)

@@ -55,6 +55,7 @@ def git(cwd, *args, strict=False, raw=False, limit=None):
 
 
 in_subagent = False  # this hook run's tool call is a subagent's (hook_cwd notes it): no room lines for it
+hook_session = None  # the session a hook runs for, by its payload (hook_cwd notes it, or the hook itself)
 
 
 def hook_cwd(data):
@@ -63,8 +64,9 @@ def hook_cwd(data):
     subagent's (the payload has agent_id; the main conversation's has none) in in_subagent, which every hook that calls
     wiring_output calls this first for: a subagent's tool calls neither read nor move the session's place in the
     project room."""
-    global in_subagent
+    global in_subagent, hook_session
     in_subagent = isinstance(data, dict) and bool(data.get("agent_id"))
+    hook_session = data.get("session_id") if isinstance(data, dict) and isinstance(data.get("session_id"), str) else None
     cwd = data.get("cwd") if isinstance(data, dict) else None
     if not isinstance(cwd, str) or not cwd:
         try:
@@ -185,18 +187,6 @@ class Project:
             if _convention_ok(key, value):
                 return tuple(value) if isinstance(value, list) else value
         return CONVENTION_DEFAULTS[key]
-
-
-def session_roles(environ=os.environ):
-    """(the session's roles, the names in RELAY_ROLE that aren't roles)."""
-    names = [re.sub(r"[\s-]+", "_", r.strip().lower()) for r in environ.get("RELAY_ROLE", "").split(",")]
-    names = list(dict.fromkeys(r for r in names if r))
-    return [r for r in names if r in SESSION_ROLES], [r for r in names if r not in SESSION_ROLES]
-
-
-def product_only(environ=os.environ):
-    """Whether this session acts for the product owner and nobody else: they read the code, and never change it."""
-    return session_roles(environ)[0] == ["product_owner"]
 
 
 def _read(root):
@@ -339,10 +329,6 @@ OWN_DIR = ".relay"  # a shared context repo's own folder for relay's notes (NOW.
 TRACKERS = ("notion", "plane", "github")
 TRACKER_NAMES = {"notion": "Notion", "plane": "Plane", "github": "GitHub Issues"}
 ITEM_IDS = {"github": re.compile(r"\d+")}  # the ones tickets.py has a connector for, and what an item's id looks like there
-# Who a session acts for, set when it's started: RELAY_ROLE, one or more of these with commas (tickets.md).
-SESSION_ROLES = {"product_owner": "Product owner", "engineering_owner": "Engineering owner",
-                 "principal_engineer": "Principal engineer"}
-ENGINEERING = ("engineering_owner", "principal_engineer")  # the roles with the authority to merge
 TRACKER_WRITES = ("none", "create", "all")  # what Claude may change in the tracker (tracker.writes)
 TEXT_DIRS = ("ltr", "rtl")
 ENGINES = ("chromium", "webkit")

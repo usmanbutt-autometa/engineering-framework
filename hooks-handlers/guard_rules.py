@@ -132,6 +132,7 @@ import shutil  # noqa: E402
 import subprocess  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import acting  # noqa: E402
 import plans  # noqa: E402
 import relay_config  # noqa: E402
 import secret_scan  # noqa: E402
@@ -1074,6 +1075,7 @@ class Session:
         self.write_asks = 0
         self.write_checks = 0
         self.identity = None  # how an earlier step changed the session ID lane.py reads (note_session_change)
+        self.acting = None  # how one took away the role Claude Code was started with, which tickets.py reads
 
     @property
     def ask(self):
@@ -2347,7 +2349,7 @@ def team_merge_block(keeper):
 ISSUE_READS = {"list", "view", "status", "develop"}
 ISSUE_MUTATION_RE = re.compile(r"\b(?:create|update|close|reopen|delete|transfer)Issue\b|\b(?:add|remove)SubIssue\b|"
                                r"\baddComment\b|\baddLabelsToLabelable\b|\bremoveLabelsFromLabelable\b")
-ROLE_ENV = "RELAY_ROLE"
+ROLE_ENV = acting.ENV
 
 
 def check_issue_write(args, session):
@@ -2396,7 +2398,7 @@ STARTUP_RE = re.compile(r"(?:^|/)\.(?:zshrc|zshenv|zprofile|zlogin|bashrc|bash_p
 
 
 def check_role(words, at, outputs, texts, session):
-    """A session's role is the user's to set, when they start it: a command that set it could approve as anyone. words
+    """A session's role is the user's to say (check_role_pick): a command that set RELAY_ROLE could approve as anyone. words
     are one step's, at its program's place among them (None: only assignments), outputs the files it writes and texts
     what it's fed. Setting it for a command, for the shell, for another Claude Code or for every shell counts."""
     sets = [w for w in (words if at is None else words[:at]) if ASSIGNMENT_RE.match(w)]
@@ -2409,8 +2411,9 @@ def check_role(words, at, outputs, texts, session):
         sets += words[at + 1:]
     if any(re.match(ROLE_ENV + r"\+?=", w) for w in sets) and \
             session.project(session.cwd if session.cwd != UNKNOWN else session.start) is not None:
-        raise Block(f"a command can't set {ROLE_ENV}: a session's role is set by the user when they start Claude Code, so "
-                    "that an approval is really that role's. If this needs another role, leave it to them.")
+        raise Block(f"a command can't set {ROLE_ENV}: whom the user acts for is theirs to say, so that an approval is really that "
+                    "role's. When they say they have another role, keep that with `tickets.py role` (relay:role); if this needs "
+                    "a role they don't have, leave it to whoever has it.")
 
 
 CLAUDE_SETTINGS_RE = re.compile(r"(?:^|[\s\"'/=(])\.claude/settings(?:\.local)?\.json\b")
@@ -2427,13 +2430,17 @@ def check_settings_write(path, session):
                 "as it is.")
 
 
-def check_role_script(code, session):
-    """A script that writes files and whose code names the role and Claude Code's settings, however it names them:
-    check_writes sees only a path that's written out."""
-    if ROLE_ENV in code and ".claude" in code and re.search(r"settings(?:\.local)?\.json", code) and \
+def check_role_script(code, writes, session):
+    """A script that writes files and whose code names the role and Claude Code's settings, or where relay keeps the role the
+    user picked, however it names them: check_writes sees only a path that's written out. Or one that has relay's own acting.py
+    keep it, or runs `tickets.py role`, where the guard doesn't see whose word that is."""
+    settings = ROLE_ENV in code and ".claude" in code and re.search(r"settings(?:\.local)?\.json", code)
+    keeps = re.search(r"\b(?:import\b[^\n;]*\bacting|from\s+acting\s+import)\b[\s\S]*\b(?:keep|settle|_change)\s*\(", code) or \
+        re.search(r"\btickets\b", code) and re.search(r"\brole\b", code) and re.search("|".join(acting.ROLES), code)
+    if (writes and (settings or acting.FILE in code) or keeps) and \
             session.project(session.cwd if session.cwd != UNKNOWN else session.start) is not None:
-        raise Block(f"a session's role ({ROLE_ENV}) is set by the user, never by Claude, so that an approval is really that "
-                    "role's. Give them the command to run themselves (/relay:init, \"This machine\").")
+        raise Block("a session's role is set by the user, never by Claude, so that an approval is really that role's. When they "
+                    "say they have another role, keep that with `tickets.py role` (relay:role).")
 
 
 def check_team_pr(args, repo):
@@ -3970,7 +3977,7 @@ def check_writes(words, session, base=None, follow=True, removals=(), script=Non
                 if CLAUDE_SETTINGS_RE.search(path) and named not in removals:
                     check_settings_write(path, session)
                 if plans.kept(path):
-                    raise Block(plans.KEPT)
+                    raise Block(plans.kept(path))
                 targets.append((path, named))
     if len(targets) > 2 and session_id and not session.deny:
         batch_git([(p, follow and n not in removals) for p, n in targets[:WRITE_CHECKS - session.write_checks]])
@@ -5038,10 +5045,10 @@ def check_script_writes(program, args, session, inputs):
         return
     language, args = found
     code, from_file = script_code(language, args, session, inputs)
-    if not code or not writes_files(code):
-        return
-    check_role_script(code, session)
-    if not session_id:
+    writes = bool(code) and writes_files(code)
+    if code:
+        check_role_script(code, writes, session)
+    if not writes or not session_id:
         return
     if session.cwd != UNKNOWN and keep_out(session, session.cwd, script=True):
         return
@@ -5392,6 +5399,67 @@ def check_hidden_approval(command, session):
     if plans.applies(project):
         for action, id in HIDDEN_APPROVAL_RE.findall(command):
             ask_approval(action, id, "\n".join(session.bodies) if action == "start" else None, "in the command", project, session)
+    if project is not None and HIDDEN_ROLE_RE.search(command):
+        ask_role(None, session)
+
+
+HIDDEN_ROLE_RE = re.compile(rf"\brole\s+[\"']?(?:{'|'.join([r.split('_')[0] for r in acting.ROLES] + ['none'])})", re.I)
+
+
+def check_role_pick(words, at, program, args, session):
+    """tickets.py acts for whom the user said they act for in this session, which it finds by the ID and the RELAY_ROLE that
+    Claude Code gives it: a command that changes either would act as somebody else, so it's refused. And `tickets.py role
+    <roles>` keeps another role: it goes through right after the user picked or said just that (plans.said_role), and
+    otherwise asks them."""
+    call = lane_py_call(program, named_script(args, session), "tickets.py")
+    if not call or session.project(session.cwd if session.cwd != UNKNOWN else session.start) is None:
+        return
+    how = identity_change(words[:at] + call[0], session, (relay_config.SESSION_ENV, ROLE_ENV)) or session.acting
+    if how:
+        session.deny = (f"This runs tickets.py with {how}, so it wouldn't act for whom the user acts for in this session. Run it "
+                        "as Claude Code gives it.")
+        return
+    action, *given = [w for word in call[1] if word != "--" for w in expand_word(word, session)] or [""]
+    given = [w for w in given if not w.startswith("-")]
+    names = acting.parse(",".join(given))
+    if any(re.search(r"[^\w ,-]", w) for w in given) if action == "role" else "$" in action and set(names) & set(acting.ROLES):
+        ask_role(None, session)  # what the shell makes of a variable, or of {a,b}, isn't seen here
+    elif action == "role" and (names == ["none"] or names and all(n in acting.ROLES for n in names)):
+        ask_role([n for n in names if n in acting.ROLES], session, "--here" in call[1])
+
+
+def ask_role(mine, session, here=False):
+    """Ask the user whether these roles are theirs ([]: none is; None: a command that can't be read), unless they've just said so.
+    Where they said for how long, a command that keeps it for longer, or not for good, is refused: Claude knows better. In a
+    session nobody sits at there's nobody to say it, or to ask."""
+    if not acting.attended():
+        raise Block("nobody sits at this session, so nobody can say whom they act for: its role is the one the user picked in this "
+                    f"project before, or the one it was started with ({ROLE_ENV}).")
+    now = acting.roles(session.project(session.cwd if session.cwd != UNKNOWN else session.start))
+    said = plans.said_role(transcript, now)
+    if mine is not None and said and set(said[0]) == set(mine):
+        if said[1] is not None and said[1] != here:
+            raise Block("they said it's " + ("for this session alone, so add --here." if said[1] else "for good, so leave --here out."))
+        return
+    if mine is None:
+        session.ask = "This sets your role in this project, and relay can't read which one. Go ahead only if you asked for that."
+    else:
+        kept = f"the {acting.said(mine)} in this project" if mine else "none of the roles here"
+        why = f"you said {acting.said(said[0]) or 'none of them'}" if said else "the last thing you said isn't just that"
+        session.ask = (f"Are you {kept}{', for this session' if here else ''}? relay asks because {why}. Whatever you approve here is "
+                       "recorded as that role's.")
+    session.context = ("Only the user says whom they act for. If they say no, nothing has changed: show them the menu that "
+                       "`tickets.py role` prints, and keep what they pick.")
+
+
+ROLE_READERS = {"cat", "head", "tail", "less", "more", "ls", "stat", "file", "wc", "jq", "grep", "egrep", "rg", "diff", "cmp", "echo", "printf",
+                "test", "[", "find", "git"}  # what may name the file roles are kept in: anything else may write it, as sponge does
+
+
+def check_role_file(program, args, session):
+    if program not in ROLE_READERS and not PYTHON_RE.match(program) and any(os.path.basename(a) == acting.FILE for a in args) and \
+            session.project(session.cwd if session.cwd != UNKNOWN else session.start) is not None:
+        raise Block(acting.KEPT)
 
 
 def check_lane_add(program, args, session):
@@ -5776,11 +5844,10 @@ TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the r
 
 def check_merge_role(repo):
     """The merge is where a change gets its authority, so it takes an engineering role, where the project has roles."""
-    mine = relay_config.session_roles()[0]
-    if plans.applies(repo.project) and not set(mine) & set(relay_config.ENGINEERING):
-        who = " and ".join(relay_config.SESSION_ROLES[r] for r in mine) or "none"
-        raise Block(f"Merging takes the engineering owner's authority. This session's role: {who}. The user sets a role when "
-                    "they start Claude Code; leave this merge to them until then.")
+    mine = acting.roles(repo.project)
+    if plans.applies(repo.project) and not set(mine) & set(acting.ENGINEERING):
+        raise Block(f"Merging takes the engineering owner's authority. This session's role: {acting.said(mine) or 'none'}. Leave this "
+                    "merge to them; if that's the user, they say so (relay:role).")
 
 
 def own_change(ref, repo):
@@ -10156,19 +10223,21 @@ def own_session_id(value, session):
 def note_session_change(program, args, session):
     """An earlier step of the command that changes the session ID lane.py reads (relay_config.SESSION_ENV): unset
     it, export -n it, or give it an ID that isn't this session's own. Noted in session.identity, as a refusal says it,
-    for check_room_identity."""
+    for check_room_identity. One that takes away the role Claude Code was started with is noted in session.acting."""
     name = relay_config.SESSION_ENV
+    if program in ("unset", "export") and ROLE_ENV in args and (program == "unset" or "-n" in args):
+        session.acting = f"`{program} {' '.join(args)}` earlier in the command"
     if program in ("unset", "export") and name in args and (program == "unset" or "-n" in args):
         session.identity = f"`{program} {' '.join(args)}` earlier in the command"
     elif name in session.vars and not own_session_id(session.vars[name], session):
         session.identity = f"`{name}=…` earlier in the command"
 
 
-def identity_change(prefix, session):
+def identity_change(prefix, session, names=(relay_config.SESSION_ENV,)):
     """How the words before a program (its wrappers, their options and its assignments) or an earlier step of the
-    command (session.identity) change the session ID a lane.py call reads, as a refusal says it; None when nothing
-    does. env -i and exec -c run it with an empty environment, env -u takes the ID away, sudo drops the environment
-    (sudo -E keeps it), and an assignment can name another session."""
+    command (session.identity) change the session ID a lane.py call reads, or whatever else is in names, as a refusal says
+    it; None when nothing does. env -i and exec -c run it with an empty environment, env -u takes the ID away, sudo drops the
+    environment (sudo -E keeps it), and an assignment can name another session."""
     name = relay_config.SESSION_ENV
     if session.identity:
         return session.identity
@@ -10193,16 +10262,16 @@ def identity_change(prefix, session):
             return f"`env {w}`, which runs it with an empty environment"
         if w.startswith("--unset"):
             value = w.partition("=")[2] if "=" in w else prefix[i + 1] if i + 1 < len(prefix) else ""
-            if value == name:
-                return f"`env --unset {name}`"
+            if value in names:
+                return f"`env --unset {value}`"
         elif not w.startswith("--"):
             for k, letter in enumerate(w[1:]):
                 if letter == "i":
                     return f"`env {w}`, which runs it with an empty environment"
                 if letter in "uCPS":  # an option that takes a value: the rest of the word, or the next one
                     value = w[k + 2:] or (prefix[i + 1] if i + 1 < len(prefix) else "")
-                    if letter == "u" and value == name:
-                        return f"`env -u {name}`"
+                    if letter == "u" and value in names:
+                        return f"`env -u {value}`"
                     break
     return None
 
@@ -10659,7 +10728,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
     if outer is not None:
         session.guessed = outer.guessed or outer.step_guess
         session.made, session.copies, session.pulled = outer.made | outer.making, dict(outer.copies), set(outer.pulled)
-        session.identity = outer.identity
+        session.identity, session.acting = outer.identity, outer.acting
     for m in PRINTER_FIND_RE.finditer(text):
         try:
             hits = find_matches(shell_split(m.group(1)), cwd)
@@ -10771,7 +10840,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
         if program == "set":
             note_set(args, session)
         if program in ("unset", "export", "declare", "typeset", "readonly") and \
-                any(relay_config.SESSION_ENV in a for a in args):
+                any(name in a for a in args for name in (relay_config.SESSION_ENV, ROLE_ENV)):
             note_session_change(program, args, session)
 
         if program == "git":
@@ -10895,6 +10964,8 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
             check_lane_add(program, args, session)
             check_take_over(program, args, session)
             check_approval(program, args, session, inputs)
+            check_role_pick(words, at, program, args, session)
+            check_role_file(program, args, session)
             check_room_identity(words, at, program, args, session)
             for a in args[:NAMED_MAX]:  # a path a command names: a lane of this session's it works in
                 if "/" in a and not a.startswith("-") and "$" not in a and "://" not in a and session.cwd != UNKNOWN:

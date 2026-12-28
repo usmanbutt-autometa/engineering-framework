@@ -13,6 +13,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import acting  # noqa: E402
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 from tickets import BUILDABLE, KINDS, MARK_RE, PLAN, ROLES, STAGES, WORK, WRITERS, Refused  # noqa: E402
@@ -443,9 +444,12 @@ def hook():
     """The background SessionStart hook. Whatever goes wrong, it says nothing: a session opens as well without it."""
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
-        roles, folder = relay_config.session_roles()[0], os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
-        project = relay_config.find_project(folder) if roles and data.get("source") != "compact" else None
-        if project is None:
+        relay_config.hook_session = data.get("session_id")
+        folder = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
+        project = relay_config.find_project(folder) if data.get("source") != "compact" else None
+        acting.settle(project, relay_config.hook_session, data.get("source"))  # session_start.py does too: whichever comes first
+        roles = acting.roles(project)
+        if project is None or not roles:
             return
         tool = tickets.connector(project).connect(project.cfg.get("tracker") or {})
         text = opening(Board(tool), roles, datetime.date.today().isoformat())

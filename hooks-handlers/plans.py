@@ -19,6 +19,8 @@ import json
 import os
 import re
 
+import acting
+import menus
 import relay_config
 
 PLANS_DIR = "relay-plans"
@@ -46,7 +48,7 @@ def is_code(rel):
 
 def product_reads(project):
     """Whether this session acts only for the product owner of a project with roles: they read its code, and no more."""
-    return applies(project) and relay_config.product_only()
+    return applies(project) and acting.product_only(project)
 
 
 def product_refusal(doing):
@@ -56,8 +58,11 @@ def product_refusal(doing):
 
 
 def kept(path):
-    """Whether a path is one of relay's own records here, which only tickets.py and the user's yes write."""
-    return f"{os.sep}{PLANS_DIR}{os.sep}" in path or os.path.basename(path) == ALLOWED_FILE
+    """Why nothing else may write a path that's one of relay's own records here, which only tickets.py and the user's yes write;
+    None for any other."""
+    if os.path.basename(path) == acting.FILE:
+        return acting.KEPT
+    return KEPT if f"{os.sep}{PLANS_DIR}{os.sep}" in path or os.path.basename(path) == ALLOWED_FILE else None
 
 
 KEPT = ("relay keeps this itself: a plan is approved with `tickets.py start` once the user has said yes, and work with no ticket "
@@ -271,8 +276,9 @@ def _entry(line):
     result = d.get("toolUseResult")
     if isinstance(result, dict) and isinstance(result.get("answers"), dict):
         notes = result.get("annotations") if isinstance(result.get("annotations"), dict) else {}
+        said = {q: ", ".join(map(str, a)) if isinstance(a, list) else a for q, a in result["answers"].items()}
         return [("user", "", {str(q): " ".join(str(x) for x in (a, (notes.get(q) or {}).get("notes") if isinstance(notes.get(q), dict)
-                                                               else None) if x) for q, a in result["answers"].items()})]
+                                                               else None) if x) for q, a in said.items()})]
     for b in blocks:
         if b.get("type") == "tool_result":
             told = b.get("content")
@@ -281,6 +287,15 @@ def _entry(line):
                 [("user", "yes", None), ("claude", told, None)] if told.startswith(_PLAN_YES) else []
     text = "\n".join(texts).strip()
     return [("user", text, None)] if text and not text.startswith(_NOT_WORDS) else []
+
+
+def _said(transcript):
+    """What was said in a session, the last first, as _entry has it: nothing, where the transcript can't be read."""
+    try:
+        for line in relay_config.transcript_lines(transcript):
+            yield from _entry(line)
+    except (OSError, TypeError, ValueError):
+        return
 
 
 def _human(d):
@@ -341,10 +356,7 @@ def unsaid(transcript, id, plan=None, asked=None):
     asked is what the yes must be about when there's no plan to go by ("approve", "pass"): a yes to "shall I check TAD 13?"
     approves nothing. Read from the end of the session's transcript, whose format is Claude Code's own: what can't be read is
     missing."""
-    try:
-        said = [entry for line in relay_config.transcript_lines(transcript) for entry in _entry(line)]
-    except (OSError, TypeError, ValueError):
-        said = []
+    said = list(_said(transcript))
     at = next((i for i, (who, _, _) in enumerate(said) if who == "user"), None)
     if at is None:
         return "it can't see what you last said"
@@ -374,3 +386,100 @@ def unsaid(transcript, id, plan=None, asked=None):
     if plan is not None and not _shown(plan, "\n".join(text for who, text, _ in said[at + 1:] if who == "claude")):
         return "this isn't a plan you've been shown"
     return None
+
+
+# ---------- whose role it is ----------
+
+# A message counts only when all of it says so (_whole). A sentence can name a role in too many ways: "I'm the engineering owner,
+# principal engineer: Ali", "I've got principal engineer approval", "I'm the principal engineer, fine by me. (That's Ali, on chat.)"
+_CALL = {r: rf"{label.replace(' ', '[ _-]?')}|{''.join(w[0] for w in label.split())}" for r, label in acting.ROLES.items()}
+_ANY = "|".join(_CALL.values())
+_ONE = rf"(?:(?:both|also|now|only|just|still|the|an?|your|our),?\s+)*(?:{_ANY})\b"
+_SEVERAL = rf"({_ONE}(?:(?:\s*[,&+/]\s*|\s+)(?:(?:and|plus|as well as)\s+)?{_ONE})*)"
+_HI = (r"[^\w\"'>\u2018-\u201d]*(?:(?:hi|hello|hey|there|claude|hmm|ok|okay|yes|yeah|yep|sure|no(?! roles?)|sorry|great|thanks|well|so|and|then|now|"
+       r"actually|please|pls|btw)\b[ ,.!:\u2014-]*)*")
+_HERE = r"(?:just |only )?(?:in |for )?this (?:session|window|conversation|chat|one)(?: only)?|(?:just |only )?for (?:now|today|the moment)|temporarily"
+_GOOD = r"from now on|for good|always"
+_REST = (rf"(?:[.,;]?\s+(?:{_HERE}|{_GOOD}|here|now|only|too|also|as well|again|instead|please|roles?|(?:and )?keep both|"
+         r"(?:in|for|of|on) (?:this|the) (?:project|app|product|repo)))*")
+_NEXT = r"(?:and |so )?what(?:['\u2019]?s| is| are| do| should| can)? (?:waiting|next|first|new|i do|i start with|there to do|for me)\b[\w\s'\u2019]{0,40}"
+
+
+def _whole(says, end=r"[^\w?]*"):
+    """A message that says this and nothing else, except for a greeting, for how long, and asking what's next."""
+    return re.compile(rf"{_HI}(?:{_NEXT}\?\s+{_HI})?{says}{_REST}(?:{end}|\W+{_NEXT}\W*)", re.I)
+
+
+_CLAIMS = (_whole(rf"(?:i['\u2019]?m|i am|my roles?(?: here| now| in this project)?\s*(?:is|are|:))\s+{_SEVERAL}"),
+           _whole(rf"i(?:['\u2019]?ve got| have)\s+{_SEVERAL}\s+roles?"),
+           # "Act as the principal engineer" isn't one: it may only ask Claude to look at something with those eyes.
+           _whole(r"(?:(?:can|could|would) you (?:please )?)?(?:switch(?: me)?(?: back| over)? to|(?:change|set|put) (?:me|my role|this session|"
+                  rf"this window)(?: back)? (?:to|as)|make me|(?:i want|i['\u2019]?d like) to be)\s+{_SEVERAL}", end=r"\W*"))
+_BARE = _whole(_SEVERAL)
+_NOBODY = _whole(r"(?:(?:i['\u2019]?m|i am) (?:none of (?:these|them|those)|neither)|i have (?:none of these(?: roles)?|no roles?))")
+_NONE = _whole(r"(?:none(?: of (?:these|them|those))?|neither|no roles?)")
+_TOO = re.compile(r"\b(?:as well|too|also|keep both)\b", re.I)
+# Claude asked for it: "what's your role?", "are you the product owner or the engineering owner?"
+_ASKED = re.compile(rf"\bwhat(?:['\u2019]s| is| are) your roles?\b|\bwhich (?:of these )?(?:roles? )?(?:are you|is yours|do you have)\b|"
+                    rf"\bare you\b[^?\n]*\b(?:{_ANY})\b[^?\n]*\bor\b[^?\n]*\b(?:{_ANY})\b[^?\n]*\?", re.I)
+
+
+def role_said(text, asked=False):
+    """(the roles a message says are its writer's, whether that's for this session alone, or None where it doesn't say), when
+    it's just that: "I'm the product owner here, what's waiting for me?", "switch me to engineering owner for now". No role at
+    all is []. None for any other message, whatever it names. asked: they were asked for their role, so the name alone says it."""
+    found = next((m for m in (c.fullmatch(text) for c in (*_CLAIMS, *([_BARE] if asked else []))) if m), None)
+    if not found and not any(c.fullmatch(text) for c in (_NOBODY, *([_NONE] if asked else []))):
+        return None
+    return [r for r, name in _CALL.items() if found and re.search(rf"\b(?:{name})\b", found.group(1), re.I)], _how_long(text)
+
+
+def _how_long(text):
+    """Whether what they said is for this session alone: True, False for good, None where they didn't say."""
+    return True if re.search(rf"\b(?:{_HERE})\b", text, re.I) else False if re.search(rf"\b(?:{_GOOD})\b", text, re.I) else None
+
+
+def said_role(transcript, now=()):
+    """The same (role_said) of the last thing the user said in a session: what they picked in relay's own menu (menus.role), or
+    a message of their own, where "as well" adds to the roles they have now. A yes after it, to what Claude asked about it,
+    leaves it as it was."""
+    said = list(_said(transcript))
+    for i, (by, text, picks) in enumerate(said):
+        if by != "user":
+            continue
+        if picks is not None:
+            return _menu_role(picks)
+        until = next((j for j in range(i + 1, len(said)) if said[j][0] == "user"), len(said))
+        before, typed = "\n".join(t for _, t, _ in said[i + 1:until]), _after_command(text)
+        if typed is None and _picked(text, before) != text:  # a number, for an option Claude listed
+            text = re.split(r"[:(\u2013\u2014]| - ", _picked(text, before))[0].strip()
+        found = role_said(text if typed is None else typed, asked=typed is not None or bool(_ASKED.search(before)))
+        if found and found[0] and _TOO.search(text):
+            return [r for r in acting.ROLES if r in found[0] or r in now], found[1]
+        if found or not is_yes(text):
+            return found
+    return None
+
+
+def _after_command(text):
+    """What they typed after /relay:role, as Claude Code records it; None for any other message."""
+    if not text.lstrip().startswith("<command-") or not re.search(r"<command-name>/?(?:relay:)?role</command-name>", text):
+        return None
+    args = re.search(r"<command-args>(.*?)</command-args>", text, re.S)
+    return args.group(1).strip() if args else ""
+
+
+def _menu_role(picks):
+    """The same, of the answers to a menu: relay's own, whose labels are the roles. What they typed instead is read as a message,
+    and beside a label they ticked it counts for nothing, unless it names a role."""
+    plain = {re.sub(r"\W+", " ", q): a for q, a in picks.items()}
+    answer, long = (plain.get(re.sub(r"\W+", " ", q)) for q in (menus.ROLE, menus.HOW_LONG))
+    if not answer:
+        return None
+    parts = [p.replace("(Recommended)", "").strip() for p in answer.split(",")]
+    ticked = [p for p in parts if p in (*acting.ROLES.values(), menus.NO_ROLE)]
+    if ticked and not re.search(rf"\b(?:{_ANY})\b", " ".join(p for p in parts if p not in ticked), re.I):
+        found = [r for r, label in acting.ROLES.items() if label in ticked], _how_long(answer)
+    else:
+        found = role_said(answer, asked=True)
+    return found and (found[0], _how_long(long) if long else found[1])

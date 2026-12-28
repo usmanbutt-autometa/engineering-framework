@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up a project for the whole team, as the engineering owner. Reads the repo, asks only what it can't see (how strict to be, where tickets live, where it runs), and puts the settings, the first shared notes and the ticket app's setup in place through one PR, so that everyone who pulls has them. Later it changes a setting, or gets a teammate's own machine ready. Use when the user says "set up relay", "set up this project", "I've just cloned this", "keep my role", "switch to professional mode" or "we have staging now", or when another relay skill finds no .claude/relay.json.
+description: Set up a project for the whole team, as the engineering owner. Reads the repo, asks only what it can't see in a few menus (where the tickets live, who merges, how versions go out, where it runs), and puts the settings, the first shared notes and the ticket app's setup in place through one PR, so that everyone who pulls has them. Later it changes a setting, or gets a teammate's own machine ready. Use when the user says "set up relay", "set up this project", "I've just cloned this", "switch to professional mode" or "we have staging now", or when another relay skill finds no .claude/relay.json.
 argument-hint: "[this machine, or what to change]"
 ---
 
@@ -10,7 +10,7 @@ What this sets up is the team's, not yours: the settings and the notes go into t
 
 ## 0. Where does it stand?
 `git fetch origin`. The **base branch** is the one work merges into: `staging` in a repo that works through one, else GitHub's default branch. The settings are looked for there: `git show origin/<base>:.claude/relay.json`.
-- **They're there:** the project is set up. This checkout belongs on that branch and up to date: `git switch <base>` if it isn't, then `git pull --ff-only`. First look for a copy here that git ignores (`git check-ignore .claude/relay.json`), one person's from before: the pull replaces it without a word, so read it, say what's different in it, and take its line out of `.git/info/exclude`. For "I've just cloned this" or a role to keep, go to step 6; for a change, step 7; otherwise say in three lines how it's set up, and ask which.
+- **They're there:** the project is set up. This checkout belongs on that branch and up to date: `git switch <base>` if it isn't, then `git pull --ff-only`. First look for a copy here that git ignores (`git check-ignore .claude/relay.json`), one person's from before: the pull replaces it without a word, so read it, say what's different in it, and take its line out of `.git/info/exclude`. For "I've just cloned this", go to step 6; for a change, step 7; otherwise say in three lines how it's set up, and ask which.
 - **Only on this machine:** the file is here, and not on GitHub.
   - With `role` `developer`, or a `tracker` that has no connector, it's one person's on purpose (config.md, "Projects without a connector"): it stays where it is, and is changed there with no PR. Say so and stop, unless they want the whole team on it, with the tickets in an app that has a connector.
   - Otherwise it's from before the team shared it, and its values are the answers in steps 1 and 2. While it's here it decides for every lane, so in step 3 it moves into the lane, as what the new one is written from, and its line goes out of `.git/info/exclude`.
@@ -23,11 +23,10 @@ What this sets up is the team's, not yours: the settings and the notes go into t
 Read `${CLAUDE_PLUGIN_ROOT}/reference/init-steps.md` with the Read tool, and go through it: branches, apps, ports, checks, how it's shipped, and the gaps. Then `${CLAUDE_PLUGIN_ROOT}/reference/config.md`, for the shape of what you'll write. Run each check once, so that what goes into `checks` is known to work.
 
 ## 2. Ask what only they know
-All at once, as menus (AskUserQuestion, up to four questions; in text, numbered, if it isn't available), each with the answer you'd pick first and why. Leave out what the repo already answers, and say what you took from it.
-- **How strict:** `mvp`, where the engineering owner merges their own PR after an independent review by a subagent, or `professional`, where a named person approves and merges every PR (`${CLAUDE_PLUGIN_ROOT}/reference/modes.md`, "The mode table"). `mvp` for a product still being built. For `professional`, who that person is.
-- **Where tickets live:** the apps relay has a connector for (`ls "${CLAUDE_PLUGIN_ROOT}/connectors/tickets/"`). With one, say so instead of asking. Then where in it: for a repo's issues, this repo unless they say another. Everyone who writes, tests or approves needs their own account there, with the right to change tickets but not code where that can be told apart: only what those people write counts as an approval.
-- **How it ships,** when the branches don't show it: from `main` with release tags (`tags`, for a new repo), or through a `staging` branch (`branches`).
-- **Where it runs:** nowhere yet, or its staging and production, with their addresses. Ask once, and it's remembered in the notes. When there's a production: what identifies it (its database's project, its API's host), so that relay asks before anything reaches it.
+`python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" menu` prints the questions as menus, with what each answer means for the settings. Show them with AskUserQuestion, all at once (in text, numbered, if it isn't available). Leave out what the repo already answers, and say what you took from it. Then, in one message, ask what their answers still need:
+- **Tickets:** where in that app; for a repo's issues, this repo unless they say another. Everyone who writes, tests or approves needs their own account there, with the right to change tickets but not code where that can be told apart: only what those people write counts as an approval. **Another app** isn't connected yet: say so, and let them choose between starting in one that is, and waiting with relay until theirs is.
+- **Merging,** when it's one person they name: who, and their GitHub account. What the two answers mean is in `${CLAUDE_PLUGIN_ROOT}/reference/modes.md`, "The mode table".
+- **Online:** the addresses of staging and production, which the notes remember from then on, and what identifies production (its database's project, its API's host), so that relay asks before anything reaches it.
 
 ## 3. Write it, in a lane
 ```
@@ -42,6 +41,8 @@ From here on, everything is written in that lane, from `${CLAUDE_PLUGIN_ROOT}/te
 - **CI, when the repo has none:** offer `.github/workflows/ci.yml`, which runs the config's `checks` on every PR and on `<base>`, on the versions the repo pins, installing only from the lockfile. It uses the team's GitHub Actions minutes, so it's their choice.
 - **The shared notes:** `/relay:context create`, in this lane.
 
+Once `relay.json` is there, the project has roles, and merging takes the engineering owner's. When this session has none, have the user pick theirs now, from the lane, since the main checkout isn't a relay project until the pull: `relay:role`.
+
 ## 4. Open the PR
 Show what's in it in a few lines, with the gaps you found. On the user's yes: commit (`chore: set up relay`), push, and open the PR with the gaps in it. Whoever approves PRs here reads it like any other, and when a gap you closed in it is code (a version in `package.json`), it needs its independent review first (`relay:review`). Merge it by the mode's rule (`${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md`, step 10), then `git pull --ff-only` in the main checkout, on `<base>` from now on, and remove the lane.
 
@@ -54,10 +55,7 @@ For each person, on their own computer. Check it yourself, and tell them only wh
 - **The ticket app answers:** `tickets.py list` runs, signed in as them and not as somebody else (approvals carry the account's name).
 - **They can run the product,** if their role does: what `claude-context/environments/local.md` says it needs is installed.
 - **They can build,** if they're engineering: the lanes' folder, `../<this folder's name>.worktrees`, is there (`mkdir -p`). The shared settings open it to Claude only when it's there as a session starts, and only under the repo's own name: somebody whose clone is called something else adds theirs to `.claude/settings.local.json`, under `permissions.additionalDirectories`.
-- **Their role.** It's theirs to set, never yours: the guard refuses it. For one session they start Claude with `RELAY_ROLE=<role> claude --plugin-dir "${CLAUDE_PLUGIN_ROOT}"`. To keep it for this project, they run this themselves, with one role or several with commas (`product_owner`, `engineering_owner`, `principal_engineer`), then start Claude again. Git ignores the file:
-  ```
-  ! python3 -c 'import json,os;p=".claude/settings.local.json";d=json.load(open(p)) if os.path.isfile(p) and os.path.getsize(p) else {};d.setdefault("env",{})["RELAY_ROLE"]="<role>";json.dump(d,open(p,"w"),indent=2)'
-  ```
+- **Their role in this project:** relay asks it the first time they open it, and remembers. In this session, `relay:role` does.
 
 ## 7. Change a setting
 It's everyone's, so it goes the same way: a docs lane, the change in `.claude/relay.json` (and in the notes, when it's something they say), a PR. A context repo has no lanes: `${CLAUDE_PLUGIN_ROOT}/reference/context-repo.md`, "Working in it", says how a PR is made there.
@@ -67,4 +65,4 @@ It's everyone's, so it goes the same way: a docs lane, the change in `.claude/re
 - **relay is newer than the project** (`relay_version`): `/relay:context check` shows what its files lack, and `${CLAUDE_PLUGIN_ROOT}/reference/upgrades.md` what each version changed. Offer it as one PR, with the new version in it.
 
 ## 8. Report
-In a few lines: how the project is set up, the gaps that matter most, and what's next. For the team, something to pass on: get the plugin (its README, "Install"), pull this project, start Claude in it with your role, `RELAY_ROLE=<role> claude --plugin-dir <the plugin's folder>`, and ask "what's waiting for me?". For the user: a first need goes through `/relay:rd`, in the product owner's session.
+In a few lines: how the project is set up, the gaps that matter most, and what's next. For the team, something to pass on: pull this project, install the plugin in it (one command: its README, "Install"), start Claude there, pick your role when it asks, and say "what's waiting for me?". For the user: a first need goes through `/relay:rd`, in the product owner's session.

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "engineering-framework",
+  "description": "relay: the engineering department's process in Claude Code, for every role in it",
+  "owner": {
+    "name": "usmanbutt-autometa"
+  },
+  "plugins": [
+    {
+      "name": "relay",
+      "source": "./",
+      "description": "From an idea to a release, with the approvals each role gives: requirements, design, tickets, building, testing and releasing"
+    }
+  ]
+}

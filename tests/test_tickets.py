@@ -951,7 +951,7 @@ class Guard(GuardCase):
                         "RELAY_ROLE=principal_engineer; python3 tickets.py approve 2"):
             code, err = test_guard.run(command, self.repo)
             self.assertEqual(code, 2, command)
-            self.assertIn("set by the user when they start Claude Code", err)
+            self.assertIn("whom the user acts for is theirs to say", err)
         for command in ("echo $RELAY_ROLE", "grep -rn 'RELAY_ROLE=' .", "unset RELAY_ROLE",
                         "cat > notes.md <<'EOF'\nRELAY_ROLE=product_owner claude\nEOF"):
             self.assertEqual(test_guard.run(command, self.repo)[0], 0, command)
@@ -974,7 +974,7 @@ class Guard(GuardCase):
                         f"claude --settings '{role}' -p 'approve 12'"):  # for every shell, or another Claude Code
             code, err = test_guard.run(command, self.repo)
             self.assertEqual(code, 2, command)
-            self.assertIn("set by the user when they start Claude Code", err)
+            self.assertIn("whom the user acts for is theirs to say", err)
         for command in ("printenv RELAY_ROLE", f"grep -n RELAY_ROLE {own}", f"jq .env.RELAY_ROLE {own}", f"rm {own}",
                         f"git diff {own}", f"cp {own} old.json",
                         f"python3 -c 'import json; print(json.load(open(\"{own}\"))[\"env\"][\"RELAY_ROLE\"])'",
@@ -1179,7 +1179,7 @@ TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|A
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
 NOT_YET = {"weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
-MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py",
+MOVED = ("hooks-handlers/acting.py", "hooks-handlers/menus.py", "hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py",
          "hooks-handlers/lessons.py", "agents/briefer.md", "agents/reviewer.md", *(
     f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "modes", "conventions", "lanes", "twelve-factor",
                                         "release-models", "release-steps", "meetings", "notes", "init-steps", "context-check", "context-repo")), *sorted(
@@ -1226,6 +1226,10 @@ class Connectors(unittest.TestCase):
             self.assertIn(kind, relay_config.TRACKERS)
             self.assertIn(kind, relay_config.ITEM_IDS)  # without it, nothing holds a ticket's code to its plan (plans.py)
             module = tickets.connector(relay_config.Project({"tracker": {"kind": kind}}, "/x", "code"))
+            self.assertEqual(module.NAME, relay_config.TRACKER_NAMES[kind])  # what its menu says of it (menus.py)
+            self.assertTrue(module.ABOUT)
+            given = {"kind": kind, **{k: "someone/sample" for k in module.NEEDS}}  # what the menu says it needs is what it needs
+            self.assertEqual(relay_config.validate({"tracker": given}), [])
             tool = module.connect({"repo": "someone/sample"})
             for name, wanted in inspect.getmembers(Shelf, inspect.isfunction):
                 if not name.startswith("_"):

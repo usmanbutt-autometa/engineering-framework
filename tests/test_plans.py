@@ -86,6 +86,25 @@ class Case(unittest.TestCase):
             return "deny", p.stderr.strip(), ""
         return said.get("permissionDecision") or "ok", said.get("permissionDecisionReason", ""), said.get("additionalContext", "")
 
+    def told(self, *lines):
+        """A transcript in which these were said: "claude: …", "user: …", or an entry as Claude Code writes it."""
+        path = os.path.join(tempfile.mkdtemp(), "t.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            for line in lines:
+                if isinstance(line, str):
+                    who, _, text = line.partition(": ")
+                    line = {"type": "user", "message": {"role": "user", "content": text}, "origin": {"kind": "human"}} \
+                        if who == "user" else {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        return path
+
+    def menu(self, *asked, notes=None):
+        """A menu Claude showed, as the two entries Claude Code writes, with what was picked: (question, answer), …"""
+        questions = [{"question": q} for q, _ in asked]
+        ask = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion", "input": {"questions": questions}}]}}
+        return ask, {"type": "user", "message": {"content": [{"type": "tool_result", "content": "…"}]},
+                     "toolUseResult": {"answers": dict(asked), "annotations": {q: {"notes": n} for q, n in (notes or {}).items()}}}
+
     def edit(self, path, **more):
         return self.hook("edits.py", "Write", {"file_path": os.path.join(self.lane, path), "content": "x\n"}, **more)
 
@@ -316,18 +335,6 @@ class TheUsersOwnYes(Case):
     """`start`, `approve` and the product owner's pass record the user's decision: they go through right after the user's own yes
     to that item, and a plan only when it's the one they were shown."""
 
-    def told(self, *lines):
-        """A transcript in which these were said: "claude: …", "user: …", or an entry as Claude Code writes it."""
-        path = os.path.join(tempfile.mkdtemp(), "t.jsonl")
-        with open(path, "w", encoding="utf-8") as f:
-            for line in lines:
-                if isinstance(line, str):
-                    who, _, text = line.partition(": ")
-                    line = {"type": "user", "message": {"role": "user", "content": text}, "origin": {"kind": "human"}} \
-                        if who == "user" else {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
-                f.write(json.dumps(line, ensure_ascii=False) + "\n")
-        return path
-
     PLAN = "claude: Plan for ticket 14: tests first, then the route, then the notes. Shall I go ahead?"
     START = f"{TICKETS} start 14 --file - <<'E'\nTests first, then the route, then the notes.\nE"
     APPROVE = f"{TICKETS} approve 14 --version a.b --text 'Good.'"
@@ -413,13 +420,6 @@ class TheUsersOwnYes(Case):
         self.assertEqual(self.decide(self.START, *later)[0], "ok")  # shown earlier, and named right before the yes
         unnamed = ("claude: The plan: tests first, then the route, then the notes. Do you approve it?", "user: 1. yes 2. leave the note")
         self.assertEqual(self.decide(self.START, *unnamed)[0], "ok")  # it can only be to the plan right above it
-
-    def menu(self, *asked, notes=None):
-        """A menu Claude showed, as the two entries Claude Code writes, with what was picked: (question, answer), …"""
-        questions = [{"question": q} for q, _ in asked]
-        ask = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion", "input": {"questions": questions}}]}}
-        return ask, {"type": "user", "message": {"content": [{"type": "tool_result", "content": "…"}]},
-                     "toolUseResult": {"answers": dict(asked), "annotations": {q: {"notes": n} for q, n in (notes or {}).items()}}}
 
     def test_a_yes_picked_in_a_menu(self):
         plan, other = "Build ticket 14 on this plan? Tests first, then the route, then the notes.", "Keep the old link working?"

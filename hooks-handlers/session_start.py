@@ -22,6 +22,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from guard import dev_champ, first_identifier, is_secret, production_identifiers  # noqa: E402
+import acting  # noqa: E402
+import menus  # noqa: E402
 import plans  # noqa: E402
 import relay_config  # noqa: E402
 from relay_config import Project, find_project  # noqa: E402
@@ -161,12 +163,6 @@ NOT_SET_UP = (
 )
 
 
-def start_command():
-    """How the user starts Claude Code with a role: with this plugin's folder too, where it isn't installed."""
-    installed = os.path.realpath(PLUGIN_ROOT).startswith(os.path.realpath(os.path.expanduser("~/.claude")) + os.sep)
-    return "RELAY_ROLE=<role> claude" + ("" if installed else f" --plugin-dir {shlex.quote(PLUGIN_ROOT)}")
-
-
 def settings_branch(cwd):
     """The branch that work merges into when origin, as last fetched, has the project's settings, which say which it is;
     None when it has none. Under branches that's staging, which a new clone isn't on."""
@@ -196,17 +192,17 @@ def not_set_up(cwd):
                 pass
             break
         d = os.path.dirname(d)
-    mine = relay_config.session_roles()[0]
-    who = f"In this session the user is the {' and '.join(relay_config.SESSION_ROLES[r] for r in mine)}. " if mine else ""
+    mine = acting.roles()
+    whom = f"In this session the user is the {acting.said(mine)}. " if mine else ""
     base = settings_branch(cwd)
     if base:
         switch = "" if relay_config.git(cwd, "rev-parse", "--abbrev-ref", "HEAD") == base else f"git switch {base} && "
-        return who + (f"relay is switched on here, and this project is set up, but this checkout lacks its settings "
+        return whom + (f"relay is switched on here, and this project is set up, but this checkout lacks its settings "
                       f"(.claude/relay.json), which are on origin/{base}: offer `{switch}git pull --ff-only`, then start "
                       "Claude Code here again.")
     if mine and "engineering_owner" not in mine:
-        return who + NOT_SET_UP + "Otherwise it's the engineering owner who sets it up, in their session: tell the user so."
-    return who + NOT_SET_UP + "Otherwise offer /relay:init, which sets the project up for the whole team."
+        return whom + NOT_SET_UP + "Otherwise it's the engineering owner who sets it up, in their session: tell the user so."
+    return whom + NOT_SET_UP + "Otherwise offer /relay:init, which sets the project up for the whole team."
 
 
 def enclosing_context(repo_root):
@@ -379,9 +375,8 @@ def roles(project, pm, ask=True):
     questions about what the PM said. A developer-role project (tracker.md) says what the user's part is instead."""
     if project.role == "developer":
         return [developer_line(project, pm)]
-    mine, wrong = relay_config.session_roles()
-    if mine or wrong or project.connected:
-        return [role_line(project, mine, wrong)]
+    if acting.named() or project.connected:
+        return [role_line(project)]
     people = project.cfg.get("people") if isinstance(project.cfg.get("people"), dict) else {}
     me = people.get("me") if isinstance(people.get("me"), dict) else {}
     pm_entry = people.get("pm") if isinstance(people.get("pm"), dict) else {}
@@ -407,19 +402,56 @@ def roles(project, pm, ask=True):
     return lines
 
 
-def role_line(project, mine, wrong):
-    """Who this session acts for (RELAY_ROLE), and how it reaches the tickets when tickets.py does that."""
-    names = " and ".join(relay_config.SESSION_ROLES[r] for r in mine)
-    line = (f"In this session the user is the {names}: help with that role's work, and leave another role's decisions "
-            "and approvals to them." if mine else
-            "This session has no role, so it can't approve anything. The user sets one when starting Claude Code: "
-            f"{start_command()}, with {', '.join(relay_config.SESSION_ROLES)}.")
+TICKETS = os.path.join(PLUGIN_ROOT, "hooks-handlers", "tickets.py")
+
+
+def role_question():
+    """What comes first in a session whose user never said whom they act for in the project: they pick it from a menu."""
+    return ("relay doesn't know yet whom the user acts for in this project. So before anything else, whatever they ask first, show "
+            f"them this menu with AskUserQuestion, word for word: {menus.text(menus.role())} Then keep what they pick, several with "
+            f"commas: `python3 \"{TICKETS}\" role product_owner`, or `role none`. It prints what that role means here; then go on with "
+            "what they asked. Leave the menu out only when their whole message is which of these they are (\"I'm the product owner here, "
+            "what's waiting for me?\"): then keep that. If they close it, go on without a role, and don't ask again in this session.")
+
+
+def role_line(project):
+    """Whom the user acts for in this session (acting.py), and how it reaches the tickets when tickets.py does that."""
+    mine, wrong = acting.roles(project), [r for r in acting.named() if r not in acting.ROLES]
+    if mine:
+        line = (f"In this session the user is the {acting.said(mine)}: help with that role's work, and leave another role's decisions "
+                "and approvals to them.")
+    elif acting.known(project) and not wrong:
+        line = ("The user has none of the roles in this project: they can look around, ask, comment, and file what's broken, and "
+                "what takes a role is for whoever has it.")
+    else:
+        why = acting.cant_pick(project)
+        line = "This session has no role, so it can't approve anything. " + (
+            f"Whoever starts it sets one: {acting.ENV}, with {', '.join(acting.ROLES)}." if not acting.attended() else
+            f"{why[0].upper()}{why[1:]}." if why and not wrong else "The user says whom they act for (relay:role).")
     if wrong:
-        line += f" RELAY_ROLE also names {', '.join(wrong)}, which isn't a role: tell the user."
+        line += f" {acting.ENV} also names {', '.join(wrong)}, which isn't a role: tell the user."
     if project.connected:
-        line += (f" RDs, TADs and tickets are read and changed only with {os.path.join(PLUGIN_ROOT, 'hooks-handlers', 'tickets.py')}, "
+        line += (f" RDs, TADs and tickets are read and changed only with {TICKETS}, "
                  f"as {os.path.join(PLUGIN_ROOT, 'reference', 'tickets.md')} says.")
     return line
+
+
+def role_lines(project):
+    """What a session is told of its role: as it opens, and right after the user picked it (tickets.py role). Whoever acts only
+    for the product owner writes no code, and may not read any."""
+    return [role_line(project)] + ([
+        "They may not read code. Say what people see and do in the product, never file names, commands or git, and say "
+        "nothing about how the project or relay is set up unless it stops them. Read the product's code and docs when "
+        "that answers a question, but change none of it here: a change starts as an RD, a bug or a UI change, which the "
+        "engineering owner builds.",
+        "Use these by yourself; they needn't type a command. What waits for them, what's next, or where things stand: "
+        "/relay:status. Something people need, or an idea: /relay:rd. Planning a sprint, what its meeting decided, how it's "
+        "going, or something the team waited for that has come: /relay:sprint. Notes of any other meeting or call, what "
+        "somebody said, or what was decided before: /relay:meeting. What's ready to test, or how a test went: "
+        "/relay:test. A release that waits for their approval: /relay:approve. Something that's broken or should look "
+        "different: /relay:report.",
+        "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
+    ] if acting.product_only(project) else [])
 
 
 NOTES_CHARS = 2500  # of a shared context repo's .relay/NOW.md, given at session start
@@ -648,6 +680,18 @@ def upgrade_notes(project, made, current):
             f"your first reply, and offer {fix}: it brings these up to date and records relay_version."]
 
 
+def outdated(project):
+    """[what to tell the user] when this relay is older than the one the project was set up with; [] otherwise."""
+    made, current = project.cfg.get("relay_version"), plugin_version()
+    if not made or None in (version_tuple(made), version_tuple(current)) or version_tuple(made) <= version_tuple(current):
+        return []
+    installed = re.search(r"/plugins/cache/([^/]+)/([^/]+)/[^/]+/?$", PLUGIN_ROOT)
+    update = f"claude plugin update {installed.group(2)}@{installed.group(1)} --scope local" if installed else \
+        f"git -C {shlex.quote(PLUGIN_ROOT)} pull --ff-only"
+    return [f"This project was set up with relay {made}, newer than this relay ({current}), which may not know all of its config. "
+            f"Tell the user, and suggest updating relay: `{update}`, then /reload-plugins."]
+
+
 def housekeeping(project, session=None, cwd=None, compact=False):
     """Notices about the project itself: made by an older relay, or a newer one (not after a compaction), a context
     that has outgrown what every session loads, leftover configs, and the lanes. A plain folder (not under git) has
@@ -657,12 +701,10 @@ def housekeeping(project, session=None, cwd=None, compact=False):
     made = cfg.get("relay_version")
     known = version_tuple(made) is not None and version_tuple(current) is not None
     older = not made or known and version_tuple(made) < version_tuple(current)
-    if current and older and not compact and project.kind != "folder":
+    if current and older and not compact and project.kind != "folder" and acting.builds(project):
         lines += upgrade_notes(project, made, current)
-    if current and made and known and version_tuple(made) > version_tuple(current) and not compact:
-        lines.append(f"This project was set up with relay {made}, newer than this relay ({current}), which may not "
-                     "know all of its config. Tell the user, and suggest updating relay: "
-                     f"`git -C {shlex.quote(PLUGIN_ROOT)} pull --ff-only`, then /reload-plugins.")
+    if not compact:
+        lines += outdated(project)
     if project.kind != "code":
         counts = {}
         for name in ("AGENTS.md", "NOW.md"):
@@ -917,9 +959,8 @@ def session_line(project, session, source=None):
     automatic name (not after a resume, which shows one for a moment before the user's comes back)."""
     name, others = roster_view(project, session)
     head = f"This session's ID is {session[:8]}; lane.py reads it from Claude Code itself. "
-    mine = relay_config.session_roles()[0]
-    builds = not mine or "engineering_owner" in mine  # a session that builds nothing holds no lane, so its name matters less
-    unnamed = UNNAMED if builds and others and source != "resume" and user_named(session) is False else ""
+    # A session that builds nothing holds no lane, so its name matters less.
+    unnamed = UNNAMED if acting.builds(project) and others and source != "resume" and user_named(session) is False else ""
     if name and not given_name(session):  # Claude Code's own name for it, which a resume replaces with the user's
         name = None
     if name:
@@ -1000,8 +1041,9 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         champ = next(iter(champs.values()), None) or dev_champ(project)
     mode = cfg.get("mode") if isinstance(cfg.get("mode"), str) and cfg.get("mode") else "mvp"
     name = cfg.get("project") if isinstance(cfg.get("project"), str) else "current"
-    if relay_config.session_roles()[0] == ["product_owner"]:
-        return fit("\n".join(product_owner_lines(project, name, compact)))
+    if acting.product_only(project):  # none of the rules for code, and nothing about lanes or the project's own upkeep
+        return fit("\n".join([f"relay: this is the {name} project.", *([after_compaction()] if compact else outdated(project)),
+                              UNTRUSTED_TEXT, *role_lines(project)]))
 
     if project.kind == "context" and project.shared:
         listed = cfg.get("repos") if isinstance(cfg.get("repos"), list) else []
@@ -1062,17 +1104,17 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
             "after the merge, and 'verified' means working on the Staging deployment."
         )
     else:
-        reviewed = plans.applies(project)
-        mode_line = (
-            f"MVP mode: you may merge your own PR into {base}, but only after the user says so"
-            f"{', and once its independent review is on it. A person' + chr(39) + 's review' if reviewed else '. Review'} can come "
-            "after the merge, and 'verified' means working locally end to end."
-        )
+        mode_line = "MVP mode: " + (
+            f"in the engineering owner's session you may merge their own PR into {base}, but only after they say so, and once its "
+            "independent review is on it. A person's review" if plans.applies(project) else
+            f"you may merge your own PR into {base}, but only after the user says so. Review") + (
+            " can come after the merge, and 'verified' means working locally end to end.")
 
     # The rules come first: Claude Code keeps only the first 10,000 characters. A plain folder gets none of git's.
     git = project.kind != "folder"
     lines = [
         where,
+        *([role_question()] if not compact and acting.asks(project) else []),
         *([t for t in [own_notes(project)] if t] if not compact or project.shared else []),
         *([note] if note else []),
         *([after_compaction()] if compact else []),
@@ -1091,28 +1133,6 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
     if cfg.get("voice", "terse") != "normal":
         lines.append(TERSE_VOICE)
     return fit("\n".join(lines))
-
-
-def product_owner_lines(project, name, compact):
-    """The context of a session that acts only for the product owner. They write no code, so it has none of the rules
-    for that, nothing about lanes or the project's own upkeep, and its replies are for someone who may not read code."""
-    return [
-        f"relay: this is the {name} project.",
-        *([after_compaction()] if compact else []),
-        role_line(project, *relay_config.session_roles()),
-        "They may not read code. Say what people see and do in the product, never file names, commands or git, and say "
-        "nothing about how the project or relay is set up unless it stops them. Read the product's code and docs when "
-        "that answers a question, but change none of it here: a change starts as an RD, a bug or a UI change, which the "
-        "engineering owner builds.",
-        UNTRUSTED_TEXT,
-        "Use these by yourself; they needn't type a command. What waits for them, what's next, or where things stand: "
-        "/relay:status. Something people need, or an idea: /relay:rd. Planning a sprint, what its meeting decided, how it's "
-        "going, or something the team waited for that has come: /relay:sprint. Notes of any other meeting or call, what "
-        "somebody said, or what was decided before: /relay:meeting. What's ready to test, or how a test went: "
-        "/relay:test. A release that waits for their approval: /relay:approve. Something that's broken or should look "
-        "different: /relay:report.",
-        "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
-    ]
 
 
 def after_compaction():
@@ -1205,6 +1225,8 @@ def main():
                 note = "\n".join(t for t in (note, (
                     f"git fails here ({failing}), so relay read this project from its files and can't list its lanes "
                     "or branches. Tell the user at the start, and help fix git before working on the code.")) if t)
+            relay_config.hook_session = session
+            acting.settle(project, session, source)
             register(project, session, source)  # before the context, which names the session and the others
             twin = twin_note(session, project)
             if twin:

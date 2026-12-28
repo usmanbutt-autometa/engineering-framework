@@ -698,7 +698,7 @@ def role_refusal(path, tool_input):
     if role_in(after) in (None, role_in(before)):
         return None
     return "deny", ("a session's role (RELAY_ROLE) is set by the user, never by Claude, so that an approval is really that "
-                    "role's. Give them the command to run themselves (/relay:init, \"This machine\").")
+                    "role's. When they say they have another role, keep that with `tickets.py role` (relay:role).")
 
 
 def record(paths, session):
@@ -766,7 +766,7 @@ def main():
             return 0
         if event != "PreToolUse":
             return 0
-        result = room_refusal(path, cwd) or (("deny", plans.KEPT) if plans.kept(path) else None) or \
+        result = room_refusal(path, cwd) or (("deny", plans.kept(path)) if plans.kept(path) else None) or \
             role_refusal(path, tool_input) or question(path, session, cwd)
         if result and result[0] == "deny":
             # Exit 2 blocks the tool call and shows stderr to Claude (https://code.claude.com/docs/en/hooks,

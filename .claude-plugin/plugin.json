@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "relay",
-  "version": "0.27.0",
-  "description": "Personal Claude Code workflow for Autometa projects: spike, TAD, tickets, build, bug fixes, release and weekly reports, kept in sync with the project's Notion Delivery databases, with twelve-factor guardrails",
+  "version": "0.28.0",
+  "description": "The engineering department's process in Claude Code, for every role in it: from an idea to a release, with the approvals each role gives, in whatever app the team keeps its tickets, once that app has a connector",
   "author": {
     "name": "usmanbutt-autometa"
   }

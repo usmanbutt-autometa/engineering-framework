@@ -13,6 +13,9 @@ import time
 
 from tickets import DONE, KINDS, STAGES, Item, Note, Refused, Unreachable
 
+NAME = "GitHub Issues"  # what the menu says as a project is set up (menus.py), and what it needs in tracker
+ABOUT = "Issues on GitHub, beside the code. Nothing else to buy or set up"
+NEEDS = {"repo": 'the repo that holds them, "owner/name": the code\'s own, unless they say another'}
 KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "chore": "chore",
                "spike": "spike", "release": "release", "sprint": "sprint", "meeting": "meeting"}
 KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04", "chore": "bfd4f2",

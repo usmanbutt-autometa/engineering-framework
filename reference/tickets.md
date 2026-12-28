@@ -18,6 +18,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 
 | Action | What it does |
 |---|---|
+| `role [<roles>\|none] [--here]` | Whom the user acts for in this project ("Who's acting"), with the menu that asks them. With roles, keeps what they picked or said, for good or `--here` for this session alone, and says what waits for it. |
+| `menu` | The questions a project is set up with, as menus, and what each answer means for its settings (`/relay:init`). |
 | `setup` | Gets the app ready for the kinds and stages below. Once per project; running it again changes nothing. |
 | `create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]` | Makes one item, with the text its template asks for (`templates/`). Refused when the same title is already open there. |
 | `show <id> [--notes]` | One item: stage, parent, what's under it, its approval and the version to approve, what it still needs, the requirements no ticket covers, its text, and with `--notes` its comments. |
@@ -76,7 +78,9 @@ A small thing gets a small plan: a line is enough.
 
 ## Who's acting
 
-A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude` (with `--plugin-dir <this plugin's folder>` where it isn't installed), with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
+A session acts for whom its user acts for in the project: `product_owner`, `engineering_owner`, `principal_engineer`, several when one person holds them, or none. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
+
+They pick it in a menu the first time they open the project, and relay remembers it on their machine (`relay-roles.json`, in the project's git folder). It changes when they say so (`relay:role`), for good or for one session, and each session keeps the role it opened with. A session nobody sits at can't be asked: whoever starts it sets `RELAY_ROLE`, one or more with commas, which goes before what was picked.
 
 | Role | What only it does |
 |---|---|
@@ -89,7 +93,7 @@ Anyone can leave a note on anything, and any role can write down a meeting. Whos
 
 🔒 A session that acts only for the product owner reads the code and changes none of it: no edit, commit, push, pull request, merge, lane or deployment. 🔒 A merge takes an engineering role, since that's where a change gets its authority.
 
-A command that sets `RELAY_ROLE` is refused. If a step needs another role, stop, and tell the user whose it is.
+🔒 Whose role it is, the user says. `role <roles>` goes through right after they picked or said just that, and otherwise relay asks them. A command that sets `RELAY_ROLE` or takes it away, or that runs an action as another session, is refused. If a step needs a role they don't have, stop, and tell them whose it is.
 
 ## When something is complete
 
@@ -173,7 +177,7 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 
 ## Adding an app
 
-One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. Items and notes are `tickets.Item` and `tickets.Note`, each with the account that wrote it (`author`), an item also with the account of whoever takes it (`person`), and a failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take.
+One file, `connectors/tickets/<kind>.py`. What it says of itself puts it in the menu a project is set up with: `NAME`, `ABOUT` (a line in plain words) and `NEEDS` (each setting it takes in `tracker`, and what that is). An app for the team's chat goes the same way, in `connectors/chat/`, and its menu shows once there's one. And it has `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. Items and notes are `tickets.Item` and `tickets.Note`, each with the account that wrote it (`author`), an item also with the account of whoever takes it (`person`), and a failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take.
 
 | Operation | What it does |
 |---|---|

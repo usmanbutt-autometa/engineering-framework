@@ -4,6 +4,10 @@
 Everything here is the process and names no tool. The tool's side is its connector, connectors/tickets/<tool>.py, picked
 by tracker.kind in the project's config (reference/tickets.md says how to add one). The skills run it as
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
+  role [<role>[,<role>] | none] [--here]
+      whom the user acts for in this project, and the menu that asks them (menus.py); with roles, keep what they picked, for
+      good or --here for this session alone, and say what it means and what waits for them
+  menu                               what a project is set up with, as menus: where its tickets live, and the rest of its settings
   setup                              get the tool ready (once per project; safe to run again)
   create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]
       kinds: rd, tad (one under its RD), ticket (under an RD whose TAD is approved), bug, ui and spike (a question to
@@ -35,9 +39,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
 Moving a release to released takes everything in it along, and so does rolled_back: nothing is released by itself.
 <f> is a file, or - for standard input. Exit 1 means it was refused or failed, with the reason on standard error.
 
-Who acts is the session's own role, RELAY_ROLE, set when the session is started (one or more of ROLES, with commas):
-every write says it, and an approval needs it. The guard refuses a command that sets it. An RD is the product owner's to
-write, and a TAD and its tickets the engineering owner's (WRITERS). Each is handed on only when it's complete (missing).
+Who acts is whom the user said they act for here (acting.py): every write says it, and an approval needs it. The guard asks them
+before a role they haven't just picked or said is kept. An RD is the product owner's to write, and a TAD and its tickets the
+engineering owner's (WRITERS). Each is handed on only when it's complete (missing).
 """
 import argparse
 import datetime
@@ -50,12 +54,14 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import acting  # noqa: E402
+import menus  # noqa: E402
 import plans  # noqa: E402
 import relay_config  # noqa: E402
 import secret_scan  # noqa: E402
 
-CONNECTORS = os.path.join(HERE, "..", "connectors", "tickets")
-ROLES = relay_config.SESSION_ROLES
+CONNECTORS = os.path.join(HERE, "..", "connectors")  # <what for>/<app>.py
+ROLES = acting.ROLES
 WORK = ("backlog", "todo", "in_progress", "in_review", "staging", "ready_for_release", "released", "cancelled")
 # Each kind's stages, in order; the first is where a new one starts.
 STAGES = {
@@ -419,8 +425,8 @@ class Tickets:
         """Refuse what only some roles (may; none when anyone may) do."""
         if may and not set(may) & set(self.roles):
             mine = " and ".join(ROLES[r] for r in self.roles) or "none"
-            raise Refused(f"only the {' or '.join(ROLES[r] for r in may)} {doing}. This session's role: {mine}. A role is set "
-                          "when the session is started; to say something about it, leave them a note")
+            raise Refused(f"only the {' or '.join(ROLES[r] for r in may)} {doing}. This session's role: {mine}. If the user is that "
+                          "too, they say so (relay:role); to say something about it, leave them a note")
 
     def need_writer(self, kind, doing):
         self.need_role((WRITERS[kind],) if kind in WRITERS else tuple(ROLES) if kind == "meeting" else (), doing)
@@ -801,7 +807,7 @@ class Tickets:
         if not mine_to_answer:
             mine = " and ".join(ROLES[r] for r in self.roles) or "none"
             raise Refused(f"only the {' and the '.join(ROLES[r] for r in may)} may answer for {item}. This session's role: "
-                          f"{mine}. A role is set when the session is started, so leave this to them")
+                          f"{mine}. If the user is that too, they say so (relay:role); otherwise leave this to them")
         if not approved and not text.strip():
             raise Refused("say why it's sent back, with --text")
         if item.kind == "release" and item.stage not in ("in_review", "approved"):
@@ -855,25 +861,89 @@ def search(tool, words):
 
 # ---------- the command ----------
 
-def session_roles(environ=os.environ):
-    names, wrong = relay_config.session_roles(environ)
+def session_roles(project):
+    wrong = [r for r in acting.named() if r not in ROLES]
     if wrong:
-        raise Refused(f"RELAY_ROLE has \u201c{wrong[0]}\u201d, which isn't a role; the roles are {', '.join(ROLES)}")
-    return names
+        raise Refused(f"{acting.ENV} has \u201c{wrong[0]}\u201d, which isn't a role; the roles are {', '.join(ROLES)}")
+    return acting.roles(project)
 
 
 def connector(project):
     """The connector module for the project's tool."""
     kind = project.tracker
-    path = os.path.join(CONNECTORS, f"{kind}.py")
-    if not os.path.isfile(path):
+    if not os.path.isfile(os.path.join(CONNECTORS, "tickets", f"{kind}.py")):
         raise Refused(f"these actions have no connector for \u201c{kind}\u201d yet (tracker.kind in {relay_config.CONFIG_PATH}); "
                       "reference/tracker.md or reference/notion.md says how the skills work with it")
-    spec = importlib.util.spec_from_file_location(f"relay_tickets_{kind}", path)
+    return load("tickets", kind)
+
+
+def load(use, kind):
+    spec = importlib.util.spec_from_file_location(f"relay_{use}_{kind}", os.path.join(CONNECTORS, use, f"{kind}.py"))
     module = importlib.util.module_from_spec(spec)
     sys.modules.setdefault("tickets", sys.modules[__name__])  # what the connector imports Item, Note and Refused from
     spec.loader.exec_module(module)
     return module
+
+
+def apps(use):
+    """The apps there's a connector for, as their menu shows them (menus.setup)."""
+    folder = os.path.join(CONNECTORS, use)
+    kinds = sorted(f[:-3] for f in os.listdir(folder) if f.endswith(".py")) if os.path.isdir(folder) else []
+    return [(kind, m.NAME, m.ABOUT, m.NEEDS) for kind, m in ((k, load(use, k)) for k in kinds)]
+
+
+def menu(out=print):
+    calls, means = menus.setup({use: apps(use) for use in menus.APPS})
+    out("Ask these with AskUserQuestion, word for word. Leave out a question the repo has answered, and put the answer you'd pick "
+        "first, with (Recommended) after its label:")
+    for call in calls:
+        out(menus.text(call))
+    out("What each answer means in .claude/relay.json (reference/config.md):")
+    for said in means:
+        out(f"- {said}")
+
+
+def role(args, project, out=print):
+    """Whom the user acts for here, with the menu that asks them; or keep what they picked, and say what it means."""
+    import session_start  # here: it's what a session is told as it opens
+    names = acting.parse(",".join(args.roles))
+    if not names:
+        out("\n".join(session_start.role_lines(project)))
+        if acting.named():
+            out(f"There's no menu here: {acting.cant_pick(project)}.")
+        if not acting.attended() or acting.cant_pick(project):
+            return
+        out(f"\nTo ask them, show this with AskUserQuestion, word for word: {menus.text(menus.role(change=acting.known(project)))}")
+        out(f"Then keep what they pick: `role <{'|'.join(ROLES)}>`, several with commas, or `role none`; with --here when it's "
+            "only for this session.")
+        return
+    wrong = [n for n in names if n not in ROLES and n != "none"] or (["none"] if "none" in names and len(names) > 1 else [])
+    if wrong:
+        raise Refused(f"\u201c{wrong[0]}\u201d isn't a role to keep here: it's one or more of {', '.join(ROLES)}, or none by itself")
+    if acting.cant_pick(project):
+        raise Refused(acting.cant_pick(project))
+    if args.here and not relay_config.own_session():
+        raise Refused("Claude Code hasn't said which session this is, so a role can't be kept for it alone")
+    mine, read_only = [r for r in ROLES if r in names], acting.product_only(project)
+    try:
+        acting.keep(project, mine, for_good=not args.here)
+    except OSError as e:
+        raise Refused(f"it couldn't be kept: {e}")
+    out(f"kept: {acting.said(mine) or 'none of the roles'}, " + ("in this session only" if args.here else
+        "in this one and each new session here; another that's open keeps the role it has"))
+    out("From here on this goes before what relay said of the user's role as this session opened:")
+    if read_only and not acting.product_only(project):  # which was nothing about how the code is worked on
+        out(session_start.context(project, relay_config.own_session()))
+    else:
+        out("\n".join(session_start.role_lines(project)))
+    try:
+        tool = connector(project).connect(project.cfg.get("tracker") or {})
+        import turns  # here, once this module goes by its own name (connector)
+        waits = turns.opening(turns.Board(tool), mine, datetime.date.today().isoformat()) if mine else None
+    except Refused:  # the role is kept, whatever the app says
+        waits = None
+    if waits:
+        out(waits)
 
 
 def read_text(path):
@@ -896,6 +966,10 @@ def no_secrets(*texts):
 def parser():
     p = argparse.ArgumentParser(prog="tickets.py", description="relay's ticket actions")
     sub = p.add_subparsers(dest="action", required=True)
+    c = sub.add_parser("role")
+    c.add_argument("roles", nargs="*")
+    c.add_argument("--here", action="store_true")
+    sub.add_parser("menu")
     sub.add_parser("setup")
     c = sub.add_parser("create")
     c.add_argument("kind", choices=list(KINDS))
@@ -1110,13 +1184,19 @@ def run(args, tickets, out=print):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.action == "menu":
+            menu()
+            return 0
         project = relay_config.find_project(os.getcwd())
         if project is None:
             raise Refused(f"this folder isn't in a relay project (no {relay_config.CONFIG_PATH})")
+        if args.action == "role":
+            role(args, project)
+            return 0
         if args.action not in ("show", "list", "waiting", "record", "sprint", "people", "search", "lessons") and project.tracker_writes == "none":
             raise Refused("this project keeps its tickets read-only (tracker.writes: none)")
         tool = connector(project).connect(project.cfg.get("tracker") or {})
-        run(args, Tickets(tool, session_roles(), project=project))
+        run(args, Tickets(tool, session_roles(project), project=project))
     except Refused as e:
         print(f"relay tickets: {e}", file=sys.stderr)
         return 1

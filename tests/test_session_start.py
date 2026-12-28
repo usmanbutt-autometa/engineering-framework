@@ -198,10 +198,6 @@ class Shape(unittest.TestCase):
             self.assertIn(f"this checkout lacks its settings (.claude/relay.json), which are on origin/{base}", text)
             self.assertIn("offer `git switch staging && git pull --ff-only`" if base == "staging" else "offer `git pull --ff-only`", text)
 
-    def test_the_start_command_loads_this_plugin(self):
-        self.assertIn(f"RELAY_ROLE=<role> claude --plugin-dir {os.path.dirname(HERE)}, with product_owner",
-                      context_for(single_repo(tracker={"kind": "github", "repo": "someone/sample"})))
-
     def test_a_project_made_by_a_newer_relay_says_to_update_relay(self):
         """A relay_version newer than this relay (a teammate's, say) gets one line, not the upgrade notes."""
         text = context_for(single_repo(relay_version="99.0.0"))

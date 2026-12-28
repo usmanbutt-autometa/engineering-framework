@@ -5,7 +5,7 @@ A project's settings, one file, the same for everyone who works on it. It's comm
 The hooks read it to decide whether a repo is a relay project, which rules apply, and which mode it's in.
 
 - **The base branch's copy decides.** In a lane, the hooks go by the main checkout's file, not the lane's own, so a branch can't loosen the rules it's checked by, and a change counts once it's merged and pulled. Only while the main checkout has none, as when a project is being set up, does the lane's own count.
-- **Nothing personal goes in.** One person's role (`RELAY_ROLE`) and their own Claude Code settings go in `.claude/settings.local.json`, which git ignores.
+- **Nothing personal goes in.** One person's role is kept on their own machine (tickets.md, "Who's acting"), and their own Claude Code settings in `.claude/settings.local.json`, which git ignores.
 - **Nothing secret goes in:** names and addresses, never values. In a public repo, everybody can read it.
 - **Never in the home folder,** whose `.claude/` is Claude Code's own settings folder: the hooks ignore it there.
 
@@ -18,7 +18,7 @@ Sections: "Shape" · "Fields" · "In a context repo" · "Projects without a conn
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.27.0",
+  "relay_version": "0.28.0",
   "mode": "mvp",
   "tracker": { "kind": "github", "repo": "your-org/sample-app" },
   "repo": {
@@ -78,7 +78,7 @@ The same file, committed at `.claude/relay.json` in the context repo. Repo-speci
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.27.0",
+  "relay_version": "0.28.0",
   "mode": "mvp",
   "tracker": { "kind": "github", "repo": "your-org/sampleapp-context" },
   "context": { "github": "your-org/sampleapp-context" },
