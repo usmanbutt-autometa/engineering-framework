@@ -126,7 +126,7 @@ Re-reading the main conversation on every call is most of what a session costs, 
 
 ## Modes
 
-`mvp` (V0) relaxes the gates: the author may merge after the user says go, review can come after, and verified means locally. `professional` tightens them: only the Dev Champ merges, it requires the base branch's CI to be green after every merge, releases and host config changes from your machine are blocked, and verified means on staging. Both modes keep the cheap habits (branch naming, Conventional Commits, PRs to the base branch, the local gate under `tags`, no secrets, Notion in sync), so the switch is painless. See `reference/modes.md`: the mode table, the Definition of Done and the "Going professional" checklist. Switch with `/relay:init`, which goes through that list first.
+`mvp` (V0) relaxes the gates: the engineering owner may merge once an agent's independent review is on the PR, a person's review can come after, and verified means locally. `professional` tightens them: only the Dev Champ merges, it requires the base branch's CI to be green after every merge, releases and host config changes from your machine are blocked, and verified means on staging. Both modes keep the cheap habits (branch naming, Conventional Commits, PRs to the base branch, the local gate under `tags`, no secrets, Notion in sync), so the switch is painless. See `reference/modes.md`: the mode table, the Definition of Done and the "Going professional" checklist. Switch with `/relay:init`, which goes through that list first.
 
 ## Release models: works with new and existing projects
 
@@ -144,7 +144,7 @@ A config without the field means `branches`, so existing projects work exactly a
 Both models use the common, relaxed reading of twelve-factor's first factor, "one codebase, many deploys" (several apps may share a repo; see `reference/twelve-factor/codebase.md`): every deploy is a commit of the app's one codebase, and each repo lists its deployable `apps` (one folder each, with its own dependencies, config and deploy) and the `shared` folders they get as declared dependencies, so code is never copied between apps or repos. The `tags` model goes further than Factor I asks: it's trunk-based development, with fixed, named releases (twelve-factor V).
 
 A repo on `tags` also gets:
-- **The local gate.** PRs get no CI run (GitHub's free plan), so before a merge relay merges the latest `main` into the PR branch, runs the checks of every app the diff touches, and records the commit, commands and results in the PR. After the merge it checks `main`'s CI and fixes forward if it's red.
+- **The local gate.** A repo's CI may not run on PRs (GitHub's free plan has few minutes), so before a merge relay merges the latest `main` into the PR branch, runs the checks of every app the diff touches, and records the commit, commands and results in the PR. After the merge it checks `main`'s CI and fixes forward if it's red.
 - **rc tags** for Staging, and Production tags on the rc's commit (below, under Hooks).
 
 A repo on `branches` keeps working as before. Both models get the release rules of twelve-factor V (below).
@@ -348,7 +348,10 @@ They run only where relay is switched on. The git guard acts only in relay proje
   - installs no manifest records (`pip install <pkg>`, `uv pip install <pkg>`, `npm install --no-save <pkg>`); installs for the whole machine (`brew`, `apt`, `npm -g` (and `pnpm`/`bun -g`, `yarn global`), `uv tool`, `pipx`, `cargo install`, `go install`, `gem install`) and `uv run --with <pkg>` ask you first. It also looks inside `uv run …` and `poetry run …`
   - `gh pr create` without `--base <base branch>`, and a PR opened or retargeted (`gh pr edit --base`, or through `gh api`) into any other branch
   - pushing a brand-new repo's first `main`: creating the repo on GitHub and pushing it is your step (`! gh repo create … --push`)
-  - `gh pr merge` (or a merge or auto-merge through `gh api`, REST or GraphQL) in professional mode
+  - `gh pr merge` (or a merge or auto-merge through `gh api`, REST or GraphQL) in professional mode; and in any mode, where the project has roles, from a session without an engineering role, or of a PR whose code, as it is now, has no independent review on it
+  - code before its plan is approved: an edit, a deletion or a commit in a ticket's lane until `tickets.py start`. Work that has no ticket asks you once, at its first code. And the approval is yours: `tickets.py start`, `approve` and a product owner's pass go through right after your own clear yes to that item, and a plan only when it's one you were shown. Otherwise you're asked
+  - a ticket's PR that doesn't say who asked for it, who approved it and who built it, in the lines `tickets.py record` reads from the ticket
+  - any change to the code in a product owner's session: edits, commits, pushes, PRs, merges, deploys
   - release tags (pushed by name or by refspec) that aren't annotated or aren't on a commit of `main`, `git tag -f`, and force-pushing, pruning or deleting a release tag on the remote; in professional mode, creating or pushing a production tag. `gh release create`, `gh release delete --cleanup-tag` and tag writes through `gh api` count the same. Under `tags`, every tag is a release tag (`vX.Y.Z` or `vX.Y.Z-rc.N`, or `<app>/…` for an app listed in `apps`), and in mvp a production tag on a commit with no rc asks you first. Under `branches`, only `vX.Y.Z` is (no rc tags), and other tag names are left alone
   - releases from your machine in professional mode: deploys (`vercel --prod`, `supabase db push --remote`, `pcc deploy`, `docker push` and `docker buildx build --push`, `fly deploy`, …), infrastructure changes (`terraform`, `pulumi`, `kubectl`, `helm`, …), rollbacks and promotions, and host config changes (`vercel env add`, `supabase secrets set`, `pcc secrets set`, `fly secrets set`, `gh secret set`, `fly scale count`, `vm` and `memory`, Vercel log drains, alerts and monitors, …). In mvp they ask you first, saying what in the folder differs from git, also when run from the context repo's root; a deploy or image push that would upload an env or key file git doesn't track is blocked in both modes, previews included, and so is a secret stored with `gh variable set`, or a host secret command with the value written into it (run it yourself with `!`, or use the dashboard). Under `branches`, a Production deploy counts as clean only from a commit on `main`. A hosted Supabase change without `--yes` is sent back to add it
   - a commit that writes a production identifier (`production.identifiers`) into code; and it asks before a command that would reach Production: one that names it, runs app code with env files that point at it, or works on a Supabase project linked to it
@@ -427,6 +430,7 @@ hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash;
                              PostToolUseFailure for Bash: posts what the guard noted once a command succeeds),
                              and lane.py, which the skills run to add, claim, list and release lanes, to name
                              this session (lane.py name <name>), and for the room (room, stage, hold, who);
+                             plans.py, whether a ticket's plan is approved, for the edit check and the guard;
                              tickets.py, the ticket actions, whatever app keeps the tickets, and turns.py, whose turn each
                              thing is (`waiting`, and what a session is told in the background when it opens)
 tests/test_guard.py          guard tests
@@ -439,6 +443,7 @@ tests/test_stop.py           the turn-end note
 tests/test_sound.py          the sounds and banners when a session needs you, is done or stops on an error
 tests/test_tickets.py        the ticket actions and their connectors, and that no skill names an app
 tests/test_turns.py          whose turn it is, at every step from an idea to a release
+tests/test_plans.py          no code before its plan, none from the product owner, and what a pull request shows
 tests/test_developer.py      a developer-role project: Plane read-only, its conventions, guardrails, a shared context repo
 tests/test_room.py           the project room: its log, delivery, mentions, holds and its hooks
 tests/test_room_guard.py     the guard's part in the room: noted events, holds, posting as someone else

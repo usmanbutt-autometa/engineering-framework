@@ -52,13 +52,13 @@ Read the files you'd change, their callers and their tests, then write the codin
 - what's risky, or hard to undo
 - what you're leaving out
 
-Show it and ask: go ahead, or change something. A question left in it is asked now, not later. On their yes:
+Show it and ask, by the ticket's number: go ahead, or change something. A question left in it is asked now, not later. On their yes:
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" start <ticket> --file - <<'PLAN_ENDS'
 <the plan they approved>
 PLAN_ENDS
 ```
-That keeps the plan on the ticket and moves it to `in_progress` (and its RD to `in_development`). If it's refused, stop: the reason says whose move it is.
+That keeps the plan on the ticket and moves it to `in_progress` (and its RD to `in_development`). If it's refused, stop: the reason says whose move it is. Until it's done, relay refuses any change in the ticket's lane.
 
 **Then claim a lane,** at once, so a parallel session sees the ticket taken. Read `${CLAUDE_PLUGIN_ROOT}/reference/implement-steps.md`, "Step 3: claiming a lane", and follow it: `git -C repos/<repo> fetch origin`, then `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/lane.py" add repos/<repo> <key> <type>/<key>-<short-desc>`, set it up, and mark its stage. If the add fails because the lane or branch exists or another session holds it, go back to step 0. In a batch project, continue in the batch's lane, or make it for the batch's first ticket (merge-steps.md, "Batches"). The repo's main checkout stays on `<base>` for every session, and from here on everything for this ticket runs in its lane, on the lane's own ports.
 
@@ -89,7 +89,7 @@ The project's notes, `claude-context/`, change in this PR (`${CLAUDE_PLUGIN_ROOT
 Go through each line of "Done when" with evidence, as `/relay:verify` does; every claim follows `relay:evidence`. When the project's config has `screens` and the ticket changes what a page looks like, compare its pages with their references too, with before/after pairs when the config names `screens.pairs_dir`, by sending the `relay:screen-checker` agent (verify's step 4b, `screens.md`). Then get an independent review with `relay:review`, and fix its Critical and Important issues before the PR. List any manual checks the user has to do (for example a live call). Don't open the PR with one unmet unless the user agrees, in which case say so in the PR.
 
 ## 9. Open the PR
-Read `${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md` now, and follow its step 9: squash, the local gate under `tags`, push, `gh pr create --base <base>`, and move the ticket to `in_review` with the PR's link.
+Read `${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md` now, and follow its step 9: squash, the local gate under `tags`, push, `gh pr create --base <base>` with the record of who decided, the review on the PR, and the ticket moved to `in_review` with the PR's link.
 
 ## 10. Merge, by mode
 Read `${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md` again if it isn't in view (after a compaction it isn't), and follow its step 10: in `mvp`, ask "Merge into `<base>` now?" and merge only on an explicit yes, after re-checking against `<base>` (the guard posts the merge to the room, so there's nobody to message); in `professional`, stop at `in_review` for the Dev Champ. Then its "Clean up the lane".

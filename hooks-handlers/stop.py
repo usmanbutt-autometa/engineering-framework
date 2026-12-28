@@ -52,8 +52,6 @@ HIGH_STEP = 200_000
 CAP_KEY = "autoCompactWindow"  # the project's compaction cap, in its Claude Code settings (relay's template sets 300k)
 CAP_MIN = 100_000  # Claude Code takes no smaller window
 CAP_SLACK = 1.1  # this far past the cap, it isn't in effect (the transcript lags a call; compaction overshoots)
-TAIL_BYTES = 1 << 20  # the transcript is read backwards in steps of this, to TAIL_MAX at most
-TAIL_MAX = 8 << 20
 GIT_SECONDS = 5  # all of this hook's git calls together (relay_config.start_run): hooks.json gives it 10 s
 SIZE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 COUNTED_KINDS = ("ticket", "docs")  # lanes whose end is a ticket's (a hotfix's too); not release or hosted ones
@@ -82,22 +80,9 @@ def context_tokens(path):
     """The conversation's size in tokens at its last main-thread model call, from the end of the transcript at path
     (call_size), or None when it can't be read."""
     try:
-        with open(path, "rb") as f:
-            end = f.seek(0, os.SEEK_END)
-            pos, rest = end, b""
-            while pos > 0 and end - pos < TAIL_MAX:
-                step = min(TAIL_BYTES, pos)
-                pos -= step
-                f.seek(pos)
-                lines = (f.read(step) + rest).split(b"\n")
-                rest = lines.pop(0) if pos > 0 else b""  # it may start mid-line: kept for the step before it
-                for line in reversed(lines):
-                    size = call_size(line)
-                    if size is not None:
-                        return size
+        return next((size for size in map(call_size, relay_config.transcript_lines(path)) if size is not None), None)
     except (OSError, TypeError, ValueError):
         return None
-    return None
 
 
 def running(data):

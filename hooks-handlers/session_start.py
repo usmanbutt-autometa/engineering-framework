@@ -22,6 +22,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from guard import dev_champ, first_identifier, is_secret, production_identifiers  # noqa: E402
+import plans  # noqa: E402
 import relay_config  # noqa: E402
 from relay_config import Project, find_project  # noqa: E402
 
@@ -313,14 +314,19 @@ def branch_rules(project):
     branch_kinds = "" if branches == guide["branch_types"] else f" ({'/, '.join(branches)}/)"
     written = own.convention("file")
     pr = (f"written as the project's conventions say ({os.path.join(project.config_root, written)}: read it before the first "
-          "commit and the PR)" if written else f"with the PR template and the {tracker} ticket linked")
+          "commit and the PR)" if written else f"with the PR template and the {tracker} ticket linked") + (
+        ", who decided and approved it (tickets.py record), and then its independent review on it (relay:review)"
+        if plans.applies(project) else "")
     ticket = ("never change the ticket: its PR goes in the handoff note (tracker.md)" if developer else
               "move the ticket along with the work, with its PR on it (tickets.md)" if project.tracker == "github" else
               "keep the ticket's Status and PR field in sync")
     prod = project.cfg.get("production") if isinstance(project.cfg.get("production"), dict) else {}
     off_limits = [f for f in prod.get("env_files") or [] if isinstance(f, str) and f.strip()] \
         if isinstance(prod.get("env_files"), list) else []
+    planned = plans.applies(project)
     rules = [
+        *(["no code before the user has approved the plan for it (tickets.py start): relay refuses a change in a ticket's lane "
+           "until then, and asks the user about work that has no ticket"] if planned else []),
         f"branch off {base} in a lane of its own{branch_kinds}, never in the main checkout: fetch origin, then "
         f"{add_command(project)}. Open PRs to that base, {pr}",
         f"commit subjects in Conventional Commits{kinds}, {own.convention('subject_max')} characters or fewer; {ticket}",
@@ -342,6 +348,9 @@ def branch_rules(project):
     ]
     lines = [ALWAYS, "In the code repos, always:\n" + "\n".join(f"- {r}" for r in rules)]
     tagged = [label for label, p in repos if p.release_model == "tags"]
+    checked = [label for label, p in repos if p.release_model == "tags" and relay_config.ci_on_prs(p.repo_root)]
+    ci = ("PRs get a CI run of their own" + (f" in {', '.join(checked)}" if len(checked) < len(tagged) else "") +
+          ": wait until it's green (gh pr checks <n> --watch). And" if checked else "PRs get no CI run:")
     if tagged:
         where = "" if project.kind != "context" else " (" + ", ".join(tagged) + ")"
         deploys = ("Deploys come from CI, never from this machine." if professional else
@@ -349,7 +358,7 @@ def branch_rules(project):
         lines.append(
             f"Release model 'tags'{where}: main is the only long-lived branch. Staging runs an annotated "
             f"vX.Y.Z-rc.N tag and Production runs vX.Y.Z on the same commit of main; tags never move. {deploys} "
-            "PRs get no CI run: before a merge, merge the latest main into "
+            f"{ci} before a merge, merge the latest main into "
             "the branch, run the checks of every app the diff touches (every app, if it touches shared code), "
             "and record the commit, commands and results in the PR; if main moves before the merge, do it again. "
             "After the merge, check the merge commit's CI run and fix forward at once if it fails."
@@ -1051,9 +1060,11 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
             "after the merge, and 'verified' means working on the Staging deployment."
         )
     else:
+        reviewed = plans.applies(project)
         mode_line = (
-            f"MVP mode: you may merge your own PR into {base}, but only after the user says so. "
-            "Review can come after the merge, and 'verified' means working locally end to end."
+            f"MVP mode: you may merge your own PR into {base}, but only after the user says so"
+            f"{', and once its independent review is on it. A person' + chr(39) + 's review' if reviewed else '. Review'} can come "
+            "after the merge, and 'verified' means working locally end to end."
         )
 
     # The rules come first: Claude Code keeps only the first 10,000 characters. A plain folder gets none of git's.

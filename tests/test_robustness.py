@@ -1,6 +1,8 @@
 """Robustness of relay's hooks: commands they can't parse, huge arguments, slow git, other repos named on the command
-line, rebases, a deleted folder, a shadowed stdlib, the config the hooks read, Grep globs, and relay's own files in a
-deploy. Run: python3 -m unittest tests.test_robustness"""
+line, rebases, a deleted folder, a shadowed stdlib, a name defined twice, the config the hooks read, Grep globs, and relay's own
+files in a deploy. Run: python3 -m unittest tests.test_robustness"""
+import ast
+import glob
 import io
 import json
 import os
@@ -476,6 +478,22 @@ class DeletedFolder(unittest.TestCase):
             os.environ.pop("CLAUDE_PROJECT_DIR", None)
             if saved is not None:
                 os.environ["CLAUDE_PROJECT_DIR"] = saved
+
+
+class OneNameOneThing(unittest.TestCase):
+    """A name defined twice in a file quietly replaces the first: a rule can switch another one off, and a test another
+    test, with no error anywhere."""
+
+    def test_nothing_is_defined_twice(self):
+        for path in sorted(glob.glob(os.path.join(os.path.dirname(HERE), "**", "*.py"), recursive=True)):
+            with open(path, encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for where in [tree, *[n for n in tree.body if isinstance(n, ast.ClassDef)]]:
+                names = [n.name for n in where.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and
+                         not any(isinstance(d, ast.Attribute) and d.attr in ("setter", "deleter") for d in n.decorator_list)]
+                names += [t.id for n in where.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)]
+                twice = sorted({n for n in names if names.count(n) > 1})
+                self.assertEqual(twice, [], f"{os.path.relpath(path, os.path.dirname(HERE))}{' ' + where.name if where is not tree else ''}")
 
 
 class IsolatedPython(unittest.TestCase):

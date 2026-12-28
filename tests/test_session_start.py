@@ -998,17 +998,25 @@ def wildcard_before_command(rule):
 class TemplatePermissions(unittest.TestCase):
     """The context-repo template's allow rules approve the everyday reads they're there for, and nothing a * could
     stretch into running a program: git -c, a git config change, git difftool -x, --output, --upload-pack, or
-    python3 -c in front of lane.py."""
+    python3 -c in front of lane.py or tickets.py."""
 
-    with open(os.path.join(HERE, "..", "templates", "context-repo", ".claude", "settings.json")) as f:
-        RULES = json.load(f)["permissions"]
+    KIND = "context-repo"
+    ALSO = ("git switch staging",)
     LANE = "/Users/u/.claude/skills/relay/hooks-handlers/lane.py"
+    TICKETS = "/Users/u/.claude/skills/relay/hooks-handlers/tickets.py"
+
+    def setUp(self):
+        with open(os.path.join(HERE, "..", "templates", self.KIND, ".claude", "settings.json")) as f:
+            self.RULES = json.load(f)["permissions"]
 
     def test_the_everyday_commands_need_no_prompt(self):
         for command in ("git status", "git status --short", "git diff", "git diff --stat HEAD~1 -- NOW.md",
                         "git log --oneline -5", "git show HEAD:NOW.md", "git branch -a", "git fetch origin",
-                        "git fetch -q origin", "git switch staging", "git add NOW.md", 'git commit -m "docs: x" -- NOW.md',
-                        "gh pr view 12", "gh pr checks 12", f'python3 "{self.LANE}" add repos/app va-1 feat/va-1-x',
+                        "git fetch -q origin", *self.ALSO, "git add NOW.md", 'git commit -m "docs: x" -- NOW.md',
+                        "gh pr view 12", "gh pr checks 12", "gh pr review --comment 12 --body-file -",
+                        f'python3 "{self.TICKETS}" show 12 --notes', f"python3 {self.TICKETS} waiting",
+                        f'python3 "{self.TICKETS}" start 12 --file -',  # the guard asks when nobody said yes to it (plans.py)
+                        f'python3 "{self.LANE}" add repos/app va-1 feat/va-1-x',
                         f"python3 {self.LANE} list", f'python3 "{self.LANE}" name Frontend'):
             self.assertEqual(permission(command, self.RULES), "allow", command)
 
@@ -1019,7 +1027,9 @@ class TemplatePermissions(unittest.TestCase):
                         "git diff --output=/tmp/x", "git log -p --output /tmp/x", "git show --output=/tmp/x HEAD",
                         "git fetch --upload-pack='touch /tmp/x' origin", "git fetch --upl='touch /tmp/x' origin",
                         f"python3 -c 'import os' {self.LANE} list", f"python3 /dev/stdin {self.LANE} list",
-                        f'python3 "/dev/stdin" "{self.LANE}" list', "git push origin main"):
+                        f'python3 "/dev/stdin" "{self.LANE}" list', f"python3 -c 'import os' {self.TICKETS} list",
+                        f"python3 /tmp/x.py {self.TICKETS} list", f'python3 "/tmp/x.py" "{self.TICKETS}" list',
+                        "gh pr review 12 --approve", "git push origin main"):
             self.assertNotEqual(permission(command, self.RULES), "allow", command)
 
     def test_no_allow_rule_has_a_wildcard_before_the_command(self):
@@ -1028,6 +1038,13 @@ class TemplatePermissions(unittest.TestCase):
             # Nor a * with words after it, where options could go (Claude Code's check misses one when the word
             # after it holds a * too: git -C repos/* status*). The lane.py path's * is inside one word.
             self.assertNotIn("* ", rule[len("Bash("):-len("*)")], rule)
+
+
+class RepoTemplatePermissions(TemplatePermissions):
+    """The same for a code repo's shared settings."""
+
+    KIND = "repo"
+    ALSO = ("gh run list",)  # and no git switch: its main checkout stays on its base
 
 
 class CodeIntel(unittest.TestCase):

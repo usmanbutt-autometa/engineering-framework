@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(ROOT, "hooks-handlers"))
 sys.path.insert(0, HERE)
 import test_guard  # noqa: E402
 from test_guard import GuardCase, add_config, make_repo  # noqa: E402
+import plans  # noqa: E402
 import relay_config  # noqa: E402
 import session_start  # noqa: E402
 import tickets  # noqa: E402
@@ -67,7 +68,7 @@ class Shelf:
 
     def create(self, kind, title, body, stage, parent=None):
         id = str(len(self.items) + 1)
-        self.items[id] = Item(id, kind, title, body, stage, f"shelf:{id}", parent, at=self._now())
+        self.items[id] = Item(id, kind, title, body, stage, f"shelf:{id}", parent, at=self._now(), author="someone")
         return self.items[id]
 
     def update(self, id, body=None, stage=None, open=None):
@@ -250,6 +251,37 @@ class Process(unittest.TestCase):
             self.assertEqual(tickets.missing(kind, whole, ready_rd()), [])
             with open(os.path.join(tickets.TEMPLATES, f"{kind}.md"), encoding="utf-8") as f:
                 self.assertEqual(list(tickets.sections(f.read())), list(tickets.sections(whole)))
+
+    def test_who_decided_is_read_from_the_items(self):
+        tad = self.tad()
+        self.act(PE).answer(tad.id, False, "Not yet.")
+        self.approve(tad)
+        ticket = self.ticket()
+        self.refused("with no approved plan being built", self.act(EO).record, ticket.id)
+        self.tool.comments[ticket.id] = [Note("**Engineering owner:** coding plan approved 2027-01-04", "stranger", trusted=False)]
+        self.tool.items[ticket.id].stage = "in_progress"  # moved by hand, with an outsider's word for a plan
+        self.refused("with no approved plan being built", self.act(EO).record, ticket.id)
+        self.tool.items[ticket.id].stage = "todo"
+        self.act(EO).start(ticket.id, "The page first.")
+        who = [line.split(" | ")[:2] for line in self.act(EO).record(ticket.id)[1].split("\n")[2:]]
+        self.assertEqual(who, [["| Asked for", "Product owner, someone"], ["| Design approved", "Principal engineer, someone"],
+                               ["| Plan approved", "Engineering owner, someone"], ["| Built", "Claude, for someone"],
+                               ["| Reviewed", "relay's reviewer agent, which didn't build it"], ["| Merged", "the person GitHub shows here"]])
+        self.assertIn(f"[TAD {tad.id}](shelf:{tad.id})", self.act(EO).record(ticket.id)[1])
+        for stage, why in (("staging", None), ("released", None), ("cancelled", "with no approved plan being built")):
+            self.tool.items[ticket.id].stage = stage  # a second pull request comes after the first is merged, or out
+            self.refused(why, self.act(EO).record, ticket.id) if why else self.act(EO).record(ticket.id)
+        self.tool.items[ticket.id].stage = "in_progress"
+        self.act(PE).answer(tad.id, False, "On second thoughts, no.")
+        self.assertIn("| Design sent back | Principal engineer, someone |", self.act(EO).record(ticket.id)[1])
+        bug = self.act(PO).create("bug", "Broken", ready_bug(), parent=self.rd.id)
+        self.act(EO).start(bug.id, "The cause, the fix.")
+        rows = self.act(EO).record(bug.id)[1].split("\n")[2:]
+        self.assertTrue(rows[0].startswith("| Reported | Product owner, someone |"), rows[0])
+        self.assertTrue(rows[1].startswith("| Plan approved |"), rows[1])  # a bug has no design to approve
+        self.tool.items["hand"] = Item("hand", "bug", "Filed by hand", "It broke.", "todo", "shelf:hand", at="2027-01-02T10:00:00Z", author="sam")
+        self.act(EO).start("hand", "x")
+        self.assertIn("| Reported | sam | 2027-01-02,", self.act(EO).record("hand")[1])
 
     def test_a_requirement_with_no_ticket_shows(self):
         two = ready_rd(**{"What it must do": "### R1. Ask\n- Given x, when y, then z.\n### R2. Expire\n- Given x, when y, then z."})
@@ -560,7 +592,7 @@ def issue(n):
     sys.exit("gh: Could not resolve to an Issue with the number of " + n + ".")
 def shown(i):
     return {"number": i["number"], "title": i["title"], "body": i["body"], "state": i["state"].upper(), "url": i["html_url"],
-            "labels": {"nodes": [{"name": n} for n in i["labels"]]}, "parent": i["parent"], "createdAt": "2027-01-03T10:00:00Z",
+            "labels": {"nodes": [{"name": n} for n in i["labels"]]}, "parent": i["parent"], "createdAt": "2027-01-03T10:00:00Z", "author": {"login": "owner"},
             "comments": {"totalCount": len(db["comments"].get(str(i["number"]), [])), "nodes": db["comments"].get(str(i["number"]), [])[-2:]}}
 if a[1] == "graphql":
     given = dict(v.split("=", 1) for f, v in zip(a, a[1:]) if f in ("-f", "-F"))
@@ -607,7 +639,7 @@ out(i)
 ''' % sys.executable
 
 
-class OnGitHub(unittest.TestCase):
+class RealCommand(unittest.TestCase):
     """The real command, in a real project folder, with a stand-in for the GitHub CLI."""
 
     def setUp(self):
@@ -630,6 +662,8 @@ class OnGitHub(unittest.TestCase):
         with open(self.db) as f:
             return json.load(f)
 
+
+class OnGitHub(RealCommand):
     def test_an_rd_to_its_first_ticket(self):
         self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 22 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
@@ -845,6 +879,42 @@ class Guard(GuardCase):
             self.assertEqual(test_guard.run(command, self.repo)[0], 0, command)
 
 
+class KeptHere(RealCommand):
+    """What the actions keep on this machine for the hooks (plans.py), and the record a pull request shows."""
+
+    def kept(self, id):
+        return plans.read(relay_config.find_project(self.repo), id)
+
+    def test_what_was_last_seen_of_a_ticket(self):
+        self.go("product_owner", "create", "bug", "--title", "Broken", "--stage", "todo", "--file", "-", text=ready_bug())
+        self.assertEqual([self.kept("1")[k] for k in ("kind", "stage")], ["bug", "todo"])
+        self.go("product_owner", "move", "1", "cancelled")
+        self.assertEqual(self.kept("1")["stage"], "cancelled")
+        self.go("product_owner", "move", "1", "todo", "--text", "Still wanted.")
+        os.remove(os.path.join(plans.folder(relay_config.find_project(self.repo)), "1.json"))  # another machine
+        self.assertIsNone(self.kept("1"))
+        self.go("", "show", "1")
+        self.assertEqual([self.kept("1")[k] for k in ("kind", "stage")], ["bug", "todo"])
+        self.assertIn("comes after `start`", self.go("", "record", "1")[1])
+        self.env["CLAUDE_CODE_SESSION_ID"] = "11111111-aaaa"
+        self.go("engineering_owner", "start", "1", "--file", "-", text="The cause, the fix.")
+        self.assertEqual([self.kept("1")[k] for k in ("stage", "session")], ["in_progress", "11111111-aaaa"])
+        plans.keep(relay_config.find_project(self.repo), Item("1", "bug", "Broken", stage="todo"))  # what another machine knows
+        self.env["CLAUDE_CODE_SESSION_ID"] = "22222222-bbbb"
+        self.assertIn("is already at in_progress", self.go("engineering_owner", "start", "1", "--file", "-", text="x")[1])
+        self.assertEqual([self.kept("1").get(k) for k in ("stage", "session")], ["in_progress", None])  # it does now
+        code, said = self.go("", "record", "#1")
+        self.assertEqual(code, 0)
+        self.assertTrue(said.startswith("## Who decided\n\n| What | Who | When and where |"), said)
+        self.assertIn("| Reported | Product owner, owner | 2027-01-03, [bug 1](https://github.com/someone/sample/issues/1) |", said)
+        self.assertIn(self.kept("1")["record"], said)
+        self.go("engineering_owner", "move", "1", "in_review")
+        self.assertIn("Plan approved", self.kept("1")["record"])
+        self.go("engineering_owner", "move", "1", "staging")
+        self.go("product_owner", "move", "1", "todo", "--text", "Still broken.")
+        self.assertEqual([self.kept("1").get(k) for k in ("stage", "record")], ["todo", None])  # a new plan, a new record
+
+
 class SharedSettings(GuardCase):
     """The project's settings and notes are the team's: in the repo, changed by a PR a person reads."""
 
@@ -1004,7 +1074,7 @@ TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|A
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
 NOT_YET = {"feedback", "sprint", "weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
-MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "agents/briefer.md", "agents/reviewer.md", *(
+MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "agents/briefer.md", "agents/reviewer.md", *(
     f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "modes", "conventions", "lanes", "twelve-factor",
                                         "release-models", "release-steps", "notes", "init-steps", "context-check", "context-repo")), *sorted(
     os.path.relpath(os.path.join(d, f), ROOT) for d, _, files in os.walk(os.path.join(ROOT, "templates")) for f in files))
@@ -1039,6 +1109,7 @@ class Connectors(unittest.TestCase):
         for path in found:
             kind = os.path.basename(path)[:-3]
             self.assertIn(kind, relay_config.TRACKERS)
+            self.assertIn(kind, relay_config.ITEM_IDS)  # without it, nothing holds a ticket's code to its plan (plans.py)
             module = tickets.connector(relay_config.Project({"tracker": {"kind": kind}}, "/x", "code"))
             tool = module.connect({"repo": "someone/sample"})
             for name, wanted in inspect.getmembers(Shelf, inspect.isfunction):

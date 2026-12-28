@@ -21,12 +21,9 @@
       "Bash(gh run watch*)",
       "Bash(python3 /*/hooks-handlers/lane.py *)",
       "Bash(python3 \"/*/hooks-handlers/lane.py\" *)",
-      "Bash(python3 /*/hooks-handlers/tickets.py show *)",
-      "Bash(python3 \"/*/hooks-handlers/tickets.py\" show *)",
-      "Bash(python3 /*/hooks-handlers/tickets.py list*)",
-      "Bash(python3 \"/*/hooks-handlers/tickets.py\" list*)",
-      "Bash(python3 /*/hooks-handlers/tickets.py waiting*)",
-      "Bash(python3 \"/*/hooks-handlers/tickets.py\" waiting*)"
+      "Bash(python3 /*/hooks-handlers/tickets.py *)",
+      "Bash(python3 \"/*/hooks-handlers/tickets.py\" *)",
+      "Bash(gh pr review --comment *)"
     ],
     "ask": [
       "Bash(git push*)",

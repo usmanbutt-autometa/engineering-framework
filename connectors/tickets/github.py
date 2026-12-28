@@ -18,7 +18,7 @@ KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73
                 "spike": "c5def5", "release": "0052cc"}
 STAGE = "stage: "
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
-ISSUE = "number title body state url createdAt labels(first: 100) { nodes { name } } parent { number url }"
+ISSUE = "number title body state url createdAt author { login } labels(first: 100) { nodes { name } } parent { number url }"
 NOTE = "body createdAt authorAssociation author { login }"
 MAX_BODY = 65536  # GitHub's own limit on an issue's text
 
@@ -92,7 +92,8 @@ class GitHub:
         kind = next((k for k, label in KIND_LABELS.items() if label in names), None)
         stage = next((s for s in STAGES.get(kind, ()) if stage_label(s) in names), None)
         return Item(d["number"], kind, d["title"], d["body"], stage, d["url"],
-                    d["parent"]["number"] if self.ours(d["parent"]) else None, d["state"] == "OPEN", d["createdAt"])
+                    d["parent"]["number"] if self.ours(d["parent"]) else None, d["state"] == "OPEN", d["createdAt"],
+                    author=(d.get("author") or {}).get("login", ""))
 
     def get(self, id):
         item = self.item(self.read(ISSUE, self.number(id)))
@@ -122,7 +123,7 @@ class GitHub:
     def create(self, kind, title, body, stage, parent=None):
         self.fits(body)
         d = self.send("issues", {"title": title, "body": body, "labels": [KIND_LABELS[kind], stage_label(stage)]})
-        item = Item(d["number"], kind, title, body, stage, d["html_url"], parent)
+        item = Item(d["number"], kind, title, body, stage, d["html_url"], parent, author=(d.get("user") or {}).get("login", ""))
         if parent:
             try:
                 self.send(f"issues/{self.number(parent)}/sub_issues", {"sub_issue_id": d["id"]})

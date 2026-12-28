@@ -40,7 +40,10 @@
       "Bash(gh pr diff*)",
       "Bash(gh pr checks*)",
       "Bash(python3 /*/hooks-handlers/lane.py *)",
-      "Bash(python3 \"/*/hooks-handlers/lane.py\" *)"
+      "Bash(python3 \"/*/hooks-handlers/lane.py\" *)",
+      "Bash(python3 /*/hooks-handlers/tickets.py *)",
+      "Bash(python3 \"/*/hooks-handlers/tickets.py\" *)",
+      "Bash(gh pr review --comment *)"
     ],
     "ask": [
       "Bash(git push*)",
@@ -77,7 +80,8 @@
       "Bash(rtk git -C * branch -D*)",
       "Bash(rtk git -C * stash drop*)",
       "Bash(rtk git -C * stash clear*)",
-      "Bash(python3 * *hooks-handlers/lane.py*)"
+      "Bash(python3 * *hooks-handlers/lane.py*)",
+      "Bash(python3 * *hooks-handlers/tickets.py*)"
     ]
   }
 }

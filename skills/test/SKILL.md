@@ -42,7 +42,7 @@ Say which each finding is, and let them correct you:
 | something nobody asked for before | a new need, with `/relay:rd`; this can still pass |
 
 ## 5. Record their answer
-Sum up in a few lines: what they tried and what they saw, what wasn't tried, and what you'll file. Ask one thing: pass it, or send it back. Then, on their answer:
+Sum up in a few lines: what they tried and what they saw, what wasn't tried, and what you'll file. Ask one thing, by its number: pass it, or send it back. Then, on their answer:
 - **Pass:** `move <id> ready_for_release --text "Passed on <version>, <where>. Tried: <what>. Not tried: <what, or nothing>."`
 - **Send back:** `move <id> todo --to engineering_owner --text "<each thing that isn't right: the step, what they saw, what they should have seen>"`. When they now want something other than what it asked for, say so to them, and once they've said what it should be, change its text too with `revise` (an RD's ticket is engineering's to change: the note is enough, or `/relay:rd` when the requirement itself changes).
 
