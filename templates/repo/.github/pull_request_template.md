@@ -8,6 +8,10 @@ Ticket: <link. Never "Closes": a ticket is closed when it's released>
 
 1. <The steps, from a fresh start.>
 
+## Who decided
+
+<Who asked for it, who approved the design and the plan, who built it. relay reads it from the ticket.>
+
 ## Before it merges
 
 - [ ] The notes in `claude-context/` say what's new, and nothing in them is untrue now

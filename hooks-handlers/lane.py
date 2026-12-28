@@ -269,6 +269,8 @@ def claim_lane(path, session, kind, ticket, name, take_over):
     who = marker.get("name") or f"session {short(session)}"
     ticket_text = f", {marker['ticket']}" if marker.get("ticket") else ""
     if outcome["theirs"]:  # the room hears of a new claim or a take-over, not of a session claiming its own again
+        import plans
+        plans.hand_over(relay_config.find_project(path), old, session)
         what = marker.get("ticket") or f"the {marker['kind']} lane {os.path.basename(path.rstrip(os.sep))}"
         post_event(path, session, marker.get("name"), f"took over {what} from {owner(old)}")
     elif old is None and marker["kind"] == "ticket" and marker.get("ticket"):

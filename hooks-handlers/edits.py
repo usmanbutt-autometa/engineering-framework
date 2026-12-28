@@ -32,6 +32,8 @@ Before an edit (PreToolUse), in a relay project, the file is judged where it rea
     says so): re-read it and change only your own lines, or message that session.
   - while the relay.json that would decide doesn't parse, another session's held lane is still refused, and a
     tracked file in a main checkout asks: fix the config first.
+  - A file in a lane whose ticket's plan the user hasn't approved is refused, and one in a lane that's no ticket's asks,
+    once for that lane (plans.py). In a session that acts only for the product owner, any file of the code is refused.
   - An edit that gives Claude Code's settings (.claude/settings.json, settings.local.json) another RELAY_ROLE is refused:
     a session's role is the user's to set, or a session could approve as anyone (tickets.md, "Who's acting").
   A question's reason is shown only to the user, so what Claude should do (tell the linked lanes' sessions first,
@@ -62,6 +64,7 @@ import json  # noqa: E402
 import re  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plans  # noqa: E402
 import relay_config  # noqa: E402
 
 TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -492,6 +495,8 @@ def question(path, session, cwd, ignored=False, follow=True, removal=False):
                 return "ask", reason
             return "ask", reason + will_tell(links), tell_first(links)
         name = shown(real, cwd)
+    if project.kind != "context" and found["rel"] != "." and plans.product_reads(project) and not git_ignored(found):
+        return "deny", plans.product_refusal(f"change {name}")
     marker = others_lane(found, session)
     if marker:
         return "deny", lane_refusal(name, marker)  # git ignoring the file changes nothing: it's their folder
@@ -505,8 +510,11 @@ def question(path, session, cwd, ignored=False, follow=True, removal=False):
         if project.kind != "context" and not found["linked"] and lanes_apply(found):
             return "deny", main_checkout_refusal(found, name, cwd)
         return None
-    if found["linked"] and project.kind != "context":
-        return None  # a lane that's this session's, or nobody's
+    if found["linked"] and project.kind != "context":  # a lane that's this session's, or nobody's
+        held = plans.check(project, found["top"], True, [found["rel"]])
+        if held and removal and (found["rel"] == "." or not tracked(found)):
+            held = None  # the lane itself, or what was never part of the code: clearing up
+        return held if held and not git_ignored(found) else None
     if project.kind != "context" and not found["linked"]:  # a code repo's main checkout
         if lanes_apply(found):
             is_tracked = tracked(found)
@@ -709,6 +717,17 @@ def record(paths, session):
         relay_config.record_edit(top, session, address, files)
 
 
+def settle(path):
+    """After an edit went through in a lane that's no ticket's: the user was asked before it (plans.check), and said yes."""
+    found = checkout(os.path.realpath(path), root=True)
+    if found is None or not found["linked"]:
+        return
+    project = relay_config.find_project(found["top"], top=found["top"], common=found["common"])
+    held = plans.check(project, found["top"], True, [found["rel"]]) if project is not None else None
+    if held and held[0] == "ask" and not git_ignored(found):
+        plans.allow(found["top"])
+
+
 def touch_own_lane(path, session):
     """An edit in this session's own lane counts as work there, as a Bash command run in it does (the guard's
     heartbeat): it keeps the lane active and its owner's address fresh, however the session names its files."""
@@ -736,6 +755,7 @@ def main():
             text = "\n".join(t for t in (note(path, session), linked_note(path, session, cwd)) if t)
             record([path], session)
             touch_own_lane(path, session)
+            settle(path)
             if text:
                 # Context for Claude after a tool call: hookSpecificOutput with hookEventName "PostToolUse" and
                 # additionalContext, "a string added to Claude's context alongside the tool result"
@@ -746,7 +766,8 @@ def main():
             return 0
         if event != "PreToolUse":
             return 0
-        result = room_refusal(path, cwd) or role_refusal(path, tool_input) or question(path, session, cwd)
+        result = room_refusal(path, cwd) or (("deny", plans.KEPT) if plans.kept(path) else None) or \
+            role_refusal(path, tool_input) or question(path, session, cwd)
         if result and result[0] == "deny":
             # Exit 2 blocks the tool call and shows stderr to Claude (https://code.claude.com/docs/en/hooks,
             # "Exit code 2 behavior"), so Claude reads what to do instead; an "ask" reason reaches only the user.

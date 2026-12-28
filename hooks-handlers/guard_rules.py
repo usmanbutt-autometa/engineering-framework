@@ -132,6 +132,7 @@ import shutil  # noqa: E402
 import subprocess  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plans  # noqa: E402
 import relay_config  # noqa: E402
 import secret_scan  # noqa: E402
 from relay_config import Project, config_problem, find_project, git  # noqa: E402
@@ -1046,6 +1047,7 @@ class Session:
         self._once = {}  # an ask given once per session -> its key for relay_config.note_once (ask_once)
         self._denies = []  # why Claude should do something else instead, one reason per step (deny)
         self.added = {}  # repo root -> paths an earlier git add in this command stages
+        self.dropped = {}  # and the deletions such a git add stages
         self.committed = {}  # repo root -> the files earlier git commits in this command take (check_commit)
         self.loaded = None  # a real env file an earlier step loaded into the shell (. .env)
         self._rtk = None  # whether rtk's hook rewrites grep to the system grep here
@@ -1322,6 +1324,7 @@ def check_commit(args, repo):
 
     files, from_tree = committed_files(args, repo)
     repo.session.committed.setdefault(repo.root, set()).update(files)
+    check_plan(args, files, from_tree, repo)
     secrets = sorted({p for p in files if is_secret(p)})
     if secrets:
         raise Block(
@@ -1338,6 +1341,47 @@ def check_commit(args, repo):
         shown = ", ".join(sorted(files)[:8]) + (f" and {len(files) - 8} more" if len(files) > 8 else "")
         raise Ask(f"Commit to {team}'s context repo (the team's own), on {branch}: {shown or 'the staged files'}. "
                   "It stays on this machine until a push, which asks again.")
+
+
+def check_plan(args, files, from_tree, repo):
+    """No commit in a ticket's lane before its plan is approved, however the files changed: written, deleted or moved
+    (plans.check). In a merge, what's judged is what the lane settles itself, not what the other side brings in. from_tree:
+    the files that are committed as they are on disk."""
+    found = relay_config.checkout_of(repo.dir) if repo.dir != UNKNOWN and plans.applies(repo.project) else None
+    if not found or not found["linked"]:
+        return
+    files = set(files) | set(committed_files(args, repo, gone=True)[0])
+    if git(repo.dir, "rev-parse", "-q", "--verify", "MERGE_HEAD") is not None:
+        staged = git_paths(repo.dir, "diff", "--cached", "--name-only", "MERGE_HEAD")
+        on_disk = git_paths(repo.dir, "diff", "--name-only", "MERGE_HEAD") if from_tree else []
+        if staged is not None and on_disk is not None:
+            files &= set(staged) | set(from_tree) & set(on_disk)
+    hold_to_plan(plans.check(repo.project, found["top"], True, sorted(files), commit=True), repo.session)
+
+
+def hold_to_plan(held, session):
+    """Refuse or ask what plans.check says to."""
+    if held and held[0] == "deny":
+        raise Block(held[1])
+    if held:
+        session.ask, session.context = held[1], held[2]
+        note_allowed(held[3])
+
+
+def check_replay(sub, rest, d, session):
+    """git revert, cherry-pick and am put code in a lane and commit it, and git apply puts it there, so they wait for its plan
+    too (plans.check). --abort, --quit and --skip only take one back, and --check and the like only look."""
+    flags = {a for a in rest if a.startswith("-")}
+    project, found = session.project(d), relay_config.checkout_of(d)
+    if not plans.applies(project) or not found or not found["linked"] or flags & {
+            "--abort", "--quit", "--skip", "--check", "--stat", "--numstat", "--summary"}:
+        return
+    commits = [a for a in strip_options(rest, {"-m", "--mainline", "-X", "-s", "--strategy", "--strategy-option"}) if not a.startswith("-")]
+    named = commits and sub in ("revert", "cherry-pick") and "$" not in "".join(commits)
+    files = git_paths(d, "show", "--name-only", "--format=", *commits) if named else None
+    held = plans.check(project, found["top"], True, sorted(files) if files is not None else ["what it brings in"] if commits else [],
+                       commit=sub != "apply" and not flags & {"-n", "--no-commit"})
+    hold_to_plan(held, session)
 
 
 NOW_MAX_LINES = 40
@@ -1636,8 +1680,8 @@ COMMIT_VALUE_OPTIONS = {
 }
 
 
-def committed_files(args, repo):
-    """(files the commit will contain, those whose content comes from the working tree).
+def committed_files(args, repo, gone=False):
+    """(files the commit will contain, those whose content comes from the working tree); with gone, the files it deletes.
 
     Plain git commit takes what's staged; -a adds every tracked change. git commit <paths> (or -o <paths>)
     takes only those paths, as they are on disk, and -i <paths> adds them to what's staged.
@@ -1657,11 +1701,12 @@ def committed_files(args, repo):
             paths.append(a)
         i += 1
 
-    staged = git_paths(repo.dir, "diff", "--cached", "--name-only", "--diff-filter=d") or []
-    added = repo.session.added.get(repo.root, set())  # staged by a git add earlier in this command
+    which = "--diff-filter=D" if gone else "--diff-filter=d"
+    staged = git_paths(repo.dir, "diff", "--cached", "--name-only", which) or []
+    added = (repo.session.dropped if gone else repo.session.added).get(repo.root, set())  # staged by a git add earlier in this command
     named = None
     if paths and not any("$" in p for p in paths):
-        named = git_paths(repo.dir, "diff", "--name-only", "--diff-filter=d", "HEAD", "--", *paths)
+        named = git_paths(repo.dir, "diff", "--name-only", which, "HEAD", "--", *paths)
     if named is not None:
         top = git(repo.dir, "rev-parse", "--show-toplevel") or repo.dir
         prefixes = [posixpath.normpath(os.path.relpath(os.path.join(repo.dir, p), top)) for p in paths]
@@ -1670,7 +1715,7 @@ def committed_files(args, repo):
         }
         return sorted(from_tree | set(staged) | added if include else from_tree), from_tree | (added if include else set())
     if any(a in ("-a", "--all") or re.match(r"^-[a-zA-Z]*a[a-zA-Z]*$", a) for a in args):
-        files = sorted(set(staged) | added | set(git_paths(repo.dir, "diff", "--name-only", "--diff-filter=d") or []))
+        files = sorted(set(staged) | added | set(git_paths(repo.dir, "diff", "--name-only", which) or []))
         return files, set(files)
     return sorted(set(staged) | added), set(added)
 
@@ -1737,8 +1782,10 @@ def check_add(args, repo):
     check_claude_worktrees(repo, paths, update_only and not stage_all)
 
     # What this add stages, so a git commit later in the same command is checked against it.
+    gone = []
     if update_only:
         found = git_paths(repo.dir, "diff", "--name-only", "--diff-filter=d", "--", *paths) or []
+        gone = git_paths(repo.dir, "diff", "--name-only", "--diff-filter=D", "--", *paths) or []
     else:
         force = bool(opts & {"-f", "--force"})  # git add -f stages ignored files too
         entries = git_paths(repo.dir, "status", "--porcelain", "--untracked-files=all",
@@ -1749,6 +1796,8 @@ def check_add(args, repo):
             i += 2 if {"R", "C"} & set(code) else 1
             if path and "D" not in code and (code != "!!" or force):
                 found.append(path)
+            elif path and "D" in code:
+                gone.append(path)
     secrets = sorted({p for p in found if is_secret(p)})
     if secrets:
         raise Block(
@@ -1756,6 +1805,7 @@ def check_add(args, repo):
             "env files, keys and credentials never go into git."
         )
     repo.session.added.setdefault(repo.root, set()).update(found)
+    repo.session.dropped.setdefault(repo.root, set()).update(gone)
 
 
 def check_claude_worktrees(repo, paths, tracked_only):
@@ -2989,6 +3039,7 @@ def nothing_at(path, repo_dir):
 # checkout stays on <base> for every session. A lane's marker (relay_config.lane_marker) says whose it is.
 
 session_id = None  # the Claude Code session running this command (the hook input's session_id)
+transcript = None  # where Claude Code keeps that session's conversation (transcript_path), for check_approval
 REPO_WIDE = {".", "./", ":/", ":/.", ":(top)", ":(top).", "*"}  # pathspecs that take every file in the checkout
 DISCARDS = (
     "This hides or throws away every uncommitted change in this checkout, another session's included."
@@ -3918,6 +3969,8 @@ def check_writes(words, session, base=None, follow=True, removals=(), script=Non
                 session.writes.add(path)
                 if CLAUDE_SETTINGS_RE.search(path) and named not in removals:
                     check_settings_write(path, session)
+                if plans.kept(path):
+                    raise Block(plans.KEPT)
                 targets.append((path, named))
     if len(targets) > 2 and session_id and not session.deny:
         batch_git([(p, follow and n not in removals) for p, n in targets[:WRITE_CHECKS - session.write_checks]])
@@ -3994,6 +4047,8 @@ def judge_write(path, session, follow, script, removal=False):
     elif result and session.write_asks < WRITE_ASKS:
         session.write_asks += 1
         session.ask = result[1]
+        if len(result) > 3:
+            note_allowed(result[3])
         if len(result) > 2:  # what Claude should do, from 0.15.3: the reason reaches only the user
             session.context = result[2]
         note_linked_file(path)
@@ -5206,15 +5261,15 @@ def check_version_bump(program, args, session, env=()):
         raise Block(f"{what} would also tag this commit {name}. {b}")
 
 
-def lane_py_call(program, args):
-    """(prefix, arguments) of a run of lane.py: python3 [-I -B …] <path>/lane.py <arguments>, also through what
+def lane_py_call(program, args, script="lane.py"):
+    """(prefix, arguments) of a run of lane.py, or of another of relay's scripts: python3 [-I -B …] <path>/lane.py <arguments>, also through what
     the step's program runs it with (a wrapper named by its path, /usr/bin/env python3 …, which command_position
     leaves as the program; uv, poetry, pdm, pipenv, hatch or rye run, and npx-like runners: deploy_program), or run
     by such a runner itself (uv run lane.py). prefix is the words of those wrappers before it, by their own names
     (env -u …), for identity_change. None for any other step; only those programs are looked into."""
     prefix = []
     for _ in range(4):  # env inside uv run inside env …
-        if PYTHON_RE.match(program) or program == "lane.py" and prefix:
+        if PYTHON_RE.match(program) or program == script and prefix:
             break
         if program in WRAPPERS:
             words = [program] + list(args)
@@ -5230,14 +5285,14 @@ def lane_py_call(program, args):
             return None
         prefix.append(program)
         program, args = found
-    if program == "lane.py":
+    if program == script:
         return prefix, list(args)
     if not PYTHON_RE.match(program):
         return None
     i = 0
     while i < len(args) and args[i].startswith("-"):
         i += 2 if args[i] in PYTHON_VALUE_FLAGS else 1
-    return (prefix, args[i + 1:]) if i < len(args) and os.path.basename(args[i]) == "lane.py" else None
+    return (prefix, args[i + 1:]) if i < len(args) and os.path.basename(args[i]) == script else None
 
 
 def lane_py_args(program, args):
@@ -5258,6 +5313,84 @@ def check_take_over(program, args, session):
     rest = lane_args[1:lane_args.index("--")] if "--" in lane_args else lane_args[1:]
     if any(len(a) > 3 and "--take-over".startswith(a) for a in rest):
         session.ask = TAKE_OVER
+
+
+# What tickets.py records as the user's own decision, and what they're asked when the conversation doesn't show it.
+APPROVALS = {"start": "Approve the plan for {}, so that Claude starts on it?", "approve": "Approve {}, in your name?",
+             "pass": "Pass {}, in your name: you've tried it, and it can be released?"}
+TICKETS_VALUE_OPTIONS = {"--file", "--version", "--text", "--to"}
+tickets_runs = []  # the actions this command runs through tickets.py, as far as its words show (check_approval)
+HIDDEN_APPROVAL_RE = re.compile(r"\b(start|approve)\s+[\"']?#?([\w-]*\d[\w-]*)")
+
+
+def named_script(args, session):
+    """args with the script python runs spelled out, when an earlier step put its path in a variable (T=…/tickets.py;
+    python3 $T start 14)."""
+    i = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
+    return list(args) if i is None or "$" not in args[i] else [*args[:i], *expand_word(args[i], session), *args[i + 1:]]
+
+
+def given_plan(args, session, inputs):
+    """(the text `tickets.py start` is given, where it is): from a heredoc, a pipe, < or its --file. "" when it can't be read."""
+    source = option_value(args, "--file") or "-"
+    texts = [session.bodies[int(m.group(1))] for m in map(HEREDOC_TOKEN_RE.match, args) if m and int(m.group(1)) < len(session.bodies)]
+    files = expand_word(source, session)
+    if source == "-":
+        texts += [t for kind, t in inputs if kind == "text"] if not texts else []
+        files = [f for kind, f in inputs if kind == "file"] if not texts else []
+    for f in files:
+        try:
+            with open(os.path.join(session.cwd, os.path.expanduser(f)), encoding="utf-8", errors="replace") as fh:
+                texts.append(fh.read(200_000))
+        except OSError:  # an earlier step of the command may write it, from a heredoc
+            texts += session.bodies
+    return "\n".join(texts), f"in {files[0]}" if files and not session.bodies else "in the command"
+
+
+def check_approval(program, args, session, inputs):
+    """tickets.py start (a plan), approve (a design, a release) and move … ready_for_release (what the product owner has
+    tried) record the user's decision. Each goes through right after their own yes to that item, and a plan only when it's one
+    they've been shown (plans.unsaid); otherwise it asks them, so Claude can't decide in their place. Starting a spike lets no
+    code be written, and it's filed only after the yes, so nobody could have named it: that passes."""
+    call = lane_py_call(program, named_script(args, session), "tickets.py")
+    if not call or not call[1] or "$" in call[1][0]:  # $@ in a shell function: check_hidden_approval
+        return
+    tickets_runs.append(call[1][0])
+    if session.cwd == UNKNOWN:
+        return
+    action, rest, words = call[1][0], call[1][1:], []
+    while rest:
+        rest = strip_options(rest, TICKETS_VALUE_OPTIONS)
+        words += rest[:1]
+        rest = rest[1:]
+    if action == "move" and words[1:2] == ["ready_for_release"]:
+        action = "pass"
+    project = session.project(session.cwd) if action in APPROVALS and words else None
+    if not plans.applies(project):
+        return
+    plan, where = given_plan(call[1], session, inputs) if action == "start" else (None, "in the command")
+    for id in (w.lstrip("#") for w in expand_word(words[0], session)):
+        ask_approval(action, id, plan, where, project, session)
+
+
+def ask_approval(action, id, plan, where, project, session):
+    """Ask the user for their decision on an item, unless the conversation shows it."""
+    if action == "start" and (plans.read(project, id) or {}).get("kind") == "spike":
+        return
+    why = plans.unsaid(transcript, id, plan, asked=None if action == "start" else action)
+    if why:
+        session.ask = f"{APPROVALS[action].format(id)} relay asks because {why}. What would be recorded is {where}."
+        session.context = (f"That's the user's own decision, and {why}. If they say no, nothing is recorded: show them what "
+                           f"you'd record for {id}, name it by its number, and wait for their yes.")
+
+
+def check_hidden_approval(command, session):
+    """The same for a command that runs tickets.py where its words can't show it: through a shell function, or from a
+    variable that holds more than its path."""
+    project = session.project(session.start) if "tickets.py" in command and not tickets_runs else None
+    if plans.applies(project):
+        for action, id in HIDDEN_APPROVAL_RE.findall(command):
+            ask_approval(action, id, "\n".join(session.bodies) if action == "start" else None, "in the command", project, session)
 
 
 def check_lane_add(program, args, session):
@@ -5286,6 +5419,8 @@ def check_lane_add(program, args, session):
         return
     repo_dir = os.path.normpath(os.path.join(session.cwd, os.path.expanduser(words[0])))
     project = session.project(repo_dir)
+    if plans.product_reads(project):
+        raise Block(plans.product_refusal("make a lane"))
     if project is None or project.kind == "context":
         return
     repo = Repo(session, repo_dir, project)
@@ -5495,7 +5630,10 @@ def gh_api_request(args):
 
 
 def check_pr_base(base, head, repo, api=False):
-    """A new PR targets the base branch, and under branches the release PR (staging into main) is the user's."""
+    """A new PR targets the base branch, and under branches the release PR (staging into main) is the user's. A product
+    owner's session opens none."""
+    if plans.product_reads(repo.project):
+        raise Block(plans.product_refusal("open a pull request"))
     head = head.rpartition(":")[2] if head else head  # owner:branch
     if base == repo.release and head == repo.base and repo.release_model != "tags":
         raise Block(
@@ -5524,10 +5662,14 @@ def check_pr_base(base, head, repo, api=False):
     )
 
 
+def pr_head(head):
+    """The branch a PR's --head names (owner:branch), or None for the one that's checked out, as far as can be told."""
+    if not head or CURRENT_BRANCH_TOKEN in head or "$" in head or "`" in head:
+        return None
+    return head.rpartition(":")[2]
+
+
 NOTES = "claude-context"  # a code repo's shared notes (notes.md)
-# What a change to doesn't need a word in the notes: documents, and how the repo itself is set up.
-NOT_CODE_RE = re.compile(r"^(?:claude-context|docs|\.github|\.claude|\.vscode)/|\.md$|"
-                         r"(?:^|/)(?:LICEN[CS]E(?:\.\w+)?|\.gitignore|\.gitattributes|\.editorconfig)$")
 
 
 def check_notes(base, head, repo):
@@ -5541,18 +5683,186 @@ def check_notes(base, head, repo):
         repo.dir, "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}") is not None), None) if base and "$" not in base else None
     if ref is None or git(repo.dir, "cat-file", "-t", f"{ref}:{NOTES}") != "tree":
         return
-    if head and (CURRENT_BRANCH_TOKEN in head or "$" in head or "`" in head):
-        head = None  # the one that's checked out, as far as can be told
-    head = head.rpartition(":")[2] if head else None  # owner:branch
+    head = pr_head(head)
     changed = (git(repo.dir, "diff", "--name-only", f"{ref}...{head or 'HEAD'}") or "").split("\n")
     if not head or head == repo.branch():
         changed += sorted(repo.session.committed.get(repo.root, ()))
-    code = [p for p in changed if p and not NOT_CODE_RE.search(p)]
+    code = [p for p in changed if p and not plans.NOT_CODE_RE.search(p)]
     if code and not any(p.startswith(NOTES + "/") for p in changed):
         raise Block(f"This PR changes code ({', '.join(code[:3])}{', …' if len(code) > 3 else ''}) and nothing in {NOTES}/, so "
                     "whoever works here next won't know. Say it in the same PR: a dated line in "
                     f"{NOTES}/changelog.md, and architecture.md, environments/ or decisions/ where what they say is no longer "
                     "true, or a choice was made. Commit it, push, and open the PR again.")
+
+
+def gh_body(cleaned, session):
+    """The text a gh command gives a PR, as far as the command shows it: its --body, a heredoc, or a file. None when
+    it's somewhere that can't be read from here."""
+    texts, files = list(session.bodies), []
+    for i, a in enumerate(cleaned):
+        key, eq, value = a.partition("=") if a.startswith("--") else (a, "", "")
+        value = value if eq else cleaned[i + 1] if i + 1 < len(cleaned) else ""
+        if key in ("--body", "-b"):
+            texts.append(value)
+            files += CAT_SUBST_RE.findall(value)
+        elif cleaned[:1] == ["api"] and key in ("-f", "--raw-field", "-F", "--field"):
+            name, _, text = value.partition("=")
+            if name == "body":
+                texts.append(text)
+                files += [text[1:]] if text.startswith("@") else CAT_SUBST_RE.findall(text)
+        elif key in ("--body-file", "-F"):
+            files.append(value)
+    for f in files:
+        path = os.path.join(session.cwd, os.path.expanduser(f)) if session.cwd != UNKNOWN else f
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                texts.append(fh.read(1_000_000))
+        except OSError:
+            if not session.bodies:  # not one an earlier step of the command writes from a heredoc
+                return None
+    return "\n".join(texts)
+
+
+def lane_items(lane, repo, head=None, merging=False):
+    """The items a pull request from a lane is for: its ticket, or those a batch's commits name (head: its branch, when it
+    isn't the one checked out). When they name none, what the batch's session is building now; not at a merge, which may come
+    days later, with the next batch under way."""
+    marker = lane["marker"] if lane and isinstance(lane.get("marker"), dict) else {}
+    id = plans.item_id(repo.project, marker.get("ticket")) if marker.get("kind") == "ticket" else None
+    if id or not plans.is_batch(repo.project, marker):
+        return [id] if id else []
+    subjects = git(repo.dir, "log", "-500", "--format=%s", f"origin/{repo.base}..{head or lane['branch'] or 'HEAD'}") or ""
+    return plans.named_in(repo.project, subjects) or ([] if merging else plans.batch_items(repo.project, lane["path"]))
+
+
+def missing_record(ids, text, project, merging=False):
+    """The first of the items whose record (tickets.py record: who asked, approved and built) a PR's text lacks. At a merge,
+    an item whose record this machine never made needs only the line that says who approved its plan."""
+    lines = [" ".join(line.split()) for line in text.split("\n")]
+    for id in ids:
+        record = (plans.read(project, id) or {}).get("record") or ""
+        rows = [" ".join(line.split()) for line in record.split("\n") if line.startswith("| ")]
+        if merging and not rows and any(line.startswith("| Plan approved |") and plans.names(id, line) for line in lines):
+            continue
+        if not rows or any(row not in lines for row in rows):
+            return id
+    return None
+
+
+def check_record(head, cleaned, repo):
+    """A ticket's PR says who asked for it, who approved it and who built it, in the lines tickets.py gives (record), so
+    that they come from the tickets and nobody makes them up. A text that can't be read from here passes, and so does one
+    this same command gets from `record`: the merge looks again (check_page)."""
+    lanes = lane_branches(repo.dir, every=True) if plans.applies(repo.project) else []
+    lane = next((x for x in lanes if (x["branch"] == head if head else x["here"])), None)
+    ids = lane_items(lane, repo, head)
+    written_now = "tickets.py" in hook_command and re.search(r"\brecord\s+[\"']?[#$\w]", hook_command)
+    text = gh_body(cleaned, repo.session) if ids and not written_now else None
+    left = missing_record(ids, text, repo.project) if text is not None else None
+    if left:
+        raise Block(f"This PR doesn't say who decided, approved and built {left}, as this machine knows it. Run `tickets.py record "
+                    f"{left}` and put what it prints in the PR's text, as it is: it's read from the ticket, so nobody has to "
+                    "remember it (merge-steps.md, step 9)." + (
+                        f" If {left} isn't in this PR, name the tickets that are in its commits' subjects (#{left}), as a batch does."
+                        if plans.is_batch(repo.project, lane["marker"]) else ""))
+
+
+# What the reviewer agent's report ends with on the PR (the review skill): the commit it read, and the one in which what it
+# asked for was fixed, when there is one.
+REVIEW_RE = re.compile(r"<!-- relay:review of ([0-9a-f]{7,40})\b(?:, fixed in ([0-9a-f]{7,40})\b)?")
+TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo
+
+
+def check_merge_role(repo):
+    """The merge is where a change gets its authority, so it takes an engineering role, where the project has roles."""
+    mine = relay_config.session_roles()[0]
+    if plans.applies(repo.project) and not set(mine) & set(relay_config.ENGINEERING):
+        who = " and ".join(relay_config.SESSION_ROLES[r] for r in mine) or "none"
+        raise Block(f"Merging takes the engineering owner's authority. This session's role: {who}. The user sets a role when "
+                    "they start Claude Code; leave this merge to them until then.")
+
+
+def own_change(ref, repo):
+    """What a PR whose head is ref changes in the code: {file: its removed and added lines, or what it is when it has none (a
+    new empty file, a binary one)}, whatever its base has gained in the meantime. None when this clone can't tell: a commit it
+    doesn't have."""
+    if git(repo.dir, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") is None:
+        return None
+    # Spelled out, since a person's own git config may print a diff another way.
+    out = git(repo.dir, "-c", "core.quotePath=false", "diff", "-U0", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv",
+              "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", f"origin/{repo.base}...{ref}")
+    if out is None:
+        return None
+    files, name, blob, within = {}, None, None, False
+    for line in out.split("\n"):
+        if line.startswith("diff --git "):
+            pair, within = line[len("diff --git "):], False
+            name = git_unquote(pair[:len(pair) // 2])[2:]  # a/<name> b/<name>, the same name twice
+            if plans.is_code(name):
+                files[name] = []
+        elif name not in files:
+            continue
+        elif line.startswith("@@"):
+            within = True
+        elif within or line.startswith(("new file", "deleted file", "old mode", "new mode")):
+            files[name].append(line)
+        elif line.startswith("index "):
+            blob = line.split()[1].rpartition(".")[2]
+        elif line.startswith("Binary files "):
+            files[name].append(blob)
+    return files
+
+
+def since_review(marks, head, repo):
+    """The code files a PR has changed since the last of its reviews (marks, the commits they're of, the last one last): []
+    when one of them is of the code as it is now, None when this clone can't compare the last one with it."""
+    now = own_change(head, repo) if head else None
+
+    def since(mark):
+        then = own_change(mark, repo) if now is not None else None
+        if then is None:
+            return None
+        left = {f for f in {*then, *now} if then.get(f) != now.get(f)}
+        differ = git_paths(repo.dir, "diff", "--name-only", "--no-renames", mark, head) if left else None
+        if differ is not None:  # the same content by another road: the PR it was stacked on is merged, and the base with it
+            left &= set(differ)
+        for f in sorted(left - now.keys()):  # a file that only got another name in its folder, as an overtaken migration does
+            to = next((g for g in sorted(left - then.keys()) if os.path.dirname(g) == os.path.dirname(f) and then[f] == now[g]), None)
+            left -= {f, to} if to else set()
+        return sorted(left)
+    found = [since(mark) for mark in reversed(marks[-5:])]
+    return [] if [] in found else found[0]
+
+
+def check_page(page, lane, repo, pr):
+    """What a PR has to show before it's merged, from its page on GitHub (pr_page): the independent review, when it
+    changes code, and who decided and approved it, when it's a ticket's. Returns what can't be told, for the user, or None."""
+    if not isinstance(page, dict) or not isinstance(page.get("files"), list):
+        return "relay couldn't read this PR on GitHub, so it can't tell whether its review is on it: look there first"
+    problem = None
+    code = [f["path"] for f in page["files"] if isinstance(f, dict) and plans.is_code(str(f.get("path")))]
+    said = [n for key in ("reviews", "comments") for n in page.get(key) or [] if isinstance(n, dict)]
+    said.sort(key=lambda n: str(n.get("submittedAt") or n.get("createdAt") or ""))
+    marks = [fixed or read for x in said if x.get("authorAssociation") in TEAM for read, fixed in
+             REVIEW_RE.findall(x.get("body") or "")]
+    n = page.get("number") or pr or "<n>"
+    if code and not marks:
+        raise Block(f"PR #{n} changes code ({', '.join(code[:3])}{', …' if len(code) > 3 else ''}) and has no independent review "
+                    "on it yet. Get one from the relay:reviewer agent and post it on the PR, with what was done about each "
+                    "point (relay:review, \"Put it on the PR\"), then merge.")
+    since = since_review(marks, page.get("headRefOid"), repo) if code else []
+    if since is None:
+        problem = (f"relay can't compare the PR's code with what its review read: commit {marks[-1][:7]} or the PR's head isn't in this "
+                   "clone (`git fetch origin` may bring it)")
+    if since:
+        raise Block(f"PR #{n}'s code has changed since its review ({', '.join(since[:3])}{', …' if len(since) > 3 else ''}). Have the "
+                    "relay:reviewer agent look at that change, and add its answer to the PR the same way (relay:review, \"Put it on "
+                    "the PR\"), then merge.")
+    left = missing_record(lane_items(lane, repo, merging=True), page.get("body") or "", repo.project, merging=True)
+    if left:
+        raise Block(f"PR #{n} doesn't say who decided, approved and built {left}: add what `tickets.py record {left}` prints to "
+                    "its text (`gh pr edit --body-file`), then merge.")
+    return problem
 
 
 def gh_release_write(cleaned, cwd=None):
@@ -5672,6 +5982,23 @@ def pr_branches(pr, d, target=None):
     return (head, data.get("baseRefName")) if isinstance(head, str) and head else None
 
 
+def pr_page(pr, d, target=None):
+    """Pull request pr (a number, a URL or a branch; None for the current branch's) as GitHub shows it: {"number", "body",
+    "files", "reviews", "comments", "headRefOid"}, or None when gh isn't there, fails or doesn't answer within PR_LOOKUP_SECONDS. Looked
+    up only for gh pr merge, which reaches GitHub anyway."""
+    gh = shutil.which("gh")
+    if not gh or d == UNKNOWN:
+        return None
+    command = [gh, "pr", "view", *([pr.lstrip("#")] if pr else []), "--json", "number,body,files,reviews,comments,headRefOid"] + (
+        ["-R", target] if target else [])
+    try:
+        p = subprocess.run(command, cwd=d, capture_output=True, text=True, timeout=PR_LOOKUP_SECONDS,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1"))
+        return json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 RELEASE_PR_UNKNOWN = "unknown"  # what open_release_pr returns when gh couldn't say
 
 
@@ -5766,6 +6093,11 @@ def check_pr_merge(rest, repo, target=None):
     lane = next((x for x in every if x["branch"] == named), None) if named else \
         next((x for x in every if x["here"]), None) if pr is None or "$" not in pr else None
     problems = []
+    head = named or (lane["branch"] if lane else repo.branch() if pr is None else None)
+    # A release (staging into main), or main taken back into staging: every change in it had a PR and a review of its own.
+    if plans.applies(repo.project) and not (repo.base != repo.release and head in (repo.base, repo.release)):
+        unclear = check_page(pr_page(pr, repo.dir, target) if not (pr and "$" in pr) else None, lane, repo, pr)
+        problems += [unclear] if unclear else []
     if lane and lane["marker"] and session_id and not relay_config.is_own(lane["marker"], session_id) and \
             held(lane["marker"]):
         who = whose(lane["marker"])
@@ -5802,7 +6134,6 @@ def check_pr_merge(rest, repo, target=None):
         problems.append("--admin overrides the branch's protection rules")
     if "--auto" in options:
         problems.append("--auto merges whenever GitHub's checks pass, whatever the branch holds by then")
-    head = named or (lane["branch"] if lane else repo.branch() if pr is None else None)
     if repo.base != repo.release and head != repo.base and (found[1] if found else repo.base) == repo.base:
         check_release_hold(repo, pr, head, found, target)
     if "--disable-auto" not in options:  # it only turns an --auto off: it merges nothing
@@ -5822,6 +6153,9 @@ def check_pr_merge(rest, repo, target=None):
     repo.session.context = f"Fix this first: {'; '.join(problems)}. Then merge with `{one}` (merge-steps.md, step 10)."
 
 
+PRODUCT_NO_PR = ("create", "new", "edit", "ready", "close", "reopen", "merge")
+
+
 def check_gh_checkout_lane(cleaned, session):
     """gh pr checkout switches the checkout it runs in to the PR's branch: in a lane another session holds, that's
     refused (deny) as any change there is. It needs no relay config (the lane's marker says whose it is); a main
@@ -5836,6 +6170,9 @@ def check_gh_checkout_lane(cleaned, session):
 def handle_gh(args, repo):
     cleaned = gh_words(args)
 
+    if plans.product_reads(repo.project) and (gh_release_write(cleaned, repo.session.cwd) or
+                                              cleaned[:1] == ["pr"] and cleaned[1:2] and cleaned[1] in PRODUCT_NO_PR):
+        raise Block(plans.product_refusal(f"run gh {' '.join(cleaned[:2])}"))
     if cleaned[:2] in (["pr", "checkout"], ["pr", "co"]):  # it switches the checkout it runs in
         pr = next((a for a in strip_options(cleaned[2:], {"-b", "--branch"}) if "$" not in a), "<number>")
         ask_lane(repo, None, how=f"--detach, then gh pr checkout {pr} inside it")
@@ -5850,6 +6187,7 @@ def handle_gh(args, repo):
                     next((a.split("=", 1)[1] for a in cleaned if a.startswith("--head=")), None))
         check_pr_base(base, head, repo)
         check_notes(base, head, repo)
+        check_record(pr_head(head), cleaned, repo)
         note_pr_opened(base, cleaned, repo)
     if cleaned[:2] == ["pr", "edit"] and option_value(cleaned, "--base", "-B") is not None:  # retargeting a PR
         check_pr_base(option_value(cleaned, "--base", "-B"), None, repo)
@@ -5880,10 +6218,16 @@ def handle_gh(args, repo):
 
     if is_merge(cleaned, repo.session.cwd) and repo.professional:
         raise professional_merge_block(repo)
+    if cleaned[:2] == ["pr", "merge"] or is_merge(cleaned, repo.session.cwd) and (
+            cleaned[:2] == ["api", "graphql"] or gh_api_request(cleaned[1:])[0] == "PUT"):
+        check_merge_role(repo)
     if cleaned[:2] == ["pr", "merge"]:
         check_pr_merge(cleaned[2:], repo, gh_target(args))
     elif cleaned[:1] == ["api"] and is_merge(cleaned, repo.session.cwd) and (
             cleaned[:2] == ["api", "graphql"] or gh_api_request(cleaned[1:])[0] == "PUT"):  # a GET only reads it
+        if plans.applies(repo.project):
+            raise Block("merge with `gh pr merge <n>`, not through the API: that's where relay looks for the PR's review and who "
+                        "decided it (merge-steps.md, step 10).")
         repo.session.ask = ("This merges a PR through the GitHub API, which skips the permission rules that ask before "
                             "gh pr merge, and the guard's checks of it. Go ahead only if the user says so.")
         repo.session.context = ("Merge with gh pr merge <n> --<merge_method> rather than through the API "
@@ -5941,6 +6285,7 @@ def handle_gh(args, repo):
                 ("--input" not in cleaned or "base" in fields):
             check_pr_base(fields.get("base"), fields.get("head"), repo, api=True)
             check_notes(fields.get("base"), fields.get("head"), repo)
+            check_record(pr_head(fields.get("head")), cleaned, repo)
         elif method == "PATCH" and re.match(r"^/?repos/[^/]+/[^/]+/pulls/\d+$", endpoint) and "base" in fields:
             check_pr_base(fields["base"], None, repo, api=True)  # retargeting a PR
         config = GH_CONFIG_RE.match(endpoint)
@@ -8553,8 +8898,6 @@ TRANSACTION_END_RE = re.compile(r"(?:^|;)\s*(?:commit|end|rollback|abort)(?:\s+(
 SQL_FILE_MAX = 200 * 1024  # a -f file this big at most is read for read_write_sql
 DOCKER_GLOBAL_VALUE_OPTIONS = {"-c", "--context", "-H", "--host", "--config", "-l", "--log-level", "--tlscacert",
                                "--tlscert", "--tlskey"}
-COMPOSE_VALUE_OPTIONS = {"-f", "--file", "-p", "--project-name", "--project-directory", "--profile", "--env-file",
-                         "--ansi", "--progress", "--parallel"}
 KUBECTL_VALUE_OPTIONS = {"-n", "--namespace", "--context", "--kubeconfig", "-s", "--server", "--cluster", "--user",
                          "--token", "-c", "--container", "--as", "--request-timeout"}
 # docker run and exec options whose value is a name, which could be psql's: docker exec --name psql …
@@ -9182,6 +9525,8 @@ def check_deploy(what, project, session, cli=None, args=(), where=None, needs_ye
     """A release from this machine (twelve-factor V): blocked in professional mode and asked about in mvp. A
     deploy that uploads code is compared with git first, and blocked in either mode if it would upload config
     files git doesn't track."""
+    if plans.product_reads(project):
+        raise Block(plans.product_refusal("deploy anything"))
     source = release_source(project)
     if project.cfg.get("mode") == "professional":
         raise Block(
@@ -9299,6 +9644,8 @@ def check_literal_secret(what, args, inputs, session):
 def check_config_change(what, project, session, needs_yes=False, secret=None):
     """A host config change (twelve-factor V). secret is the name of a secret it sets ("" when unnamed), whose
     value must never pass through the conversation."""
+    if plans.product_reads(project):
+        raise Block(plans.product_refusal("change an environment"))
     if project.cfg.get("mode") == "professional":
         raise Block(
             f"Professional mode: this would be {what}. Each environment's config is set in its host by {dev_champ(project)} "
@@ -9346,6 +9693,8 @@ def check_context_release(what, preview, cli, args, project, session):
     """A release, host config change or preview run in the context repo can't be checked against the rules of
     the code repo it's meant for, and a CLI that works from its folder would act on (or upload) the context
     repo: blocked in professional mode, asked about in mvp, and a preview blocked in both."""
+    if plans.product_reads(project):
+        raise Block(plans.product_refusal("release anything"))
     repos = project.cfg.get("repos")
     paths = [e["path"] for e in repos if isinstance(e, dict) and isinstance(e.get("path"), str)] \
         if isinstance(repos, list) else []
@@ -9458,6 +9807,16 @@ def note_event(text, target=None, pr=None, pr_from_stdout=False, repo=None):
         event["pr_from_stdout"] = True
     if event not in [{k: v for k, v in e.items() if k not in ("step", "unsure")} for e in room_events]:
         room_events.append(event)
+
+
+def note_allowed(top):
+    """Note that this command changes code in the lane at top, which is no ticket's, so the user is asked first (plans.check):
+    once it has run they've said yes, and room_events.py keeps that (plans.allow)."""
+    text = f"changes code in {os.path.basename(top.rstrip(os.sep))} with no ticket, on the user's yes"
+    note_event(text)
+    for event in room_events:
+        if event["text"] == text:
+            event["allow"] = top
 
 
 def reach(target, maybe=False):
@@ -10146,6 +10505,8 @@ def split_git(args, d, env=(), session=None):
 # git diff options that print names or counts, never the lines themselves.
 GIT_DIFF_QUIET = {"--stat", "--numstat", "--shortstat", "--dirstat", "--name-only", "--name-status", "--quiet",
                   "--no-patch", "-s", "--raw"}
+# What changes the code or sends it on, which a product owner's session doesn't do (plans.product_refusal).
+PRODUCT_NEVER = {"commit", "push", "merge", "rebase", "cherry-pick", "revert", "am", "apply"}
 GIT_HANDLERS = {
     "commit": check_commit,
     "add": check_add,
@@ -10289,6 +10650,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
     global hook_command
     if depth == 0:
         del relay_config.timeouts[:]
+        del tickets_runs[:]
         hook_command = command
     text, bodies = preprocess(command)
     session = Session(cwd, bodies)
@@ -10531,6 +10893,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
             check_version_bump(program, args, session, [w for w in words[:at] if ASSIGNMENT_RE.match(w)])
             check_lane_add(program, args, session)
             check_take_over(program, args, session)
+            check_approval(program, args, session, inputs)
             check_room_identity(words, at, program, args, session)
             for a in args[:NAMED_MAX]:  # a path a command names: a lane of this session's it works in
                 if "/" in a and not a.startswith("-") and "$" not in a and "://" not in a and session.cwd != UNKNOWN:
@@ -10604,6 +10967,13 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
                 for script_name, script in found:
                     nested(session, script, folder, depth, f"The package script {script_name}{where} runs `{script}`.")
             return
+        if d != UNKNOWN and sub in ("revert", "cherry-pick", "am", "apply"):
+            check_replay(sub, rest, d, session)
+        if d != UNKNOWN and (sub in PRODUCT_NEVER and not (sub == "merge" and "--ff-only" in rest) or
+                             sub == "worktree" and rest[:1] == ["add"]):
+            project = session.project(d)
+            if project is not None and project.kind != "context" and plans.product_reads(project):
+                raise Block(plans.product_refusal(f"run git {sub}"))
         if d == UNKNOWN or sub not in GIT_HANDLERS and sub != "gh":
             return
         project = session.project(d)
@@ -10699,6 +11069,8 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
         raise Block(session.deny)
     if depth == 0 and room_targets:
         check_holds(session)  # only for a command that isn't refused: a block always wins
+    if depth == 0:
+        check_hidden_approval(command, session)
     session.settle_once()  # not for a refused command: the user never saw its question
     if session.ask:
         question = Ask(session.ask)  # only once every step has been checked, so a block always wins
@@ -10796,7 +11168,7 @@ def wiring(cwd=None):
 
 
 def check_command(beat):
-    global session_id, tool_use_id, agent_id, in_background, room_hint
+    global session_id, transcript, tool_use_id, agent_id, in_background, room_hint
     command, cwd, in_background, room_hint = None, None, False, None
     del written[:]
     del named_paths[:]
@@ -10810,6 +11182,7 @@ def check_command(beat):
         command = (data.get("tool_input") or {}).get("command")
         cwd = relay_config.hook_cwd(data)
         session_id = data.get("session_id") if isinstance(data.get("session_id"), str) else None
+        transcript = data.get("transcript_path") if isinstance(data.get("transcript_path"), str) else None
         tool_use_id = data.get("tool_use_id") if isinstance(data.get("tool_use_id"), str) else None
         agent_id = data.get("agent_id") if isinstance(data.get("agent_id"), str) else None
         in_background = (data.get("tool_input") or {}).get("run_in_background") is True
@@ -10817,7 +11190,7 @@ def check_command(beat):
         if not isinstance(command, str):
             return 0
         low = re.sub(r"[\"'\\]", "", command.lower())  # g"it" and \git run git too
-        if not any(w in low for w in ("git", "gh", "relay_role") + DEPLOY_CLIS + INSTALLERS + SECRET_FILE_HINTS + RUN_HINTS +
+        if not any(w in low for w in ("git", "gh", "relay_role", "tickets.py") + DEPLOY_CLIS + INSTALLERS + SECRET_FILE_HINTS + RUN_HINTS +
                    ROOM_HINTS) \
                 and "$'" not in command and not REMOVAL_RE.search(low) and not WRITE_RE.search(low) \
                 and not MORE_RE.search(low) and not names_production(command, cwd) and not may_name_secret(command, cwd):

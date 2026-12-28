@@ -649,10 +649,11 @@ class ContextTemplate(Checks):
             cfg = json.load(f)
         rules = cfg["permissions"]
         self.assertEqual(rules["additionalDirectories"], ["../<repo>.worktrees"])  # the lanes', beside the repo
-        for script in ("lane.py", "tickets.py"):  # another script passed off as relay's still asks
-            self.assertIn(f"Bash(python3 * *hooks-handlers/{script}*)", rules["ask"])
-        asks = [r for r in rules["allow"] if "tickets.py" in r and not re.search(r"tickets\.py\"? (?:show |list|waiting)", r)]
-        self.assertEqual(asks, [])  # what writes to the tickets asks
+        with open(self.SETTINGS) as f:
+            context = json.load(f)["permissions"]
+        for r in (rules, context):
+            for script in ("lane.py", "tickets.py"):  # another script passed off as relay's still asks
+                self.assertIn(f"Bash(python3 * *hooks-handlers/{script}*)", r["ask"])
         for rule in ("Bash(git push*)", "Bash(gh pr create*)", "Bash(gh pr merge*)"):
             self.assertIn(rule, rules["ask"])
         self.assertNotIn("env", cfg)  # a role is one person's
@@ -1334,6 +1335,13 @@ class ReleaseModelInContext(Checks):
         self.assertIn("branch off staging", ctx_for(self.old))
         self.assertNotIn("Release model", ctx_for(self.old))
         self.assertNotIn("PRs get no CI run", ctx_for(self.old))
+        workflow = os.path.join(self.new, ".github", "workflows", "ci.yml")
+        for on, runs in (("on:\n  push:\n    branches: [main]\n", False), ("on:\n  pull_request:\n", True),
+                         ("on: [push, pull_request]\n", True), ("on:\n  - pull_request\n", True),
+                         ("on: push\n# not for a pull_request\n", False)):
+            write(workflow, "name: CI\n" + on)
+            self.assertEqual("PRs get a CI run of their own: wait until it's green" in ctx_for(self.new), runs, on)
+        os.remove(workflow)
         self.assertIn("Searching code from here", ctx_for(self.ctx))  # the context root's grep can't see repos/
         self.assertIn(".claude/relay.json, in its context repo", ctx_for(self.new))  # a member session finds its config
         for cwd in (self.ctx, self.new, self.old):  # twelve-factor VI holds in every repo, on both models

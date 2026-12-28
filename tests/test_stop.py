@@ -317,12 +317,13 @@ class Transcript(unittest.TestCase):
     def test_read_back_in_steps(self):
         big = {"type": "user", "message": {"content": "x" * 5000}}
         path = transcript(333_000, after=[big] * 30)
-        saved = stop.TAIL_BYTES, stop.TAIL_MAX
-        self.addCleanup(setattr, stop, "TAIL_BYTES", saved[0])
-        self.addCleanup(setattr, stop, "TAIL_MAX", saved[1])
-        stop.TAIL_BYTES, stop.TAIL_MAX = 4096, 1 << 20  # a call line falls across a step
+        config = stop.relay_config
+        saved = config.TRANSCRIPT_STEP, config.TRANSCRIPT_MAX
+        self.addCleanup(setattr, config, "TRANSCRIPT_STEP", saved[0])
+        self.addCleanup(setattr, config, "TRANSCRIPT_MAX", saved[1])
+        config.TRANSCRIPT_STEP, config.TRANSCRIPT_MAX = 4096, 1 << 20  # a call line falls across a step
         self.assertEqual(stop.context_tokens(path), 333_000)
-        stop.TAIL_MAX = 8192  # too far back to look
+        config.TRANSCRIPT_MAX = 8192  # too far back to look
         self.assertIsNone(stop.context_tokens(path))
 
 

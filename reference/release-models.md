@@ -84,7 +84,7 @@ When a release breaks an environment, roll back first, then fix forward. A hotfi
    1. A lane off the release's tag, on `hotfix/<key>-<short-desc>`: `lane.py add <repo> <key> hotfix/<key>-<short-desc> --from vX.Y.Z`, then set it up as `/relay:implement` step 3 does. 🔒 Branching off the release branch or a tag is refused for every other branch; for a `hotfix/` branch the guard asks, since it's the exception.
    2. The fix, test first, as `/relay:fix` steps 4 to 6 do, then the checks, docs, self-verify and review, as `/relay:implement` steps 6 to 8 do. No PR into `<base>` until the merge forward (step 4 below).
    3. **Under `branches`:** a PR from the hotfix branch into `main` (`gh pr create --base main --head hotfix/…`), which the guard asks about rather than refuses. Once it's merged (by the user in `mvp` mode, the Dev Champ in `professional`), tag its merge commit `vX.Y.Z+1` as for any production release ("Release tags"). **Under `tags`:** tag the hotfix commit itself, `vX.Y.Z+1` (an rc first if the product owner tests it on Staging); the guard asks, since it isn't on `main`. Push the tag by name.
-   4. **Merge it forward:** a normal PR from the hotfix branch into `<base>`, merged by the mode's rule (merge-steps.md, step 10), so the next release keeps the fix. Then clean up the lane.
+   4. **Merge it forward:** a normal PR from the hotfix branch into `<base>`, with its record and its review on it (merge-steps.md, step 9), merged by the mode's rule (step 10 there), so the next release keeps the fix. Then clean up the lane.
    5. The bug moves with its release (tickets.md, "A release"), which both owners approved like any other.
 
 ## Switching a repo to `tags`

@@ -39,10 +39,11 @@ From here on, everything is written in that lane, from `${CLAUDE_PLUGIN_ROOT}/te
 - **`.claude/relay.json`:** the project's settings, with `relay_version` (`version` in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`). It holds no secrets, and it names production: in a public repo, show the user what would be public first.
 - **`.claude/settings.json`:** Claude Code's settings for everyone here. Fill in the repo's name, and show the user the rules it adds: what runs without asking, and what always asks. (The two `python3 * *hooks-handlers/…` rules only catch some other script passed off as relay's.)
 - **`.gitignore`, `.gitattributes`, `.github/pull_request_template.md`:** the lines and the file that are missing. A line that ignores `.claude/` as a whole would keep the settings from the team: narrow it to `.claude/settings.local.json`.
+- **CI, when the repo has none:** offer `.github/workflows/ci.yml`, which runs the config's `checks` on every PR and on `<base>`, on the versions the repo pins, installing only from the lockfile. It uses the team's GitHub Actions minutes, so it's their choice.
 - **The shared notes:** `/relay:context create`, in this lane.
 
 ## 4. Open the PR
-Show what's in it in a few lines, with the gaps you found. On the user's yes: commit (`chore: set up relay`), push, and open the PR with the gaps in it. Whoever approves PRs here reads it like any other. Merge it by the mode's rule (`${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md`, step 10), then `git pull --ff-only` in the main checkout, on `<base>` from now on, and remove the lane.
+Show what's in it in a few lines, with the gaps you found. On the user's yes: commit (`chore: set up relay`), push, and open the PR with the gaps in it. Whoever approves PRs here reads it like any other, and when a gap you closed in it is code (a version in `package.json`), it needs its independent review first (`relay:review`). Merge it by the mode's rule (`${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md`, step 10), then `git pull --ff-only` in the main checkout, on `<base>` from now on, and remove the lane.
 
 ## 5. Get the ticket app ready
 From the main checkout, once it's merged: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" setup`. If it's refused, say what's missing, usually the sign-in or the right to change that repo.

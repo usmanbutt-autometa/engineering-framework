@@ -189,6 +189,11 @@ def session_roles(environ=os.environ):
     return [r for r in names if r in SESSION_ROLES], [r for r in names if r not in SESSION_ROLES]
 
 
+def product_only(environ=os.environ):
+    """Whether this session acts for the product owner and nobody else: they read the code, and never change it."""
+    return session_roles(environ)[0] == ["product_owner"]
+
+
 def _read(root):
     try:
         with open(os.path.join(root, CONFIG_PATH), encoding="utf-8") as f:
@@ -328,9 +333,11 @@ CADENCES = ("ticket", "batch")
 OWN_DIR = ".relay"  # a shared context repo's own folder for relay's notes (NOW.md, the conventions file): local
 TRACKERS = ("notion", "plane", "github")
 TRACKER_NAMES = {"notion": "Notion", "plane": "Plane", "github": "GitHub Issues"}
+ITEM_IDS = {"github": re.compile(r"\d+")}  # the ones tickets.py has a connector for, and what an item's id looks like there
 # Who a session acts for, set when it's started: RELAY_ROLE, one or more of these with commas (tickets.md).
 SESSION_ROLES = {"product_owner": "Product owner", "engineering_owner": "Engineering owner",
                  "principal_engineer": "Principal engineer"}
+ENGINEERING = ("engineering_owner", "principal_engineer")  # the roles with the authority to merge
 TRACKER_WRITES = ("none", "create", "all")  # what Claude may change in the tracker (tracker.writes)
 TEXT_DIRS = ("ltr", "rtl")
 ENGINES = ("chromium", "webkit")
@@ -1480,6 +1487,38 @@ def own_address():
     """This session's messaging address (a socket path), or None when Claude Code didn't export one."""
     value = os.environ.get(MESSAGING_ENV)
     return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def ci_on_prs(root):
+    """Whether the CI of the repo at root runs on its pull requests: a workflow of its own names them as a trigger."""
+    folder = os.path.join(root, ".github", "workflows")
+    try:
+        for name in sorted(n for n in os.listdir(folder) if n.endswith((".yml", ".yaml")))[:50]:
+            with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                if re.search(r"^\s*(?:['\"]?on['\"]?:.*|-\s*)?\bpull_request\b", f.read(200_000), re.M):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+TRANSCRIPT_STEP = 1 << 20  # a session's transcript is read backwards in steps of this, to TRANSCRIPT_MAX at most
+TRANSCRIPT_MAX = 8 << 20
+
+
+def transcript_lines(path):
+    """The lines of the transcript at path (bytes), the last one first, TRANSCRIPT_MAX of it at most. Its format is Claude
+    Code's own and can change, so a line its reader doesn't know counts for nothing. Raises OSError as open does."""
+    with open(path, "rb") as f:
+        end = f.seek(0, os.SEEK_END)
+        pos, rest = end, b""
+        while pos > 0 and end - pos < TRANSCRIPT_MAX:
+            step = min(TRANSCRIPT_STEP, pos)
+            pos -= step
+            f.seek(pos)
+            lines = (f.read(step) + rest).split(b"\n")
+            rest = lines.pop(0) if pos > 0 else b""  # it may start mid-line: kept for the step before it
+            yield from reversed(lines)
 
 
 def own_session():

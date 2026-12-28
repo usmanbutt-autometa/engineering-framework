@@ -1722,8 +1722,8 @@ def _write_pending(fd, entries):
 
 
 def _clean_event(value):
-    """One queued event as room_events.py takes it: {"text", "refs", "hold"/"end": a target, "pr_from_stdout": True},
-    or None when it has no text."""
+    """One queued event as room_events.py takes it: {"text", "refs", "hold"/"end": a target, "pr_from_stdout": True,
+    "allow": a lane the user let Claude write code in (plans.allow)}, or None when it has no text."""
     if not isinstance(value, dict) or not one_line(value.get("text")):
         return None
     out = {"text": one_line(value["text"])}
@@ -1735,6 +1735,8 @@ def _clean_event(value):
             out[key] = value[key].strip().casefold()
     if value.get("pr_from_stdout") is True:
         out["pr_from_stdout"] = True
+    if isinstance(value.get("allow"), str) and os.path.isabs(value["allow"]):
+        out["allow"] = value["allow"]
     return out
 
 
@@ -1920,6 +1922,10 @@ def events_hook():
         entry = take_events(session, data.get("tool_use_id"), data.get("agent_id"))
         if not entry or data.get("hook_event_name") == "PostToolUseFailure":
             return 0
+        for event in entry.get("events") or []:
+            if isinstance(event, dict) and event.get("allow"):
+                import plans
+                plans.allow(event["allow"])
         response = data.get("tool_response")
         stdout = response.get("stdout") if isinstance(response, dict) else response if isinstance(response, str) else ""
         cwd = entry.get("cwd") if isinstance(entry.get("cwd"), str) and entry["cwd"] else relay_config.hook_cwd(data)

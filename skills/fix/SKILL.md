@@ -38,7 +38,7 @@ Steps 4 and 5 follow `relay:debugging`.
 Reproduce it locally, or on the staging deployment in `professional` mode. If you can't, note on the bug what you tried and ask the user for more detail. Never fix blind. Every lane shares the local database: a `supabase db reset` or `supabase stop --no-backup` there asks while other lanes exist, and is posted to the project room once it's done (lanes.md, "The room and messages").
 
 ## 5. Find the root cause
-Start from a hypothesis and confirm it.
+Start from a hypothesis and confirm it. A change that helps to find it, such as an extra log line, is fine in the bug's lane; relay lets nothing be committed before the fix is approved, so take it out again before you show the fix.
 - **It appeared with a release:** what changed since the last good one is `git log <last good release>..<bad release>`.
 - **It shows on Staging but not locally:** check config first, the app's `.env.example` against the var names set on Staging. If the cause is a missing or wrong env var, name the var, never its value.
 - **"Staging shows real data", "a test call hit the live number":** check the attachments first, Staging's health report and `ENVIRONMENTS.md`'s service copies.
@@ -46,7 +46,7 @@ Start from a hypothesis and confirm it.
 - **A dependency's version** (an upgrade, or versions that differ between machines): say so, and fix the version or range in the manifest, committed with its lockfile.
 
 ## 6. Get the fix approved
-Show the user, for reading in a minute: the root cause and how you know, the smallest fix and where it goes, the regression test, the paths around it that may share the cause, and what could break. On their yes, start it with exactly that:
+Show the user, for reading in a minute: the root cause and how you know, the smallest fix and where it goes, the regression test, the paths around it that may share the cause, and what could break. Ask for their yes by the bug's number, then start it with exactly that:
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" start <bug> --file - <<'PLAN_ENDS'
 <the root cause, the fix, the test>

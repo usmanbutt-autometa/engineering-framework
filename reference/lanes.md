@@ -48,7 +48,7 @@ Lanes run side by side on one machine, so each lane's servers have ports of thei
 - **The local Supabase stack** is one per machine, on its own fixed ports, and every lane shares it (guard.md, "The local database").
 
 ## A ticket in two repos
-A ticket that changes two repos gets two lanes with the same key, one in each repo's lanes folder, and one PR in each. The two lanes share one port slot ("Ports"), so their apps reach each other on it. Build and merge the shared or database side first (the repo that owns the contract or the migration), so the other PR builds on what's merged. Both PRs' links go on the ticket, the main one first.
+A ticket that changes two repos gets two lanes with the same key, one in each repo's lanes folder, and one PR in each. The two lanes share one port slot ("Ports"), so their apps reach each other on it. Build and merge the shared or database side first (the repo that owns the contract or the migration), so the other PR builds on what's merged. Both PRs' links go on the ticket, the main one first, and it moves on to `staging` when the last of them is merged.
 
 ## Moving work out of a main checkout
 Work from before lanes may sit on a branch in a main checkout. Move it into a lane before going on:
@@ -61,6 +61,9 @@ After a repo or its lanes folder moves on disk (context-repo.md, "Creating one",
 
 ## Docs lane
 A change to a code repo that belongs to no ticket (a wrong line in the notes, a "Config changes" row in `claude-context/environments/linking-map.md`, a setting in `.claude/relay.json`, the `.gitattributes` line) goes through a short PR from a docs lane, since the main checkout takes no edits. What a ticket changes in the notes goes in the ticket's own PR (notes.md).
+
+Work that's no ticket's but does change code, such as an upgrade or a clean-up, gets a lane named for what it is: `lane.py add <repo> upgrade-node chore/upgrade-node`. Nobody has approved a plan for it, so relay asks the user once, at its first code (tickets.md, "No code before the plan"). Tell them what you'd change before that question comes. Its PR needs its independent review before the merge, as any that changes code does (merge-steps.md, step 9).
+
 1. `lane.py add <repo> docs-<slug> docs/<slug> --kind docs` (a `chore/<slug>` branch for a chore, such as the `.gitattributes` line), then set it up as `/relay:implement` step 3 does.
 2. Make the change in the lane, commit it (`docs(<scope>): …`), and push it: `git push -u origin docs/<slug>`.
 3. `gh pr create --base <base>` (with `-R <owner/repo>` from the context root), the PR template filled in.

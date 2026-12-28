@@ -6,7 +6,7 @@ user-invocable: false
 
 # Review
 
-In MVP mode nobody reviews before the merge, so this is the only second look the code gets. In professional mode it comes before the Dev Champ's review and doesn't replace it.
+In MVP mode a person may never review the change, so this may be the only second look it gets. In professional mode it comes before the Dev Champ's review and doesn't replace it.
 
 ## Ask for a review
 
@@ -24,7 +24,29 @@ When every line of the ticket's "Done when" is met and the checks are green, bef
 
    If `relay:reviewer` isn't available, send a fresh general-purpose subagent instead, with the body of `${CLAUDE_PLUGIN_ROOT}/agents/reviewer.md` (everything below its front matter) followed by the same items.
 3. **Act on it** (below). Fix Critical and Important before opening the PR. Minor ones are fixed if they're cheap, or listed in the PR description.
-4. Mention the review in the PR description: issues found, issues fixed, and anything left on purpose and why.
+4. Once the PR is open, put the review on it.
+
+## Put it on the PR
+Where whoever merges it, or asks about it in a year, finds it. Short, and for a person: what was found and what became of it, never the raw report.
+```
+gh pr review --comment <n> --body-file - <<'REVIEW_ENDS'
+**Independent review** by relay's reviewer agent, which didn't build this. Of commit <short id><; what it asked for is fixed in <short id>>.
+
+**Verdict:** <ready, or ready once what's below was fixed>
+
+| What it found | Where | What was done |
+|---|---|---|
+| <the problem and what it would do, in a line> | `<file:line>` | <fixed, and how; or left, and why> |
+
+<What it set aside, a line each, where somebody might ask.>
+
+<!-- relay:review of <full id of the commit it read>, fixed in <full id of the PR's head> -->
+REVIEW_ENDS
+```
+- When it found nothing, a sentence takes the table's place.
+- Every Critical and Important point is there, also one you pushed back on, with the reason.
+- The last line is how relay finds the review: 🔒 a PR that changes code isn't merged without it. "Fixed in" is only for what the review asked for; leave it out when nothing changed after it.
+- 🔒 Any other code that comes after it isn't reviewed: send the reviewer just that change (`git diff <the last commit named>..HEAD`), and add its answer the same way. So does a fix for something Critical, and a conflict settled by hand. Merging the base in without one isn't such a change.
 
 ## Handle feedback (from any reviewer)
 

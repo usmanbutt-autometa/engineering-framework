@@ -25,6 +25,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `waiting [<rd>] [--role <role>]` | What waits for this session's roles, or for another; what can't start yet; what the others have; and where each open RD stands. |
 | `revise <id> --file <f> --why <t> [--to <role>]` | Replaces the whole text, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
 | `start <id> --file <f>` | Begins a ticket, bug or UI change with the coding plan the user approved, or a spike with the plan of its checks. Keeps the plan as a comment, and moves the item to `in_progress`; building also moves its RD to `in_development`. |
+| `record <id> …` | Who asked for a ticket that's being built, who approved it and who built it, read from the items themselves: the "Who decided" section of its pull request. |
 | `move <id> <stage> [--text <t>] [--to <role>]` | Changes the stage, with a comment when there's one to leave. |
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. |
 | `approve <id> --version <v>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
@@ -51,6 +52,20 @@ A bug, UI change or spike needs no TAD. An RD, a bug or a UI change may start at
 
 Moving an item to `released`, `answered`, `cancelled` or `rejected` closes it, and moving it back opens it again. A TAD closes and opens with its RD.
 
+## No code before the plan
+
+A ticket, bug or UI change is built by a plan the user has said yes to, kept with `start`. relay holds to that whatever anyone asks for in between, by what `tickets.py` last saw of each item on this machine (`hooks-handlers/plans.py`):
+
+- 🔒 Changing, deleting or committing code in a ticket's lane is refused until the ticket is at `in_progress` or `in_review`. When it was started on another machine, `show <id>` tells relay.
+- In a bug's lane, a change that helps to find the cause is fine before the fix is approved. 🔒 Committing it isn't.
+- 🔒 Once it's merged its plan is finished, and work that's sent back gets a new one. All that's left in its lane is a merge: the base merged in, or a hotfix on its way back.
+- 🔒 Work that's no ticket's, such as an upgrade or a clean-up, asks the user once, at its first code, and keeps their yes for that lane.
+- What git ignores, and files outside the repo, are free. Where Claude may only read the tickets (`tracker.writes`), nothing can be approved there, so none of this applies.
+
+A small thing gets a small plan: a line is enough.
+
+🔒 **The yes is the user's own.** `start`, `approve` and the product owner's pass (`move <id> ready_for_release`) record a decision of theirs. Each goes through when the last thing they said, typed or picked in a menu, is a clear yes, and to that: to the plan you showed right before it, or to an item one of you named (`#14`, "ticket 14"). Otherwise relay asks them: when the answer has a "but", a "not yet" or a question in it, when it was to something else, or when the plan isn't one they've been shown. So show a plan as you'll record it, name the item by its number, and ask for that by itself.
+
 ## Who's acting
 
 A session acts for one role or more, set by the user when they start it: `RELAY_ROLE=product_owner claude` (with `--plugin-dir <this plugin's folder>` where it isn't installed), with `product_owner`, `engineering_owner`, `principal_engineer`, or several with commas when one person holds them. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
@@ -63,6 +78,8 @@ A session acts for one role or more, set by the user when they start it: `RELAY_
 | Product owner and engineering owner, both | approve a release, or send it back |
 
 Anyone can leave a note on anything.
+
+🔒 A session that acts only for the product owner reads the code and changes none of it: no edit, commit, push, pull request, merge, lane or deployment. 🔒 A merge takes an engineering role, since that's where a change gets its authority.
 
 A command that sets `RELAY_ROLE` is refused. If a step needs another role, stop, and tell the user whose it is.
 
@@ -117,7 +134,7 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 
 ## Adding an app
 
-One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. Items and notes are `tickets.Item` and `tickets.Note`, and a failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take.
+One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. Items and notes are `tickets.Item` and `tickets.Note`, each with the account that wrote it (`author`), and a failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take.
 
 | Operation | What it does |
 |---|---|
@@ -133,4 +150,4 @@ One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets t
 
 What's read must include what was written a moment ago: a list that catches up some seconds later lets a retry make the same item twice, or a ticket through just after its TAD was sent back. Try both on the real app.
 
-Then add the kind to `TRACKERS` in `relay_config.py`, with any setting it needs, and try it on a real project. The tests check that it has every operation; the rules above are in `tickets.py`, so the connector repeats none of them.
+Then add the kind to `TRACKERS` in `relay_config.py`, with any setting it needs, and what an item's id looks like there to `ITEM_IDS`, and try it on a real project. The tests check that it has every operation; the rules above are in `tickets.py`, so the connector repeats none of them.

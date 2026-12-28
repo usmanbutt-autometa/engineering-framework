@@ -20,6 +20,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       begin building a ticket, bug or UI change, with the coding plan the engineering owner approved: the plan is kept as
       a comment, it goes to in_progress, and its RD to in_development. Refused while its TAD isn't approved. A spike
       starts the same way, with the checks that will answer it
+  record <id> [<id> ...]
+      who asked for something that's being built, who approved it and who built it, read from the items: a section for its
+      pull request, which the guard looks for there
   move <id> <stage> [--text <t>] [--to <role>]
       change its stage, one step at a time (NEXT), with a comment when there's one to leave
   note <id> --text <t> | --file <f> [--to <role>]
@@ -44,6 +47,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import plans  # noqa: E402
 import relay_config  # noqa: E402
 import secret_scan  # noqa: E402
 
@@ -90,7 +94,8 @@ IN_RELEASE_RE = re.compile(r"^\s*[-*]\s+#?([\w-]+):", re.M)  # a line of "What's
 BUILDABLE = ("ready", "in_development")  # an RD's stages while a TAD and tickets may be made for it
 TEMPLATES = os.path.join(HERE, "..", "templates")  # <kind>.md: its ## headings are what one needs
 COVERS_RE = re.compile(r"^\*\*Covers:\*\*[ \t]*(\S.*)$", re.M)  # a ticket's first line
-FOOTER_RE = re.compile(r"\n+---\n_[^\n]*, with relay_\s*\Z")
+FOOTER_RE = re.compile(r"\n+---\n_([^\n]*), with relay_\s*\Z")
+PLAN = "coding plan approved"  # how the note that `start` keeps the plan in opens
 MARK_RE = re.compile(r"<!-- relay:(approved|sent-back) by=([a-z_]+) version=([0-9a-f]{12}) rd=([0-9a-f]{12}|none) -->")
 
 
@@ -104,12 +109,13 @@ class Unreachable(Refused):
 
 class Item:
     """One RD, TAD or ticket, as a connector returns it. id is what the tool calls it, always as text; at is when it was
-    made; notes are its comments, only where the connector was asked for them (open_items)."""
+    made, and author the account that made it; notes are its comments, only where the connector was asked for them
+    (open_items)."""
 
-    def __init__(self, id, kind, title, body="", stage=None, url="", parent=None, open=True, at="", notes=None):
+    def __init__(self, id, kind, title, body="", stage=None, url="", parent=None, open=True, at="", notes=None, author=""):
         self.id, self.kind, self.title, self.body = str(id), kind, title, body or ""
         self.stage, self.url, self.parent, self.open = stage, url, parent and str(parent), open
-        self.at, self.notes = at, notes
+        self.at, self.notes, self.author = at, notes, author or ""
 
     def __str__(self):
         return f"{KINDS.get(self.kind, 'item')} {self.id} \u201c{self.title}\u201d"
@@ -254,8 +260,8 @@ def judge(item, notes, rd=None):
 # ---------- the actions ----------
 
 class Tickets:
-    def __init__(self, tool, roles, today=None):
-        self.tool, self.roles = tool, roles
+    def __init__(self, tool, roles, today=None, project=None):
+        self.tool, self.roles, self.project = tool, roles, project
         self.today = today or datetime.date.today().isoformat()
 
     def says(self, text, to=None, role=None):
@@ -266,6 +272,11 @@ class Tickets:
 
     def above(self, item):
         return self.tool.get(item.parent) if item.parent else None
+
+    def keep(self, item, stage=None, **more):
+        """Keep on this machine what's just been seen of an item, or done to it, for the hooks (plans.keep)."""
+        if self.project is not None:
+            plans.keep(self.project, item, stage, **more)
 
     def versions(self, item):
         return versions(item, self.above(item))
@@ -408,20 +419,52 @@ class Tickets:
 
     def start(self, id, plan):
         item = self.tool.get(id)
+        self.keep(item)  # also when it can't start: a hook may know less than this
         self.need_role(("engineering_owner",), f"starts {item}")
         self.need_startable(item)
-        what = "plan" if item.kind == "spike" else "coding plan"
+        what = "plan approved" if item.kind == "spike" else PLAN
         if not plan.strip():
-            raise Refused(f"the {what} is empty")
-        self.tool.note(item.id, self.says(f"{what} approved {self.today}", role="engineering_owner") + "\n\n" + plan.strip())
+            raise Refused(f"the {what.rpartition(' ')[0]} is empty")
+        self.tool.note(item.id, self.says(f"{what} {self.today}", role="engineering_owner") + "\n\n" + plan.strip())
         self.tool.update(item.id, stage="in_progress")
         rd = self.above(item) if item.kind != "spike" else None
         if rd and rd.kind == "rd" and rd.stage == "ready":
             self.tool.update(rd.id, stage="in_development")
         return item
 
+    def record(self, id):
+        """Who asked for an item that's being built, who approved it and who built it, as rows for its pull request: read
+        from the item and what it comes from, so that nobody has to remember it or could make it up."""
+        item = self.tool.get(id)
+        self.keep(item)
+        plan = next((n for n in reversed(self.tool.notes(item.id)) if n.trusted and PLAN in n.text[:120]), None)
+        if STAGES.get(item.kind) != WORK or item.stage in (*plans.UNSTARTED, "cancelled") or plan is None:
+            raise Refused(f"{item} is at {item.stage or 'no stage'}, with no approved plan being built: its pull request comes "
+                          "after `start`")
+
+        def row(what, role, author, at, source):
+            who = ", ".join(x for x in (role, author) if x) or "not known"
+            return f"| {what} | {who} | {at[:10]}, [{KINDS[source.kind]} {source.id}]({source.url}) |"
+        rows, rd = [], self.above(item) if item.kind == "ticket" else None
+        asked = rd or item
+        wrote = FOOTER_RE.search((asked.body or "").replace("\r\n", "\n"))
+        rows.append(row("Asked for" if rd else "Reported", wrote.group(1) if wrote else "", asked.author, asked.at, asked))
+        tad = self.tad_of(rd) if rd else None
+        for note in reversed(self.tool.notes(tad.id)) if tad else ():
+            m = MARK_RE.search(note.text) if note.trusted else None
+            if m:  # the last answer: a design that was sent back after this ticket started says so
+                rows.append(row("Design approved" if m.group(1) == "approved" else "Design sent back", ROLES[m.group(2)], note.author,
+                                note.at, tad))
+                break
+        rows.append(row("Plan approved", ROLES["engineering_owner"], plan.author, plan.at, item))
+        rows.append(f"| Built | Claude, for {plan.author or 'the ' + ROLES['engineering_owner']} | this pull request |")
+        rows.append("| Reviewed | relay's reviewer agent, which didn't build it | the review on this pull request |")
+        rows.append("| Merged | the person GitHub shows here | at the merge |")
+        return item, "\n".join(["| What | Who | When and where |", "|---|---|---|", *rows])
+
     def move(self, id, stage, text="", to=None):
         item = self.tool.get(id)
+        self.keep(item)
         self.stage(item.kind, stage)
         if stage == item.stage:
             raise Refused(f"{item} is already at {stage}")
@@ -615,6 +658,8 @@ def parser():
     c = sub.add_parser("start")
     c.add_argument("id")
     c.add_argument("--file", required=True)
+    c = sub.add_parser("record")
+    c.add_argument("ids", nargs="+", metavar="id")
     c = sub.add_parser("move")
     c.add_argument("id")
     c.add_argument("stage")
@@ -647,9 +692,12 @@ def run(args, tickets, out=print):
     elif act == "create":
         body = read_text(args.file)
         no_secrets(args.title, body)
-        out("created " + line(tickets.create(args.kind, args.title, body, args.parent, args.stage)))
+        item = tickets.create(args.kind, args.title, body, args.parent, args.stage)
+        tickets.keep(item)
+        out("created " + line(item))
     elif act == "show":
         item = tool.get(args.id)
+        tickets.keep(item)
         above, children = item.parent and tool.get(item.parent), tool.children(item.id)
         out(line(item))
         if above:
@@ -712,10 +760,19 @@ def run(args, tickets, out=print):
     elif act == "start":
         plan = read_text(args.file)
         no_secrets(plan)
-        out(f"started {tickets.start(args.id, plan)}: it's at in_progress, with its plan in the comments")
+        item = tickets.start(args.id, plan)
+        tickets.keep(item, "in_progress", session=relay_config.own_session())
+        out(f"started {item}: it's at in_progress, with its plan in the comments")
+    elif act == "record":
+        found = [tickets.record(id) for id in args.ids]
+        out("## Who decided")
+        for item, rows in found:
+            tickets.keep(item, record=rows)
+            out((f"\n**{item}**" if len(found) > 1 else "") + "\n" + rows)
     elif act == "move":
         no_secrets(args.text)
         item = tickets.move(args.id, args.stage, args.text, args.to)
+        tickets.keep(item, args.stage)
         out(f"moved {item} to {args.stage}")
         for child in tool.children(item.id) if item.kind == "rd" and args.stage in DONE else []:
             if child.open and child.kind != "tad":
@@ -737,10 +794,10 @@ def main(argv=None):
         project = relay_config.find_project(os.getcwd())
         if project is None:
             raise Refused(f"this folder isn't in a relay project (no {relay_config.CONFIG_PATH})")
-        if args.action not in ("show", "list", "waiting") and project.tracker_writes == "none":
+        if args.action not in ("show", "list", "waiting", "record") and project.tracker_writes == "none":
             raise Refused("this project keeps its tickets read-only (tracker.writes: none)")
         tool = connector(project).connect(project.cfg.get("tracker") or {})
-        run(args, Tickets(tool, session_roles()))
+        run(args, Tickets(tool, session_roles(), project=project))
     except Refused as e:
         print(f"relay tickets: {e}", file=sys.stderr)
         return 1

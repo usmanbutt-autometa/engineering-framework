@@ -15,12 +15,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
-from tickets import BUILDABLE, KINDS, MARK_RE, ROLES, STAGES, WORK, WRITERS, Refused  # noqa: E402
+from tickets import BUILDABLE, KINDS, MARK_RE, PLAN, ROLES, STAGES, WORK, WRITERS, Refused  # noqa: E402
 
 PO, EO, PE = "product_owner", "engineering_owner", "principal_engineer"
 NAMES = {name: role for role, name in ROLES.items()}
 BUILDING = ("backlog", "todo", "in_progress", "in_review")  # not merged yet: what depends on it waits
-PLAN = "coding plan approved"  # how the note that `start` keeps the plan in opens
 REVISED_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?revised \d{4}-\d{2}-\d{2}:")  # how the note `revise` leaves opens
 HEADING_RE = re.compile(r"\s*\*\*([^*\n]+):\*\*\s*")
 NAMED = 5  # how many of another role's turns are named
