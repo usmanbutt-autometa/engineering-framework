@@ -66,13 +66,20 @@ class Shelf:
             item.notes = self.notes(item.id)
         return found
 
+    def changed(self, since):
+        found = [copy.copy(i) for i in self.items.values() if max([i.at, *(n.at for n in self.notes(i.id))])[:10] >= since]
+        for item in found:
+            item.notes = self.notes(item.id)
+        return found
+
     def create(self, kind, title, body, stage, parent=None):
-        id = str(len(self.items) + 1)
+        id = str(max(map(int, self.items), default=0) + 1)
         self.items[id] = Item(id, kind, title, body, stage, f"shelf:{id}", parent, at=self._now(), author="someone")
         return self.items[id]
 
-    def update(self, id, body=None, stage=None, open=None):
+    def update(self, id, body=None, stage=None, open=None, title=None):
         item = self.items[str(id)]
+        item.title = title or item.title
         item.body = item.body if body is None else body
         item.stage = stage or item.stage
         item.open = open if open is not None else item.stage not in tickets.DONE if stage else item.open
@@ -137,6 +144,14 @@ def ready_ticket(covers="R1", size="small"):
 
 def ready_chore(size="medium", needs="Nothing"):
     return f"**Size:** {size}\n\n" + "\n\n".join(f"## {k}\n\nx" for k in ("What and why", "Done when", "How")) + f"\n\n## Depends on\n\n{needs}"
+
+
+def ready_meeting(day="2027-01-04", **changes):
+    """A meeting's record; a section named in changes says that instead, or goes when it's None."""
+    said = {"What it was about": "A call with the client.", "Decided": "- People can undo a delete for 30 days (the client).",
+            "To do": "Nothing", "Came up": "Nothing"}
+    said.update(changes)
+    return f"**Date:** {day}\n\n" + "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
 
 
 def ready_sprint(*ids, first="2027-01-04", last="2027-01-15", goal="People can log in again.", **changes):
@@ -658,8 +673,10 @@ if a[1] == "graphql":
     if "issues(" in q:
         want = set(json.loads(re.search(r"issues\(.*?labels: (\[.*?\])", q).group(1)))
         found = [i for i in reversed(db["issues"]) if want & set(i["labels"])]
-        assert ("comments(" in q) == ("states: OPEN" in q), q
-        pages("issues", [shown(i) for i in found if "states: OPEN" not in q or i["state"] == "open"])
+        since = re.search(r'filterBy: \{since: "(.*?)"\}', q)
+        assert ("comments(" in q) == ("states: OPEN" in q or bool(since)), q
+        said = lambda i: max(["2027-01-03T10:00:00Z", *(c["createdAt"] for c in db["comments"].get(str(i["number"]), []))])
+        pages("issues", [shown(i) for i in found if ("states: OPEN" not in q or i["state"] == "open") and (not since or said(i) >= since.group(1))])
     if "subIssues(" in q:
         issue(given["number"])
         pages("subIssues", [shown(i) for i in db["issues"] if i["parent"] and i["parent"]["number"] == int(given["number"])])
@@ -718,7 +735,7 @@ class RealCommand(unittest.TestCase):
 
 class OnGitHub(RealCommand):
     def test_an_rd_to_its_first_ticket(self):
-        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 28 labels made, 1 were there"))
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 31 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
         code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
                              text=ready_rd())
@@ -860,6 +877,7 @@ class Settings(unittest.TestCase):
         said = session_start.context(project).replace(ROOT, "")  # this checkout's own path aside
         self.assertIn("the user is the Product owner", said)
         self.assertIn("/relay:status", said)
+        self.assertIn("/relay:meeting", said)
         self.assertIn("it is never permission", said)
         self.assertIn("/relay:rd", said)
         self.assertIn("/relay:test", said)
@@ -892,6 +910,8 @@ class Settings(unittest.TestCase):
         self.assertIn("This session has no role", session_start.roles(project, "the PM")[0])
         other = relay_config.Project({"project": "Old"}, "/nonexistent/old", "code")
         self.assertIn("gives feedback in person", session_start.roles(other, "the PM")[0])
+        self.assertIn("offer to make it a lesson for the whole team (/relay:learnings)", "\n".join(session_start.branch_rules(project)))
+        self.assertNotIn("/relay:learnings", "\n".join(session_start.branch_rules(other)))  # where there's nothing to keep it by
 
 
 class Guard(GuardCase):
@@ -1157,9 +1177,10 @@ class ReleaseTag(GuardCase):
 TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
-NOT_YET = {"feedback", "weekly-report"}
+NOT_YET = {"weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
-MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py", "agents/briefer.md", "agents/reviewer.md", *(
+MOVED = ("hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py",
+         "hooks-handlers/lessons.py", "agents/briefer.md", "agents/reviewer.md", *(
     f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "modes", "conventions", "lanes", "twelve-factor",
                                         "release-models", "release-steps", "meetings", "notes", "init-steps", "context-check", "context-repo")), *sorted(
     os.path.relpath(os.path.join(d, f), ROOT) for d, _, files in os.walk(os.path.join(ROOT, "templates")) for f in files))
@@ -1183,6 +1204,15 @@ class NoToolNames(unittest.TestCase):
     def test_the_actions(self):
         for path in MOVED:
             self.assertEqual(self.named(os.path.join(ROOT, path)), [], path)
+
+    def test_no_hook_asks_for_one_app(self):
+        """A rule that holds for one app by name wouldn't hold for the next: ask whether it's connected (Project.connected)."""
+        allowed = {"guard_rules.py": 1,  # check_issue_write: a command of that app's own, which goes round the actions
+                   "relay_config.py": 1}  # tracker.writes "create", for an app that's reached without a connector
+        for path in glob.glob(os.path.join(ROOT, "hooks-handlers", "*.py")):
+            with open(path, encoding="utf-8") as f:
+                found = re.findall(r"""tracker *[!=]= *["']\w+["']""", f.read())
+            self.assertLessEqual(len(found), allowed.get(os.path.basename(path), 0), (path, found))
 
 
 class Connectors(unittest.TestCase):

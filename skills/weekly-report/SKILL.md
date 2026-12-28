@@ -19,7 +19,7 @@ Fetch `notion.templates.weekly_report`. Follow its "Before You Compile This" and
 The report is a sub-page of the active sprint. If no sprint is active, say so and offer `/relay:sprint`. Don't put the report anywhere else.
 
 ## 3. Pull in what isn't in Notion
-- **Things said in person**, unless the project is solo (`process.md`, "Solo projects"). The PM's feedback mostly happens face to face, so ask the user what was decided or raised this week that isn't in Notion yet. Include it in §7 and §8 marked "(in person)", and offer to record it properly with `/relay:feedback`.
+- **Things said in person**, unless the project is solo (`process.md`, "Solo projects"). The PM's feedback mostly happens face to face, so ask the user what was decided or raised this week that isn't in Notion yet. Include it in §7 and §8 marked "(in person)", and offer to write it on the item it's about too.
 - **Git activity.** Cross-check ticket movement against PRs merged in the period: `gh pr list -R <github> --state merged --search "merged:>=YYYY-MM-DD" --json number,title,mergedAt,url`, once per code repo (each `repos[].github` in a context repo). Without `-R`, `gh` would search the repo the session started in.
 - **Releases.** Each release this week, by name and environment, with its tickets: the release tags made in the period, once per code repo after `git -C repos/<repo> fetch origin --tags` (`git -C repos/<repo> for-each-ref refs/tags --sort=-creatordate --format='%(refname:short) %(creatordate:short)'`; from inside a single code repo, drop the `-C`), and, where there are no tags yet, the Staging and Production deployments on GitHub (`gh api 'repos/<github>/deployments?per_page=30'`). List them in §5 and §7.
 

@@ -10,13 +10,13 @@ The company process every relay skill follows. Sources are the company's own gui
 | Engineer (TAD Owner, Implementation Owner) | the user | spikes, TAD, Feature/Task/Spike tickets, implementation, bug fixes, weekly reports |
 | Dev Champ | one person per repo, named by `people.dev_champ` in the config (or a repo's own `dev_champ`) | reviews and merges into the base branch, the production release in `professional` mode (release PR `staging` → `main`, or the final tag under the `tags` release model; in `mvp` see modes.md), migrations, env vars, branch protection |
 
-The PM gives feedback mostly **in person**. It reaches Claude only through the user, so it gets written into Notion with `/relay:feedback`. Notion comments are not a reliable feedback source.
+The PM gives feedback mostly **in person**. It reaches Claude only through the user, so it gets written into Notion, on the item it's about. Notion comments are not a reliable feedback source.
 
 ### Solo projects
 
 The user may work alone, as both PM and developer. The config then has `people.solo: true` (config.md), and the user plays both roles:
 - Skills don't ask what the PM said.
-- A "take to the PM" list becomes decisions the user makes, each recorded with `/relay:feedback`.
+- A "take to the PM" list becomes decisions the user makes, each recorded on the item it's about.
 - Lines that name the PM ("Passed by <PM>", "in person with <PM>", "Reported in person by <PM>") name the user.
 
 Every decision and approval is still written down with a date.

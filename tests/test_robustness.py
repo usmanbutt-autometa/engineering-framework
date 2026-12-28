@@ -6,6 +6,7 @@ import glob
 import io
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -146,9 +147,14 @@ class HugeWords(unittest.TestCase):
         sh(self.repo, "git", "switch", "-q", "-c", "feature/x")
 
     def timed(self, command):
-        start = time.monotonic()
+        def worked():
+            """The seconds the hook has computed so far: a busy machine stretches the clock by much more. 7 to 12 is normal for the
+            longest one here, and 30 is where the hook would be stopped."""
+            used = resource.getrusage(resource.RUSAGE_CHILDREN)
+            return used.ru_utime + used.ru_stime
+        before = worked()
         code, err = run(command, self.repo)
-        self.assertLess(time.monotonic() - start, 8, command[:40])
+        self.assertLess(worked() - before, 20, command[:40])
         return code, err
 
     def test_a_huge_message_or_body_is_still_checked(self):

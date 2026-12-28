@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tickets  # noqa: E402
 import turns  # noqa: E402
-from tickets import BUILDABLE, DONE, KINDS, ROLES, STAGES, WORK, Refused, dates, listed, size  # noqa: E402
+from tickets import BUILDABLE, DONE, KINDS, LOOK, ROLES, STAGES, WORK, Refused, dates, listed, promised, size  # noqa: E402
 
 UNSTARTED = ("backlog", "todo", None)
 UNDER_WAY = ("in_progress", "in_review", "staging")
@@ -71,7 +71,7 @@ def obstacle(board, item, among, every):
     """Why something can't be planned yet in a sprint with these others in it (among), or None when it can."""
     if item.kind == "tad":
         return f"name its RD, {item.parent}, instead"
-    if item.kind in ("release", "sprint"):
+    if item.kind in ("release", "sprint", "meeting"):
         return "that isn't work for a sprint"
     if item.stage in DROPPED:
         return f"it's {item.stage}"
@@ -188,7 +188,55 @@ def close(t, sprint, text="", after=None):
     head = t.says(f"closed {t.today}" + (f": {text.strip()}" if text.strip() else ""))
     t.tool.note(sprint.id, f"{head}\n\n" + "\n".join(said) + "\n\n<!-- relay:closed finished={} left={} -->".format(
         *(",".join(i.id for i in some) for some in (done, left))))
-    return said
+    span = dates(sprint.body)
+    return said + look_back(t, sprint, every, said[0], span and str(span[0]) <= t.today)
+
+
+def look_back(t, sprint, every, how, ran):
+    """What a sprint leaves to do when it ends: the engineering owner's look at what came back, and what its planning left undone. It
+    goes in the sprint's retro: the one the team has held or planned already, else a new one that waits for its notes. An
+    earlier retro that nobody wrote down goes on in that, and so does an earlier look. One that never ran has no retro, only
+    what was promised. Returns the lines that say so. Cut short, it can be done again."""
+    met, span = [i for i in every.values() if i.kind == "meeting"], dates(sprint.body)
+    title = f"{'Retro of' if ran else 'Left from'} {sprint.title}"
+    others = {f"Retro of {i.title}" for i in every.values() if i.kind == "sprint" and i.id != sprint.id}
+
+    def held(i):
+        """Whether this is the team's own retro of the sprint, by another name: held in its days, or planned."""
+        day = tickets.day(i.body)
+        return ran and re.search(r"\bretro", i.title, re.I) and i.title not in others and (
+            i.stage == "expected" and i.open or day and str(span[0]) <= str(day) <= t.today)
+    own = next((i for i in met if i.title == title), None) or next(filter(held, met), None)
+    missed = [i for i in met if ran and i is not own and i.open and i.stage == "expected" and i.title in others]  # that nobody wrote down
+    looks = [i for i in met if ran and i is not own and i.open and i not in missed and LOOK in promised("meeting", i.body)]
+    todo = list(dict.fromkeys([LOOK] * bool(ran) + promised("sprint", sprint.body) + [x for i in missed for x in promised("meeting", i.body)]))
+    if not todo:
+        return []
+    if own:
+        there = promised("meeting", own.body)  # what's ticked there was for the sprint before
+        more = [need for need in todo if need not in there]
+        if more:
+            t.tool.update(own.id, body=tickets.signed(tickets.with_more(own.body, more), t.roles), **({} if own.stage == "expected" else {"stage": "open"}))
+        said = f"{own} has what's left to look at and to do"
+    else:
+        own = t.tool.create("meeting", title, tickets.signed(
+            f"## What it was about\n\n{sprint}{f', {span[0]} to {span[1]}' if span else ''}. {how}.\n\n## To do\n\n"
+            + "\n".join(f"- [ ] {need}" for need in todo), t.roles), "expected" if ran else "open")
+        said = f"{own} waits for its notes" if ran else f"{own} has what was promised in its planning"
+    for old in missed + looks:
+        body = old.body
+        for need in promised("meeting", body) if old in missed else [LOOK]:
+            body = tickets.ticked(body, need, f"goes on in {own.title}")
+        if old in missed:
+            t.tool.note(old.id, t.says(f"nobody wrote it down, and what it left goes on in {own}"))
+        t.tool.update(old.id, body=body, stage="expected" if old in looks and old.stage == "expected" else "open" if promised("meeting", body) else
+                      "closed")
+    return [said + (f", and takes over from {' and '.join(i.title for i in missed + looks)}" if missed or looks else "")]
+
+
+def call_off(t, sprint):
+    """What goes with calling off a sprint that hasn't begun: what somebody took on in its planning is still to be done."""
+    return look_back(t, sprint, everything(t.tool), "Called off", False)
 
 
 def changes(t, sprint, body):

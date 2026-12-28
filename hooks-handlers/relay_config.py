@@ -152,6 +152,11 @@ class Project:
         return kind if kind in TRACKERS else "notion"
 
     @property
+    def connected(self):
+        """Whether the project's tickets are reached through tickets.py: whichever app keeps them, it has a connector."""
+        return self.tracker in ITEM_IDS
+
+    @property
     def tracker_name(self):
         return TRACKER_NAMES[self.tracker]
 

@@ -14,7 +14,7 @@ sys.path.insert(0, HERE)
 import test_guard  # noqa: E402
 import test_tickets  # noqa: E402
 from test_guard import add_config, make_repo  # noqa: E402
-from test_tickets import (EO, PE, PO, RealCommand, Shelf, ready_bug, ready_chore, ready_rd, ready_spike, ready_sprint,  # noqa: E402
+from test_tickets import (EO, PE, PO, RealCommand, Shelf, ready_bug, ready_chore, ready_meeting, ready_rd, ready_spike, ready_sprint,  # noqa: E402
                           ready_tad, ready_ticket, ready_ui)
 import sprints  # noqa: E402
 import tickets  # noqa: E402
@@ -128,7 +128,7 @@ class ALife(Case):
         following = self.plan(mail, late, title="Sprint 2", first="2027-01-18", last="2027-01-29")
         self.assertEqual(self.begin(following), [
             "Sprint 1 is closed.", f"Finished, 1 of 3: {page.id}", f"- ticket {mail.id} “Mail” [in_review]: goes on in Sprint 2",
-            f"- bug {bug.id} “It 404s” [todo]: back to the backlog", f"at todo now: {late.id}"])
+            f"- bug {bug.id} “It 404s” [todo]: back to the backlog", "meeting 9 “Retro of Sprint 1” waits for its notes", f"at todo now: {late.id}"])
         self.assertEqual(self.stage(sprint, following, bug, late, mail), ["closed", "active", "backlog", "todo", "in_review"])
         self.assertFalse(self.tool.items[sprint.id].open)
         self.built(late)  # what was finished when a sprint closed stays what it was
@@ -157,7 +157,7 @@ class ALife(Case):
         act = self.act(PO)
         act.move(sprint.id, "closed", "We stop for the holidays.")
         self.assertEqual(act.also, [f"Finished, 1 of 3: {other.id}", f"- bug {bug.id} “It 404s” [todo]: back to the backlog",
-                                    f"- bug {ui.id} “Third” [staging]: goes on"])
+                                    f"- bug {ui.id} “Third” [staging]: goes on", "meeting 5 “Retro of Sprint 1” waits for its notes"])
         note = self.tool.notes(sprint.id)[-1].text
         self.assertTrue(note.startswith("**Product owner:** closed 2027-01-04: We stop for the holidays.\n\nFinished, 1 of 3"), note)
         self.assertEqual(self.stage(sprint, bug, ui), ["closed", "backlog", "staging"])
@@ -188,7 +188,8 @@ class ALife(Case):
         act = self.act(PO)
         act.move(first.id, "closed")
         self.assertEqual(act.also, ["Finished, 0 of 2: nothing", f"- bug {begun.id} “Begun” [in_progress]: goes on in Sprint 2",
-                                    f"- bug {left.id} “Left” [todo]: back to the backlog", "Sprint 2 has begun.", f"at todo now: {new.id}"])
+                                    f"- bug {left.id} “Left” [todo]: back to the backlog", "meeting 6 “Retro of Sprint 1” waits for its notes",
+                                    "Sprint 2 has begun.", f"at todo now: {new.id}"])
         self.assertEqual(self.stage(first, second, begun, left, new), ["closed", "active", "in_progress", "backlog", "todo"])
 
     def test_what_the_running_one_holds_is_done_first(self):
@@ -245,7 +246,8 @@ class ALife(Case):
         act.move(sprint.id, "closed")
         self.assertEqual(act.also, [
             f"Finished, 1 of 2: {done.id}", f"- bug {shut.id} “Shut” [todo]: somebody closed it in the app, and nothing here says whether it's done",
-            f"- bug {off.id} “Off”: cancelled, so not counted", f"- {gone.id}: it isn't in the app any more"])
+            f"- bug {off.id} “Off”: cancelled, so not counted", f"- {gone.id}: it isn't in the app any more",
+            "meeting 6 “Retro of Sprint 1” waits for its notes"])
         self.assertFalse(self.tool.items[shut.id].open)  # nobody opens it again
         self.refused("somebody closed it in the app: open it there again first", self.begin, self.plan(shut, title="Sprint 2"))
 
@@ -313,7 +315,7 @@ class ALife(Case):
         self.tool.update(done.id, stage="released")
         act = self.act(PO)
         act.move(first.id, "closed")
-        self.assertEqual(act.also[2:], ["Sprint 2 has begun.", f"at todo now: {new.id}", "Something in it isn't ready, though it was planned:",
+        self.assertEqual(act.also[3:], ["Sprint 2 has begun.", f"at todo now: {new.id}", "Something in it isn't ready, though it was planned:",
                                         f"- bug {off.id} “Off”: it's cancelled",
                                         f"- bug {shut.id} “Shut”: somebody closed it in the app: open it there again first, if it's still to be done"])
         self.assertEqual([self.tool.items[i.id].open for i in (new, off, shut, done)], [True, False, False, False])
@@ -362,7 +364,9 @@ class ALife(Case):
             """A sprint that runs, one to come after it, and what's in them, always the same."""
             self.setUp()
             old, stays, more, new = self.bug("Old"), self.bug("Stays"), self.bug("More"), self.bug("New")
-            first = self.plan(old, stays)
+            self.tool.create("sprint", "Sprint 0", ready_sprint("1", first="2026-12-21", last="2026-12-25"), "closed")  # whose retro nobody wrote down
+            self.tool.create("meeting", "Retro of Sprint 0", f"## To do\n\n- [ ] {tickets.LOOK}\n- [ ] Sam: a key", "expected")
+            first = self.plan(old, stays, **{"Decided in the meeting": "- [ ] Sam: the logo"})
             self.begin(first)
             second = self.plan(stays, new, title="Sprint 2", first="2027-01-18", last="2027-01-29")
             return first, second, more
@@ -380,31 +384,41 @@ class ALife(Case):
         def close(first, second, more):
             self.act(PO).move(first.id, "closed", "Done.")
 
-        for action, before in ((begin_early, None), (begin_late, None), (change, None), (close, None), (close, begin_early)):
+        def close_with_a_retro_held(first, second, more):
+            self.tool.items["9"] = Item("9", "meeting", "Retro, 4 January", ready_meeting(), "closed", open=False) if "9" not in self.tool.items else \
+                self.tool.items["9"]
+            close(first, second, more)
+
+        def call_off(first, second, more):
+            self.act(PO).revise(second.id, ready_sprint("2", **{"Decided in the meeting": "- [ ] Ali: a price"}), "x") if "Ali" not in second.body else None
+            self.act(PO).move(second.id, "cancelled")
+
+        for action, before in ((begin_early, None), (begin_late, None), (change, None), (close, None), (close, begin_early),
+                               (close_with_a_retro_held, None), (call_off, None)):
             def run(drop=None, made=False):
                 """How everything stands after the action, and how many writes it took; with one of them dropped, after it's repeated."""
                 found, count = board(), 0
                 if before:
                     before(*found)
-                real = {name: getattr(self.tool, name) for name in ("update", "note")}
+                real = {name: getattr(self.tool, name) for name in ("update", "note", "create")}
 
                 def through(name):
                     def write(*args, **kw):
                         nonlocal count
                         count += 1
-                        if count != drop or made:
-                            real[name](*args, **kw)
+                        answer = real[name](*args, **kw) if count != drop or made else None
                         if count == drop:
                             raise tickets.Unreachable("GitHub didn't answer")
+                        return answer
                     return write
-                self.tool.update, self.tool.note = through("update"), through("note")
+                self.tool.update, self.tool.note, self.tool.create = map(through, ("update", "note", "create"))
                 for again in range(2 if drop else 1):
                     try:
                         action(*found)
                     except tickets.Unreachable:
                         self.assertFalse(again)
                     except Refused as e:
-                        self.assertTrue(again and re.search("already", str(e)), e)
+                        self.assertTrue(again and re.search("already|goes from there to nowhere", str(e)), e)
                 return [(i.id, i.stage, i.open, tickets.plain(i.body)) for i in self.tool.items.values()], count
             whole, writes = run()
             self.assertGreater(writes, 1)
@@ -774,7 +788,7 @@ class OnTheCommandLine(RealCommand):
     def test_what_came(self):
         self.go("engineering_owner", "create", "chore", "--title", "Upgrade", "--file", "-", text=ready_chore(needs="- [ ] admin access\n- [ ] a date"))
         self.assertEqual(self.go("product_owner", "got", "1", "--what", "admin"),
-                         (0, "chore 1 “Upgrade”: ticked off “admin access”; it still waits for a date"))
+                         (0, "chore 1 “Upgrade”: ticked off “admin access”; still to come: a date"))
         self.assertIn("it waits for nothing more from outside", self.go("product_owner", "got", "1", "--what", "date")[1])
 
 

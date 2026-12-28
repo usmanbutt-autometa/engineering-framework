@@ -9,6 +9,23 @@ Read all of it before you write anything, in parts when it's long: people change
 - **Often misheard.** Names, numbers and product words come out wrong, most of all when people mix languages. Go by what was meant: an item is the one whose title fits, and a number alone proves nothing. When two items fit, or a number and its title disagree, ask.
 - **Decided, or only said?** Decided is what somebody proposed and the others went along with, or what the one who decides it settled. An idea nobody took up is only an idea.
 
+## Which meeting it was
+Every meeting leaves one record, in one place. What to look for, besides what was decided and what somebody took on:
+
+| Meeting | Look for | Its record |
+|---|---|---|
+| Planning a sprint | what's in, what's out, who takes what | the sprint (`/relay:sprint`, step 3) |
+| Grooming, or a talk about an item or two | what was cleared up: an answer, a smaller scope, a size | a note on each item |
+| One remark, from anybody | what it changes, and for which item | a note on that item |
+| A call with the client | what they want, what they'll send and by when, what they were promised | its own |
+| Demo | what they said about each thing shown; what broke, what they missed | its own |
+| Retro | what to do differently, what gets in the way, work that keeps being put off | its own; one waits already after each sprint |
+| A technical one | which way was chosen, and what else was on the table | its own; the choice itself goes with the code that builds on it (notes.md, "A decision") |
+| Roadmap | what comes next, what's off, and what it hangs on | its own |
+| Stand-up | who's stuck, and on what; a promise. Not who did what: the tickets say that | its own only when something was decided or promised |
+
+A record of its own is an item, a `meeting`, titled with what it was and the day: "Call with the client, 4 January 2027".
+
 ## What to show first
 Before anything is saved, tell the user what you understood, short, in their words for things, with each item by its number and name. Then ask what you couldn't tell, one question for each, with your best guess: "Somebody said 'the login thing'. Is that 28 or 31?" Never write a guess into the record as if it had been said.
 

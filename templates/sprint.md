@@ -14,4 +14,5 @@
 
 ## Decided in the meeting
 
-- <What else was decided: what, who does it, by when. "Nothing" when that's so.>
+- <What else was decided. "Nothing" when that's so.>
+- [ ] <Who took something on, a role or a name>: <what>, by <a day, as 2027-01-08>

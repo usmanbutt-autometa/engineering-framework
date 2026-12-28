@@ -53,5 +53,5 @@ Always go through `status_map`: translate the logical stage (`locked`, `in_revie
 | PR opened | → `in_review`, PR property set, and the PR added under "PRs:" (rule 2) | |
 | Merged and verified (see "Ticket status after merge" in modes.md's mode table) | → `staging` | → `staging` per the roll-up rule (10), if the project has it |
 | PM passed it (relayed) | → `ready_for_release` | |
-| Released to production (relayed with `/relay:feedback`; in `mvp`, by `relay:release` once its `vX.Y.Z` is deployed) | → `released` | → `released` per the roll-up rule (10) |
+| Released to production (as the PM says; in `mvp`, by `relay:release` once its `vX.Y.Z` is deployed) | → `released` | → `released` per the roll-up rule (10) |
 | Changes requested (relayed) | back to `in_progress` | |

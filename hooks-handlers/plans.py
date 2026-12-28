@@ -36,7 +36,7 @@ PINS_RE = re.compile(r"(?:^|/)\.(?:node-version|nvmrc|python-version|tool-versio
 def applies(project):
     """Whether the project's tickets go through tickets.py and Claude may change them, so that a plan can be approved
     there. In a client's project whose tickets it only reads, there'd be no way to."""
-    return project is not None and project.tracker in relay_config.ITEM_IDS and project.tracker_writes == "all"
+    return project is not None and project.connected and project.tracker_writes == "all"
 
 
 def is_code(rel):

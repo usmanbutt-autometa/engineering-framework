@@ -19,13 +19,17 @@ from tickets import BUILDABLE, KINDS, MARK_RE, PLAN, ROLES, STAGES, WORK, WRITER
 
 PO, EO, PE = "product_owner", "engineering_owner", "principal_engineer"
 NAMES = {name: role for role, name in ROLES.items()}
+KEEPS = {"meeting": "product_owner", **WRITERS}  # whose an item is, when nothing else says
 BUILDING = ("backlog", "todo", "in_progress", "in_review")  # not merged yet: what depends on it waits
 REVISED_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?revised \d{4}-\d{2}-\d{2}:")  # how the note `revise` leaves opens
 HEADING_RE = re.compile(r"\s*\*\*([^*\n]+):\*\*\s*")
 BOX_RE = re.compile(r"\s*[-*] \[([ xX])\]\s*(.*)")  # something from outside the team, which may have any number in it
-CAME_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?came \d{4}-\d{2}-\d{2}:")  # how the note `got` leaves opens
+CAME_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?(?:came|done) \d{4}-\d{2}-\d{2}:")  # how the note `got` leaves opens
 NAMED = 5  # how many of another role's turns are named
-MEETING = 16  # the rank of a sprint whose meeting hasn't been written down, which a session always hears of
+MEETING = 16  # the rank of a sprint whose meeting hasn't been written down
+NOTES = 18  # and of any other meeting's notes
+DUE = 13  # and of something promised in one, from the day it's due
+MET = "/relay:meeting"
 
 
 class Turn:
@@ -107,6 +111,7 @@ class Board:
             self.rd(rd)
         self.releases()
         self.sprints()
+        self.meetings()
         for item in self.items:
             if STAGES.get(item.kind) == WORK:
                 self.work(item)
@@ -237,6 +242,26 @@ class Board:
         elif now and not coming and end <= self.today:
             self.add(PO, 17, now, f"plan the next one: this one ends {end}", run, end, apart=True)
 
+    def meetings(self):
+        """What a meeting left: its record, from the day it's held until that's written, for whoever planned it, and what somebody took
+        on in one, or in a sprint's planning, for that role. Someone without a role has the product owner to ask."""
+        for item in (i for i in self.items if i.kind == "meeting" or i.kind == "sprint" and i.stage in ("planned", "active")):
+            left, day = tickets.promised(item.kind, item.body), tickets.day(item.body) if item.kind == "meeting" else None
+            if item.stage == "expected" and not (day and str(day) > self.today):
+                keeper = next((NAMES[n] for n in tickets.writer(item.body).split(" and ") if n in NAMES), PO)
+                self.add(keeper, NOTES, item, "write it down: give its transcript or a short summary, or say that there's nothing to write", MET,
+                         item.at, apart=True)
+            elif (item.kind, item.stage) == ("meeting", "open") and not left:  # ticked by hand, in the app
+                self.add(PO, 29, item, "close it: everything in it is done", MET, item.at, apart=True)
+            for need in left:
+                (roles, who, what), day = tickets.whose(need), tickets.due(need)
+                late = (datetime.date.fromisoformat(self.today) - day).days if day else -1
+                said = what if need == tickets.LOOK else f"do what was promised in it: {what}" if roles else \
+                    f"ask {who} how it's going: {what}" if who else f"find somebody for what's to do in it: {what}"
+                for role in roles or (PO,):  # the one that's latest comes first
+                    self.add(role, DUE - late / 1000 if late >= 0 else 28, item, said + (f", {late} day{'s' if late > 1 else ''} late" if late > 0 else ""),
+                             "/relay:learnings" if need == tickets.LOOK else MET, item.at, apart=True)
+
     def work(self, item):
         run = f"/relay:{'implement' if item.kind in ('ticket', 'chore') else 'fix'} {item.id}"
         if item.stage == "staging" and item.kind == "chore":
@@ -315,7 +340,7 @@ class Board:
                 if here and not asker:
                     here[0].what += f"; {words}"
                 else:
-                    self.add(asker or WRITERS.get(item.kind, EO), 13, item, words, "", said[-1].at)
+                    self.add(asker or KEEPS.get(item.kind, EO), 13, item, words, "", said[-1].at)
 
     def still_open(self, item, role, notes):
         """The notes to a role on an item that it hasn't answered elsewhere either: on the item's RD, naming the item, or,
@@ -403,11 +428,13 @@ def opening(board, roles, today):
     mine = [t for t in board.turns if t.role in roles]
     if not mine:
         return None
-    first = mine[:3]
-    first[2:] = [t for t in mine[2:] if t.rank == MEETING][:1] or first[2:]
+    first, rest = mine[:3], mine[2:]  # the third place is for what nobody else reminds them of: a promise that's due, or a meeting's notes
+    first[2:] = ([t for t in rest if t.run == MET and t.rank <= DUE] or [t for t in rest if t.rank == MEETING] or [t for t in rest if t.rank == NOTES])[:1] \
+        or first[2:]
+    met = sum(t.run == MET for t in mine if t not in first)
     return (f"Waiting for the {' and '.join(ROLES[r] for r in roles)} right now ({len(mine)}): "
             + " ".join(f"{n}) {one(t, today)}." for n, t in enumerate(first, 1))
-            + (f" And {len(mine) - 3} more." if len(mine) > 3 else "")
+            + (f" And {len(mine) - 3} more{f', {met} of them from a meeting' if met else ''}." if len(mine) > 3 else "")
             + " Mention it in one plain line of your next reply, whatever they ask about, and start on none of it unasked. "
             "/relay:status has the whole list.")
 

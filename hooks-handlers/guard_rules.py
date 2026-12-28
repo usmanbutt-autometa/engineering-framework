@@ -2800,7 +2800,7 @@ def check_release_approved(name, sha, repo):
     owners have approved, for the commit it names (or one with exactly its files, as a release PR's merge commit has).
     Refused when they haven't, and asked about when the tickets can't be read. Looked up only for a production tag,
     whose push reaches GitHub anyway."""
-    if repo.project.tracker != "github":
+    if not repo.project.connected:
         return
     try:
         import tickets

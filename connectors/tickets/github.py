@@ -14,9 +14,9 @@ import time
 from tickets import DONE, KINDS, STAGES, Item, Note, Refused, Unreachable
 
 KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "chore": "chore",
-               "spike": "spike", "release": "release", "sprint": "sprint"}
+               "spike": "spike", "release": "release", "sprint": "sprint", "meeting": "meeting"}
 KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04", "chore": "bfd4f2",
-                "spike": "c5def5", "release": "0052cc", "sprint": "d876e3"}
+                "spike": "c5def5", "release": "0052cc", "sprint": "d876e3", "meeting": "fef2c0"}
 STAGE = "stage: "
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
 ISSUE = ("number title body state url createdAt author { login } assignees(first: 5) { nodes { login } } "
@@ -123,8 +123,14 @@ class GitHub:
         return [self.item(d) for d in self.issues([kind] if kind else KIND_LABELS, ISSUE)]
 
     def open_items(self):
+        return self.with_notes("states: OPEN, ")
+
+    def changed(self, since):
+        return self.with_notes(f'filterBy: {{since: "{since}T00:00:00Z"}}, ')
+
+    def with_notes(self, which):
         items = []
-        for d in self.issues(KIND_LABELS, f"{ISSUE} comments(last: 100) {{ totalCount nodes {{ {NOTE} }} }}", "states: OPEN, "):
+        for d in self.issues(KIND_LABELS, f"{ISSUE} comments(last: 100) {{ totalCount nodes {{ {NOTE} }} }}", which):
             item, said = self.item(d), d["comments"]
             item.notes = [self.comment(c) for c in said["nodes"]] if said["totalCount"] <= len(said["nodes"]) else self.notes(item.id)
             items.append(item)
@@ -145,8 +151,8 @@ class GitHub:
                 raise Refused(f"{item} was created ({item.url}) but isn't under {parent} yet, so don't create it again: {e}")
         return item
 
-    def update(self, id, body=None, stage=None, open=None):
-        n, change = self.number(id), {}
+    def update(self, id, body=None, stage=None, open=None, title=None):
+        n, change = self.number(id), {"title": title} if title else {}
         if open is not None:
             change["state"] = "open" if open else "closed"
         if body is not None:

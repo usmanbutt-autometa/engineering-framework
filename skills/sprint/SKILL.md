@@ -52,7 +52,7 @@ Look for:
 - what's in, and who takes it when that was said
 - what was left out, and why
 - sizes, and what was cleared up about an item: an answer, a smaller scope, a new order
-- what somebody promised to get or do, by when
+- what somebody promised to get or do, by when: a box in "Decided in the meeting" that says who, so that relay reminds them (tickets.md, "A meeting")
 - what came up and has no item yet
 
 Show the whole sprint as you'd save it, with what's being built or tested already in it too, then your questions, then what came up that isn't in it. What can't be planned yet still can't, even if the meeting put it in: say so, with what it waits for, and leave it out until that has come. If much more is in it than the last sprints finished, say that once.
@@ -70,6 +70,6 @@ What you write here is read by the whole team too: why something moves in terms 
 
 - **How's it going?** From `sprint`: what's finished, what isn't and why, how many days are left, and whether it will hold, in a few plain lines. Never count what's still being tested as finished.
 - **Something has to go in,** or come out. Look first whether it can (`sprint`), and whether anything that stays needs what comes out: then that comes out too. Say how full it is, and ask what comes out for it, if anything. On their yes, `revise <sprint> --why "<what came in, what went out, and why>" --file -` with the whole text; the work follows by itself. Then tell the engineering owner, who plans by it: `note <sprint> --to engineering_owner --text "<the same, in a line or two>. Say so here if something's wrong."`
-- **Something they were waiting for has come,** such as a key or an answer from a client: `got <item> --what "<a few of its words>"`. Never take the key itself: ask where it has been put, and leave that as a note.
-- **It's over:** saving the next one closes it. When the next one is planned already, or there won't be one, say what's finished and what isn't, and on their yes `move <sprint> closed --text "<in a line, how it went>"`: the planned one begins with it, before its first day too. Tell them what goes on, what went back to the backlog, and what was called off.
+- **Something they were waiting for has come,** such as a key or an answer from a client: `got <item> --what "<a few of its words>"`. So is something promised in the meeting that's done: `got <sprint> …`. Never take the key itself: ask where it has been put, and leave that as a note.
+- **It's over:** saving the next one closes it. When the next one is planned already, or there won't be one, say what's finished and what isn't, and on their yes `move <sprint> closed --text "<in a line, how it went>"`: the planned one begins with it, before its first day too. Tell them what goes on, what went back to the backlog, and what was called off. relay then waits for the notes of their retro (`/relay:meeting`), unless they've given them already. If they hold none: `move <retro> closed --text "we hold none"`. The engineering owner's look at what came back stays open in it, and isn't theirs to take out.
 - **One that hasn't begun is off:** on their yes, `move <sprint> cancelled --text "<why, in a line>"`. Nothing in it moves.

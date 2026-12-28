@@ -2,7 +2,7 @@
 
 What a session, or a teammate who's new here, needs to know about the code and can't quickly see in it. The notes belong to the team, never to one person: they live in the code repo, in `claude-context/`, and change in the same PR as the code they describe, so that somebody reads both together.
 
-Sections: "What has its home where" · "The files" · "Keeping them true" · "A decision" · "What never goes in".
+Sections: "What has its home where" · "The files" · "Keeping them true" · "A decision" · "Lessons" · "What never goes in".
 
 ## What has its home where
 
@@ -27,6 +27,7 @@ claude-context/
 ├── environments/linking-map.md   each environment: what it runs, its address, its copies of the services, how a release gets there and back
 ├── integrations/<service>.md     one outside service: what it's for here, and its quirks
 ├── decisions/                    why a technical choice was made, a file each, with README.md as the index
+├── learnings.md                  what went wrong here once, and what to do instead; every session reads all of it
 └── changelog.md                  a dated line for what a colleague should know has changed
 ```
 
@@ -49,6 +50,27 @@ claude-context/
 A choice goes in `decisions/` when it's hard to undo, would surprise somebody reading the code, and was a real choice between options. It goes in with the code that first builds on it, in that PR, whether a TAD, a spike or the building itself made it. `decisions/ADR-NNN-<slug>.md`, from relay's `templates/context-repo/decisions/_template.md`: what forced a choice, the options, what was chosen, and what follows from it, in half a page. `source` is the ticket, TAD or spike by its number: the long version stays there.
 
 Numbers go up by one and are never used twice. Two lanes can take the same one: whoever merges second takes the next. A changed decision gets a new file, and the old one says which file took its place. What Product decided isn't here: it's in the RD.
+
+## Lessons
+
+What one session learned the hard way, for everybody's (`/relay:learnings`). `learnings.md` loads by itself into every session in this repo and every agent it starts, through one line in `CLAUDE.md`, which comes in with the first lesson (in a product of several repos, once Claude reads the first file of that repo):
+
+`- **The team's lessons,** which hold for everything here: @claude-context/learnings.md`
+
+The file opens with this, and then has a line for each:
+```
+# Lessons
+
+What went wrong here once, and what to do instead. Every session reads all of it, so it holds 20 at most, the most useful first.
+
+- **<What to do>**: <what happened when it wasn't done> (#<ticket or PR>, 2027-01)
+```
+
+- **It says what to do,** in this code, so that somebody who knows nothing of the story can do it. "Be careful with dates" is no lesson; "Compare days in the user's own time zone, with `lib/day.ts`" is.
+- **A check beats a lesson.** What a test, a type or a lint rule can catch becomes that, and then the lesson goes. So does one whose cause is gone.
+- **It names nobody,** and quotes no transcript, log or conversation.
+- **It goes in through a pull request,** and merging it is the engineering owner's or the principal engineer's yes to it. Nobody keeps a lesson for their own machine that would help the others.
+- **What holds in any repo** isn't this repo's lesson: it's about relay itself. Tell the user, so that it reaches whoever looks after relay.
 
 ## What never goes in
 

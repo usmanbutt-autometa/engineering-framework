@@ -318,7 +318,7 @@ def branch_rules(project):
         ", who decided and approved it (tickets.py record), and then its independent review on it (relay:review)"
         if plans.applies(project) else "")
     ticket = ("never change the ticket: its PR goes in the handoff note (tracker.md)" if developer else
-              "move the ticket along with the work, with its PR on it (tickets.md)" if project.tracker == "github" else
+              "move the ticket along with the work, with its PR on it (tickets.md)" if project.connected else
               "keep the ticket's Status and PR field in sync")
     prod = project.cfg.get("production") if isinstance(project.cfg.get("production"), dict) else {}
     off_limits = [f for f in prod.get("env_files") or [] if isinstance(f, str) and f.strip()] \
@@ -345,6 +345,8 @@ def branch_rules(project):
         "update claude-context/ in the same PR when architecture, env vars, deployment or integrations change" if developer
         else "a PR that changes code says what's new in the notes, claude-context/: a line in its changelog.md at least, and "
              "whatever the change made untrue",
+        *(["when the user corrects how you work here, or something cost time that the next session would lose again, offer to make it a "
+           "lesson for the whole team (/relay:learnings): a memory on this machine reaches nobody else"] if planned else []),
     ]
     lines = [ALWAYS, "In the code repos, always:\n" + "\n".join(f"- {r}" for r in rules)]
     tagged = [label for label, p in repos if p.release_model == "tags"]
@@ -378,7 +380,7 @@ def roles(project, pm, ask=True):
     if project.role == "developer":
         return [developer_line(project, pm)]
     mine, wrong = relay_config.session_roles()
-    if mine or wrong or project.tracker == "github":
+    if mine or wrong or project.connected:
         return [role_line(project, mine, wrong)]
     people = project.cfg.get("people") if isinstance(project.cfg.get("people"), dict) else {}
     me = people.get("me") if isinstance(people.get("me"), dict) else {}
@@ -387,16 +389,16 @@ def roles(project, pm, ask=True):
     if people.get("solo") is True:
         who = me.get("name") or "the user"
         return [f"Solo project: {who} is both the PM and the developer. Skip the questions about what the PM said; "
-                "the user's own decisions are the PM's, recorded with /relay:feedback as theirs."]
+                "the user's own decisions are the PM's, recorded as theirs on what they're about."]
     same = any(pm_entry.get(k) and pm_entry.get(k) == me.get(k) for k in ("notion", "name", "github"))
     lines = []
     if pm_entry.get("name") and not same:
         lines.append(f"{pm[:1].upper() + pm[1:]} gives feedback in person, so it only reaches you through the user. "
-                     f"When the user relays something {pm} said, record it with /relay:feedback.")
+                     f"When the user relays something {pm} said, record it on what it's about.")
     else:
         if not same:
             lines.append("The PM gives feedback in person, so it only reaches you through the user. When the user "
-                         "relays something the PM said, record it with /relay:feedback.")
+                         "relays something the PM said, record it on what it's about.")
         why = ("The config names the same person as the PM and the developer" if same else "Roles aren't recorded yet")
         if ask:
             lines.append(f"{why}: at the start of this session, ask the user who the PM is and who the developer is, "
@@ -414,7 +416,7 @@ def role_line(project, mine, wrong):
             f"{start_command()}, with {', '.join(relay_config.SESSION_ROLES)}.")
     if wrong:
         line += f" RELAY_ROLE also names {', '.join(wrong)}, which isn't a role: tell the user."
-    if project.tracker == "github":
+    if project.connected:
         line += (f" RDs, TADs and tickets are read and changed only with {os.path.join(PLUGIN_ROOT, 'hooks-handlers', 'tickets.py')}, "
                  f"as {os.path.join(PLUGIN_ROOT, 'reference', 'tickets.md')} says.")
     return line
@@ -451,12 +453,12 @@ def developer_line(project, pm):
     if writes == "none":
         rule = (f"{tracker} is read-only here (relay refuses any change to a ticket: its status, assignees, labels, "
                 "comments)")
-        skills = "The PM's skills (tickets, sprint, TAD, weekly report, feedback) and releases aren't used."
+        skills = "The PM's skills (tickets, sprint, TAD, weekly report, meeting notes) and releases aren't used."
     else:
         rule = (f"{tracker} takes new items only, each on the user's yes (tracker.writes: {writes}): relay asks before "
                 "each create and refuses any change to an existing item" if writes == "create" else
                 f"{tracker} takes changes here (tracker.writes: all)")
-        skills = ("The PM's skills (sprint, weekly report, feedback) and releases aren't used, and /relay:tad and "
+        skills = ("The PM's skills (sprint, weekly report, meeting notes) and releases aren't used, and /relay:tad and "
                   "/relay:tickets don't reach this tracker yet (tickets.md): write those from tracker.md, by hand.")
     return (f"Developer role: the user builds what {pm} assigns, and {rule}. Read each ticket from there, as "
             f"{docs} says. {skills} "
@@ -639,7 +641,7 @@ def upgrade_notes(project, made, current):
     if project.kind != "context":  # a code repo's is its git dir's exclude file, shared by its lanes: no PR needed
         ignored = (ignored or "") + "\n" + (common_exclude(top) or "")
     if not ignores_worktrees(ignored):
-        named = ".gitignore" if project.kind == "context" or project.tracker == "github" else ".git/info/exclude"
+        named = ".gitignore" if project.kind == "context" or project.connected else ".git/info/exclude"
         missing.append(f"{named} lacks `.claude/worktrees/`, so a worktree made there shows as untracked files a "
                        "commit could sweep up.")
     return [head + "".join(f"\n- {m}" for m in missing) + f"\nMention this to the user once, on its own line, in "
@@ -1043,7 +1045,7 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         )
     else:
         outer = enclosing_context(project.repo_root)
-        shared = project.tracker == "github"
+        shared = project.connected
         where = (
             f"relay: this repo is the {name} project (mode: {mode}). " + (
                 "Its settings (.claude/relay.json) and its notes (claude-context/, from INDEX.md) are the team's, in the repo: a "
@@ -1105,7 +1107,8 @@ def product_owner_lines(project, name, compact):
         UNTRUSTED_TEXT,
         "Use these by yourself; they needn't type a command. What waits for them, what's next, or where things stand: "
         "/relay:status. Something people need, or an idea: /relay:rd. Planning a sprint, what its meeting decided, how it's "
-        "going, or something the team waited for that has come: /relay:sprint. What's ready to test, or how a test went: "
+        "going, or something the team waited for that has come: /relay:sprint. Notes of any other meeting or call, what "
+        "somebody said, or what was decided before: /relay:meeting. What's ready to test, or how a test went: "
         "/relay:test. A release that waits for their approval: /relay:approve. Something that's broken or should look "
         "different: /relay:report.",
         "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",

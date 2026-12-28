@@ -13,13 +13,16 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   list [--kind <k>] [--stage <s>] [--parent <id>] [--all]
   waiting [<rd>] [--role <role>]     what waits for this session's roles (or another), what the others have, what can't
                                      start yet and why, and where each open RD stands (turns.py)
-  revise <id> --file <f> --why <t> [--to <role>]
+  revise <id> --file <f> --why <t> [--to <role>] [--title <t>]
       replace its text and note why, and print the lines that changed; an approval given to the old text no longer
       counts
   start <id> --file <plan>
       begin building a ticket, bug or UI change, with the coding plan the engineering owner approved: the plan is kept as
       a comment, it goes to in_progress, and its RD to in_development. Refused while its TAD isn't approved. A spike
       starts the same way, with the checks that will answer it
+  got <id> --what <words>            tick off what has come from outside the team, or what somebody promised in a meeting
+  search <words>                     where these words are all said: titles and texts, finished items too, and open ones' comments
+  lessons [--since <day>]            what tests sent back and reviews found since then, for the team's lessons (lessons.py)
   record <id> [<id> ...]
       who asked for something that's being built, who approved it and who built it, read from the items: a section for its
       pull request, which the guard looks for there
@@ -62,10 +65,11 @@ STAGES = {
     "spike": ("todo", "in_progress", "answered", "cancelled"),
     "release": ("draft", "in_review", "approved", "released", "rolled_back", "cancelled"),
     "sprint": ("planning", "planned", "active", "closed", "cancelled"),
+    "meeting": ("expected", "open", "closed"),  # still to come or to be written down; something promised in it is left; nothing is
 }
 DONE = ("released", "answered", "cancelled", "rejected", "rolled_back", "closed")  # an item in one of these is closed
 KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change", "chore": "chore", "spike": "spike",
-         "release": "release", "sprint": "sprint"}
+         "release": "release", "sprint": "sprint", "meeting": "meeting"}
 # Whose approval each kind needs that needs one: every role here, each for itself.
 APPROVERS = {"tad": ("principal_engineer",), "release": ("product_owner", "engineering_owner")}
 WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner", "spike": "engineering_owner",
@@ -81,9 +85,9 @@ STAGE_ROLES = {"rd": dict.fromkeys(("draft", "ready", "on_hold", "rejected"), ("
                # Nobody sees a chore in the product, so whoever built it says that it holds.
                "chore": dict(_WORK_ROLES, ready_for_release=("engineering_owner",)),
                "sprint": dict.fromkeys(("planned", "active", "closed", "cancelled"), ("product_owner",))}
-FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review"), "spike": ("todo",),
-         "release": ("draft", "in_review"), "sprint": ("planning",)}  # where a new one may start; work: backlog or todo
-LOOSE = {"spike": ("todo", "in_progress"), "sprint": ("planning",)}  # where a text may lack things; any other kind: draft
+FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review"), "spike": ("todo",), "release": ("draft", "in_review"),
+         "sprint": ("planning",), "meeting": ("expected", "open")}  # where a new one may start; work: backlog or todo
+LOOSE = {"spike": ("todo", "in_progress"), "sprint": ("planning",), "meeting": ("expected",)}  # where a text may lack things; any other: draft
 # Where a ticket, bug or UI change goes from each stage. Only `start` takes one from backlog or todo to in_progress, so
 # one that a test sends back goes to todo: its lane is gone, and what's to change needs a plan of its own.
 NEXT = {"backlog": ("todo", "cancelled"), "todo": ("backlog", "cancelled"),
@@ -98,8 +102,17 @@ VERSION_RE = re.compile(r"(?:[a-z0-9][a-z0-9._-]*/)?v\d+\.\d+\.\d+")  # a releas
 COMMIT_RE = re.compile(r"^\*\*Commit:\*\*\s*([0-9a-f]{40})\s*$", re.M)
 LISTED_RE = re.compile(r"^\s*[-*]\s+\*{0,2}#?([\w-]*\d[\w-]*)\*{0,2}\s*:", re.M)  # a line of "What's in it", in a release or a sprint
 DATES_RE = re.compile(r"^\*\*Dates:\*\*\s*(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})\s*$", re.M)  # a sprint's first line
+DAY_RE = re.compile(r"^\*\*Date:\*\*\s*(\d{4}-\d{2}-\d{2})\s*$", re.M)  # a meeting's first line
 SIZE_RE = re.compile(r"^\*\*Size:\*\*[ \t]*(small|medium|large)\b", re.M | re.I)
-OUTSIDE_RE = re.compile(r"^(\s*[-*] )\[ \]( *)(\S.*)$", re.M)  # under "Depends on": what hasn't come from outside the team yet
+# An open box, with the lines that belong to it: under "Depends on", what hasn't come from outside the team yet; in a meeting's text,
+# or what a sprint's planning decided, what somebody took on.
+BOX_RE = re.compile(r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[ {0,2}\]([ \t]*)(\S.*(?:\n[ \t]+(?![-*+][ \t]|\d+[.)][ \t])\S.*)*)$", re.M)
+NO_BOX_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?!\[[ xX]{0,2}\])\S")  # a line of a list that's none
+PLANNED_IN = ("To do", "Decided in the meeting")  # where a sprint's text has them
+LOOK = "Engineering owner: see what came back in this sprint's work, and what the team learns from it"  # a closed sprint leaves this
+WHO_RE = re.compile(r"([^:\n]{2,60}):[*_]*\s+(?=\S)")  # who took it on opens the line
+ISO_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+EVER = "2000-01-01"  # before anything was written down here
 # A box that names an item instead, "#14, for its table" or "14 and 15": a ticket that comes first, like one without a box.
 NAMES_ITEM_RE = re.compile(r"#(?:[A-Za-z]\w*-)?\d|#?(?:[A-Za-z]\w*-)?\d+(?:\s*(?:,|and|&)\s*#?(?:[A-Za-z]\w*-)?\d+)*\W*$")
 RETURNED = "<!-- relay:returned -->"  # how the note ends with which a test sends work back
@@ -219,6 +232,11 @@ def missing(kind, body, rd_body=None):
             out.append("it doesn't name the commit that ships, by its full 40-character ID (**Commit:** \u2026)")
     elif kind == "sprint" and not dates(body):
         out.append("it doesn't say when it runs (**Dates:** 2027-01-04 to 2027-01-15)")
+    elif kind == "meeting" and not day(body):
+        out.append("it doesn't say when it was (**Date:** 2027-01-04)")
+    if kind in ("sprint", "meeting"):
+        out += [f"nobody's name is on something to do (- [ ] Product owner: \u2026): {need}" for need in promised(kind, body) if not whose(need)[1]]
+        out += [f"something to do is no box (- [ ] Product owner: \u2026): {x.strip()}" for x in said.get("To do", "").split("\n") if NO_BOX_RE.match(x)]
     if kind in ("release", "sprint") and said.get("What's in it"):
         blind = [x for x in said["What's in it"].split("\n") if re.match(r"[-*]\s", x) and not LISTED_RE.match(x)]
         if blind or not listed(body):
@@ -253,10 +271,75 @@ def size(body):
     return m and m.group(1).lower()
 
 
+def day(body):
+    """The day a meeting's text says it was, or None."""
+    m = DAY_RE.search(plain(body))
+    try:
+        return datetime.date.fromisoformat(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def boxes(body, *headings):
+    """What the open boxes in a text say, each in one line: all of them, or those under these headings."""
+    names = [h.casefold() for h in headings]
+    parts = [text for name, text in sections(body).items() if name.casefold() in names] if names else \
+        [re.sub(r"^```.*?(?:^```|\Z)", "", plain(body), flags=re.S | re.M)]
+    return [" ".join(m.group(3).split()) for text in parts for m in BOX_RE.finditer(text)]
+
+
 def outside(body):
     """What an item waits for from outside the team: the boxes under "Depends on" that nobody has ticked yet, but for one that
     names an item."""
-    return [m.group(3).strip() for m in OUTSIDE_RE.finditer(sections(body).get("Depends on", "")) if not NAMES_ITEM_RE.match(m.group(3))]
+    return [need for need in boxes(body, "Depends on") if not NAMES_ITEM_RE.match(need)]
+
+
+def promised(kind, body):
+    """What somebody took on in a meeting, or in a sprint's planning, and hasn't done yet: "Product owner: ask for the logo, by \u2026"."""
+    return boxes(body) if kind == "meeting" else boxes(body, *PLANNED_IN) if kind == "sprint" else []
+
+
+def whose(need):
+    """(the roles something to do is for, who that is as the text says it, what it is). Several may be named, "Sam and the
+    Engineering owner"; no role for somebody who has none, and "" when it names nobody."""
+    m = WHO_RE.match(need)
+    if not m:
+        return (), "", need
+    who, names = re.sub(r"[*_`]+|\([^)]*\)", "", m.group(1)).strip(), {name.casefold(): role for role, name in ROLES.items()}
+    each = [re.sub(r"^the ", "", p.strip()) for p in re.split(r",|/|&|\band\b", who.casefold())]
+    return tuple(dict.fromkeys(names[p] for p in each if p in names)), who, need[m.end():]
+
+
+def due(need):
+    """The day something to do is due: the one after "by", else the last one it names, or None."""
+    found = re.findall(r"\bby (\d{4}-\d{2}-\d{2})\b", need, re.I) or ISO_RE.findall(need)
+    try:
+        return datetime.date.fromisoformat(found[-1]) if found else None
+    except ValueError:
+        return None
+
+
+def ticked(body, need, how):
+    """A text with this box ticked, and how it came to be: (done 2027-01-08)."""
+    return BOX_RE.sub(lambda m: f"{m.group(1)}[x]{m.group(2) or ' '}{m.group(3)} ({how})" if " ".join(m.group(3).split()) == need else m.group(0),
+                      body.replace("\r\n", "\n"))
+
+
+def with_more(body, needs):
+    """A meeting's text with more to do."""
+    text, more = plain(body), "\n".join(f"- [ ] {need}" for need in needs)
+    head = re.search(r"^## to do[ \t]*\n(.*?)(?=^## |\Z)", text, re.S | re.M | re.I)
+    if not head:
+        return f"{text}\n\n## To do\n\n{more}"
+    old = head.group(1).strip()
+    old = "" if not re.search(r"^\s*(?:[-*+]|\d+[.)])\s", old, re.M) else old + "\n"  # "Nothing"
+    return f"{text[:head.start(1)]}\n{old}{more}\n\n{text[head.end():]}".rstrip()
+
+
+def writer(body):
+    """The roles of whoever wrote a text last, as its own last line says it."""
+    m = FOOTER_RE.search((body or "").replace("\r\n", "\n"))
+    return m.group(1) if m else ""
 
 
 def uncovered(rd, children):
@@ -340,7 +423,7 @@ class Tickets:
                           "when the session is started; to say something about it, leave them a note")
 
     def need_writer(self, kind, doing):
-        self.need_role((WRITERS[kind],) if kind in WRITERS else (), doing)
+        self.need_role((WRITERS[kind],) if kind in WRITERS else tuple(ROLES) if kind == "meeting" else (), doing)
 
     @staticmethod
     def need_complete(kind, body, stage, rd=None):
@@ -359,7 +442,7 @@ class Tickets:
         if not title or not plain(body):
             raise Refused(f"a {KINDS[kind]} needs a title and a text")
         self.need_writer(kind, f"writes {'an' if kind == 'rd' else 'a'} {KINDS[kind]}")
-        stage = self.stage(kind, stage or STAGES[kind][0])
+        stage = self.stage(kind, stage or ("open" if kind == "meeting" else STAGES[kind][0]))
         if kind == "tad" and stage == "approved":
             raise Refused("a TAD becomes approved with `approve`, not when it's made")
         if kind == "spike" and not sections(body).get("Question"):
@@ -367,7 +450,7 @@ class Tickets:
         if stage not in FIRST.get(kind, ("backlog", "todo")):
             raise Refused(f"a new {KINDS[kind]} starts at {' or '.join(FIRST.get(kind, ('backlog', 'todo')))}")
         above = self.tool.get(parent) if parent else None
-        if kind in ("rd", "sprint") and above:
+        if kind in ("rd", "sprint", "meeting") and above:
             raise Refused(f"{'an' if kind == 'rd' else 'a'} {KINDS[kind]} has nothing above it")
         if kind == "spike" and above and above.kind != "rd":
             raise Refused(f"a spike goes under an RD, or under nothing, and {above} isn't one")
@@ -398,11 +481,57 @@ class Tickets:
             old = next((i for i in there if i.stage in ("planning", "planned") or i.title.casefold() == title.casefold()), None)
             if old:
                 raise Refused(f"{old} is there already, at {old.stage}: {old.url}")
+        if kind == "meeting":
+            old = next((i for i in beside if i.title.casefold() == title.casefold()), None)
+            if old:
+                raise Refused(f"{old} is there already, at {old.stage}: `revise` that one ({old.url})")
+            if stage == "open" and day(body) and str(day(body)) > self.today:
+                raise Refused(f"it's dated {day(body)}, which is still to come: `--stage expected` until it has been held")
         self.need_complete(kind, body, stage, above)
         same = next((i for i in beside if i.open and i.kind == kind and i.title.casefold() == title.casefold()), None)
         if same:
             raise Refused(f"{same} is already open: {same.url}")
-        return self.tool.create(kind, title, signed(body, self.roles), stage, above and above.id)
+        item = self.tool.create(kind, title, signed(body, self.roles), stage, above and above.id)
+        if kind == "meeting":
+            item.stage = self.fitting(body, stage)
+            if item.stage != stage:
+                self.tool.update(item.id, stage=item.stage)
+        return item
+
+    def held(self, body):
+        """Whether a meeting's text is its record, not only what to bring to it."""
+        return not missing("meeting", body) and str(day(body)) <= self.today
+
+    def fitting(self, body, stage):
+        """The stage that fits a meeting with this text: open while something in it is still to be done, and closed after that, so
+        that nobody has to think of it; expected until it has been held. What it says of that is in self.also."""
+        left, lacks = promised("meeting", body), missing("meeting", body)
+        if stage == "expected" and not self.held(body):
+            self.also = [f"it still waits for its notes: {'; '.join(lacks) or f'{day(body)} is still to come'}"]
+            return "expected"
+        self.also = [f"it stays open until this is done, and closes by itself then: {'; '.join(left)}" if left else
+                     "nothing in it is left to do, so it's closed"]
+        return "open" if left else "closed"
+
+    def close_meeting(self, item, stage, text):
+        """Close a meeting by hand: one that wasn't held or has nothing to write down, or one whose boxes were ticked in the app.
+        What somebody took on in it stays to do."""
+        self.need_role(tuple(ROLES), f"closes {item}")
+        left = promised("meeting", item.body)
+        if stage != "closed":
+            raise Refused("a meeting goes by what's left to do in it: `got` ticks off what's done, and `revise` changes the rest")
+        if item.stage == "closed" and not item.open:
+            raise Refused(f"{item} is already at closed")
+        if item.stage == "expected" and not text.strip():
+            raise Refused("say why there's nothing to write down, with --text: that it wasn't held, or where its record is")
+        if item.stage != "expected" and left:
+            raise Refused(f"{item} closes by itself once this is done: {'; '.join(left)}")
+        self.also = [f"it stays open until this is done, and closes by itself then: {'; '.join(left)}"] if left else []
+        if text.strip():
+            self.note(item.id, text)
+        item.stage = "open" if left else "closed"
+        self.tool.update(item.id, stage=item.stage)
+        return item
 
     def need_passed(self, body):
         """Refuse a release that holds something the product owner hasn't passed."""
@@ -500,8 +629,7 @@ class Tickets:
             return f"| {what} | {who} | {at[:10]}, [{KINDS[source.kind]} {source.id}]({source.url}) |"
         rows, rd = [], self.above(item) if item.kind == "ticket" else None
         asked = rd or item
-        wrote = FOOTER_RE.search((asked.body or "").replace("\r\n", "\n"))
-        rows.append(row("Asked for" if rd or item.kind == "chore" else "Reported", wrote.group(1) if wrote else "", asked.author, asked.at, asked))
+        rows.append(row("Asked for" if rd or item.kind == "chore" else "Reported", writer(asked.body), asked.author, asked.at, asked))
         tad = self.tad_of(rd) if rd else None
         for note in reversed(self.tool.notes(tad.id)) if tad else ():
             m = MARK_RE.search(note.text) if note.trusted else None
@@ -519,6 +647,8 @@ class Tickets:
         item = self.tool.get(id)
         self.keep(item)
         self.stage(item.kind, stage)
+        if item.kind == "meeting":
+            return self.close_meeting(item, stage, text)
         if stage == item.stage:
             raise Refused(f"{item} is already at {stage}")
         if item.kind in APPROVERS and stage == "approved":
@@ -545,6 +675,8 @@ class Tickets:
             stage, self.also = sprints().begin(self, item)
         elif (item.kind, stage) == ("sprint", "closed"):
             self.also, text = sprints().finish(self, item, text), ""  # which is in what it writes
+        elif (item.kind, stage) == ("sprint", "cancelled"):
+            self.also = sprints().call_off(self, item)
         if text.strip():
             self.note(item.id, text, to)
         self.tool.update(item.id, stage=stage)
@@ -587,12 +719,21 @@ class Tickets:
                 if tad:
                     self.tool.update(tad.id, open=not done)
 
-    def revise(self, id, body, why, to=None):
+    def revise(self, id, body, why, to=None, title=None):
         item = self.tool.get(id)
         self.need_writer(item.kind, f"changes {item}")
         if not plain(body):
             raise Refused("the new text is empty")
-        if version(body) == version(item.body):
+        title = " ".join((title or "").split())
+        more = {"title": title} if title and title != item.title else {}
+        if more and item.kind in ("release", "sprint"):
+            raise Refused(f"{item} goes by its title: cancel it, and make another")
+        if more and any(i.id != item.id and i.title.casefold() == title.casefold() and (i.open or item.kind == "meeting") for i in self.tool.find(item.kind)):
+            raise Refused(f"there's a {KINDS[item.kind]} called that already")
+        if item.kind == "meeting":
+            stage = self.fitting(body, item.stage)
+            more.update({} if stage == item.stage and item.open == (stage not in DONE) else {"stage": stage})
+        if version(body) == version(item.body) and not more:
             raise Refused(f"that's already the text of {item}: nothing to change")
         if item.kind in ("release", "sprint") and item.stage in DONE:
             raise Refused(f"{item} is {item.stage.replace('_', ' ')}: what {'went out' if item.kind == 'release' else 'was planned'} "
@@ -604,23 +745,28 @@ class Tickets:
         again = tad if tad and tad.stage == "approved" else None
         if item.kind == "sprint" and item.stage == "active":  # before its text: cut short, the same change can be made again
             self.also = sprints().follow(self, added, gone)
-        self.tool.update(item.id, body=signed(body, self.roles))
+        self.tool.update(item.id, body=signed(body, self.roles), **more)
         if again:
             self.tool.update(again.id, stage="in_review")
         self.tool.note(item.id, self.says(f"revised {self.today}: {why.strip()}", to))
         return item, again
 
     def got(self, id, what):
-        """Tick off something an item waited for from outside the team."""
+        """Tick off something an item waited for from outside the team, or something that was promised in a meeting."""
         item = self.tool.get(id)
-        waits = outside(item.body)
+        met = item.kind in ("meeting", "sprint")
+        waits, word = (promised(item.kind, item.body), "done") if met else (outside(item.body), "came")
         hits = [w for w in waits if " ".join(what.split()).casefold() in w.casefold()] if what.strip() else []
         if len(hits) != 1:
-            raise Refused(f"{item} waits for nothing from outside the team" if not waits else
-                          f"say which one has come, in a few of its words: {'; '.join(waits)}")
-        self.tool.update(item.id, body=OUTSIDE_RE.sub(lambda m: f"{m.group(1)}[x]{m.group(2)}{m.group(3)} (came {self.today})"
-                                                      if m.group(3).strip() == hits[0] else m.group(0), item.body.replace("\r\n", "\n")))
-        self.tool.note(item.id, self.says(f"came {self.today}: {hits[0]}"))
+            raise Refused((f"nothing in {item} is left to do" if met else f"{item} waits for nothing from outside the team") if not waits else
+                          f"say which one {'is done' if met else 'has come'}, in a few of its words: {'; '.join(waits)}")
+        if item.kind == "sprint" and item.stage in DONE:
+            now = next((i for i in self.tool.find("meeting") if hits[0] in promised("meeting", i.body)), None)
+            raise Refused(f"{item} is {item.stage}" + (f", and what was left of it is in {now}: `got {now.id}`" if now else ""))
+        body = ticked(item.body, hits[0], f"{word} {self.today}")
+        stage = self.fitting(body, item.stage) if item.kind == "meeting" and item.stage != "expected" else item.stage
+        self.tool.update(item.id, body=body, **({"stage": stage} if stage != item.stage else {}))
+        self.tool.note(item.id, self.says(f"{word} {self.today}: {hits[0]}"))
         return item, hits[0]
 
     def assign(self, id, person):
@@ -683,6 +829,28 @@ def sprints():
     """The sprints module, which reads the items through this one, once this one goes by its own name (connector)."""
     import sprints as module
     return module
+
+
+FOUND = 15  # how many items a search names
+
+
+def search(tool, words):
+    """The lines `search` prints: each item in which all these words are said, those with them in the title first, then the
+    newest, with up to three lines that say one of them. "What did we decide about \u2026?" is answered from these, so what's
+    finished counts, and what the team said on each."""
+    wanted, found = [w.casefold() for w in words if w.strip()], []
+    for item in tool.changed(EVER):
+        said = [x.strip() for text in (plain(item.body), *(n.text for n in item.notes or [] if n.trusted)) for x in OWN_RE.sub("", text).split("\n")
+                if x.strip()]
+        whole = "\n".join([item.title, *said]).casefold()
+        if wanted and all(w in whole for w in wanted):
+            hits = sorted((x for x in said if any(w in x.casefold() for w in wanted)), key=lambda x: -sum(w in x.casefold() for w in wanted))
+            found.append((sum(w in item.title.casefold() for w in wanted), item.at, item, hits[:3]))
+    found.sort(key=lambda f: f[:2], reverse=True)
+    out = []
+    for _, _, item, hits in found[:FOUND]:
+        out += [line(item), *(f"    {h if len(h) <= 300 else h[:300].rsplit(' ', 1)[0] + chr(8230)}" for h in hits)]
+    return out + ([f"and {len(found) - FOUND} more: add a word"] if len(found) > FOUND else []) or ["nothing says all of that"]
 
 
 # ---------- the command ----------
@@ -748,6 +916,7 @@ def parser():
     c.add_argument("--role", choices=list(ROLES))
     c = sub.add_parser("revise")
     c.add_argument("id")
+    c.add_argument("--title")
     c.add_argument("--file", required=True)
     c.add_argument("--why", required=True)
     c.add_argument("--to", choices=list(ROLES))
@@ -772,6 +941,10 @@ def parser():
     c.add_argument("--version", required=True)
     c.add_argument("--text", default="")
     sub.add_parser("sprint")
+    c = sub.add_parser("search")
+    c.add_argument("words", nargs="+")
+    c = sub.add_parser("lessons")
+    c.add_argument("--since")
     c = sub.add_parser("got")
     c.add_argument("id")
     c.add_argument("--what", required=True)
@@ -800,6 +973,8 @@ def run(args, tickets, out=print):
         item = tickets.create(args.kind, args.title, body, args.parent, args.stage)
         tickets.keep(item)
         out("created " + line(item))
+        for said in tickets.also:
+            out(said)
     elif act == "show":
         item = tool.get(args.id)
         tickets.keep(item)
@@ -816,7 +991,7 @@ def run(args, tickets, out=print):
                 + (f" ({who})" if who else ""))
             out("version: " + ".".join(tickets.versions(item)))
         if item.kind in ("rd", "tad", "release") and item.stage in ("draft", "in_review") or \
-                (item.kind, item.stage) in (("spike", "in_progress"), ("sprint", "planning")):
+                (item.kind, item.stage) in (("spike", "in_progress"), ("sprint", "planning"), ("meeting", "expected")):
             for reason in missing(item.kind, item.body, above and above.body):
                 out(f"still needs: {reason}")
         if item.kind == "release" and item.stage not in DONE:
@@ -855,8 +1030,8 @@ def run(args, tickets, out=print):
             out(said)
     elif act == "revise":
         body = read_text(args.file)
-        no_secrets(body, args.why)
-        item, again = tickets.revise(args.id, body, args.why, args.to)
+        no_secrets(body, args.why, args.title)
+        item, again = tickets.revise(args.id, body, args.why, args.to, args.title)
         out(f"revised {item}" + (f"; the approval of {again} no longer counts, so it needs approving again" if again else ""))
         out("what changed, line by line; every other line is as it was:")
         for changed in difflib.ndiff(plain(item.body).split("\n"), plain(body).split("\n")):
@@ -897,10 +1072,20 @@ def run(args, tickets, out=print):
     elif act == "sprint":
         for said in sprints().report(tool, tickets.today):
             out(said)
+    elif act == "search":
+        for said in search(tool, " ".join(args.words).split()):
+            out(said)
+    elif act == "lessons":
+        import lessons  # here, once this module goes by its own name (connector)
+        for said in lessons.report(tool, tickets.project, args.since, tickets.today):
+            out(said)
     elif act == "got":
         item, what = tickets.got(args.id, args.what)
-        left = outside(tool.get(item.id).body)
-        out(f"{item}: ticked off \u201c{what}\u201d; " + (f"it still waits for {'; '.join(left)}" if left else "it waits for nothing more from outside"))
+        met = item.kind in ("meeting", "sprint")
+        now = tool.get(item.id).body
+        left = promised(item.kind, now) if met else outside(now)
+        out(f"{item}: ticked off \u201c{what}\u201d; " + (f"still {'to do' if met else 'to come'}: {'; '.join(left)}" if left else
+            "nothing more in it is left to do" if met else "it waits for nothing more from outside"))
     elif act == "people":
         for account, name in tool.people():
             out(f"{account}  {name}".rstrip())
@@ -910,7 +1095,11 @@ def run(args, tickets, out=print):
     elif act == "note":
         text = args.text if args.text is not None else read_text(args.file)
         no_secrets(text)
-        out(f"noted on {tickets.note(args.id, text, args.to)}")
+        item = tickets.note(args.id, text, args.to)
+        out(f"noted on {item}")
+        if args.to and not item.open:
+            out(f"it's finished, so the {ROLES[args.to]} isn't told of this: if something has to be done, write it up, or put it in a meeting's record as "
+                "something to do")
     else:
         no_secrets(args.text)
         item = tickets.answer(args.id, act == "approve", args.text, getattr(args, "version", None))
@@ -924,7 +1113,7 @@ def main(argv=None):
         project = relay_config.find_project(os.getcwd())
         if project is None:
             raise Refused(f"this folder isn't in a relay project (no {relay_config.CONFIG_PATH})")
-        if args.action not in ("show", "list", "waiting", "record", "sprint", "people") and project.tracker_writes == "none":
+        if args.action not in ("show", "list", "waiting", "record", "sprint", "people", "search", "lessons") and project.tracker_writes == "none":
             raise Refused("this project keeps its tickets read-only (tracker.writes: none)")
         tool = connector(project).connect(project.cfg.get("tracker") or {})
         run(args, Tickets(tool, session_roles(), project=project))

@@ -24,13 +24,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `list [--kind <k>] [--stage <s>] [--parent <id>] [--all]` | One line each; `--all` adds the finished ones. |
 | `waiting [<rd>] [--role <role>]` | What waits for this session's roles, or for another; what can't start yet; what the others have; and where each open RD stands. |
 | `sprint` | How the running sprint is doing, whether one is being planned, how much the last ones finished, and what the next one could take: what goes on, what can be planned, and what can't yet, with what it waits for. |
-| `got <id> --what <words>` | Ticks off something the item waited for from outside the team. |
+| `got <id> --what <words>` | Ticks off something the item waited for from outside the team, or something somebody promised in a meeting. |
+| `search <words>` | Where all these words are said, with the lines that say them: titles and texts, finished items too, and the comments of open ones. "What did we decide about…?" |
+| `lessons [--since <day>]` | What went wrong since somebody last looked: what tests sent back, what reviews found, why bugs were there, and the team's lessons as they are (notes.md, "Lessons"). |
 | `people`, `assign <id> <account>` | Who can be given work in the app; and puts somebody's name on an item, or takes it off (`nobody`). |
-| `revise <id> --file <f> --why <t> [--to <role>]` | Replaces the whole text, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
+| `revise <id> --file <f> --why <t> [--to <role>] [--title <t>]` | Replaces the whole text, and the title when one is given, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
 | `start <id> --file <f>` | Begins a ticket, bug, UI change or chore with the coding plan the user approved, or a spike with the plan of its checks. Keeps the plan as a comment, and moves the item to `in_progress`; building also moves its RD to `in_development`. |
 | `record <id> …` | Who asked for a ticket that's being built, who approved it and who built it, read from the items themselves: the "Who decided" section of its pull request. |
 | `move <id> <stage> [--text <t>] [--to <role>]` | Changes the stage, with a comment when there's one to leave. |
-| `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. |
+| `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. On something that's finished nobody is told, and it says so. |
 | `approve <id> --version <v>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
 
 `<f>` is a file, or `-` to read standard input. The user has read the text before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again. If there's no connector for the project's app, the skills that use these actions don't work there yet: stop.
@@ -48,6 +50,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `spike` | a question to research, and its answer | an RD, or nothing | `todo` → `in_progress` → `answered`, or `cancelled` |
 | `release` | what goes to production together, titled with its version | nothing | `draft` → `in_review` → `approved` → `released`, or `cancelled`; from `released`, `rolled_back` |
 | `sprint` | what the team chose to get done between two days | nothing | `planning` → `active` → `closed`, or `cancelled`; `planned` in between while the one before it still runs |
+| `meeting` | what was decided in a meeting, and what somebody took on | nothing | `expected` while it's still to come or to be written down, then `open` until everything promised in it is done, then `closed` |
 
 A bug, UI change, chore or spike needs no TAD. An RD, a bug, a UI change or a chore may start at its first or second stage, and nothing starts further on.
 
@@ -82,7 +85,7 @@ A session acts for one role or more, set by the user when they start it: `RELAY_
 | Principal engineer | approves a TAD, or sends it back |
 | Product owner and engineering owner, both | approve a release, or send it back |
 
-Anyone can leave a note on anything. Whose name goes on an item, either owner says.
+Anyone can leave a note on anything, and any role can write down a meeting. Whose name goes on an item, either owner says.
 
 🔒 A session that acts only for the product owner reads the code and changes none of it: no edit, commit, push, pull request, merge, lane or deployment. 🔒 A merge takes an engineering role, since that's where a change gets its authority.
 
@@ -99,6 +102,7 @@ An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_rev
 - **A ticket or a chore:** its size, `**Size:** small`, `medium` or `large`.
 - **A spike** needs only its question to be made.
 - **A sprint:** when it runs, `**Dates:** 2027-01-04 to 2027-01-15`, its goal, and in "What's in it" a line for each thing, `- 14: …`.
+- **A meeting:** the day it was, `**Date:** 2027-01-04`, and who for each thing to do, `- [ ] Product owner: …`. One that's still `expected` may lack anything.
 - **A release:** the full ID of the commit that ships, and in "What's in it" a line for each thing, `- 14: …`, all of them passed (`ready_for_release`).
 
 ## A release
@@ -120,7 +124,19 @@ The team chooses in its own meeting. relay makes the list it chooses from, keeps
 - **Changing** a running one is `revise`: what comes in is next up, and what goes out unbegun goes back to the backlog. `start` says when something isn't in the running sprint, and doesn't stop it.
 - **No approval of its own:** the owners agree in the meeting. The engineering owner gets a note when it's saved, and answers it there.
 
+- **Closing one leaves its retro to come,** a meeting that waits for its notes: how the sprint went, what its planning left undone, and the engineering owner's look at what came back, for the team's lessons. When the team has held its retro already, or planned it (a meeting with "retro" in its title), that one gets these instead. A team that holds none says so when it's asked; the look stays, one at a time, however many sprints go by. A sprint that's called off, or closed before its first day, leaves only what was promised.
+
 One is planned at a time, and one runs at a time. How long, and from which day, is the team's: the next one is suggested as the last one ran.
+
+## A meeting
+
+What was decided stays with the tickets, whatever the meeting was about (meetings.md says which leaves its record where). 🔒 Never the transcript, and nothing private.
+
+- **What somebody took on is an open box that says who:** `- [ ] Engineering owner: ask the host about backups, by 2027-01-08`. relay shows it to that role until it's ticked (`got`, or by hand in the app), first in line from the day it's due. It may name several. For a name that's no role, the product owner is reminded to ask. Every open box in the text counts, under whatever heading; in a sprint, those in "Decided in the meeting".
+- **It closes by itself** when nothing in it is left to do, and opens again when `revise` adds something.
+- **One that's still to come** says what to bring, and with a `**Date:**` relay asks for its notes from that day on. It's a record once it has everything a record needs, and that day has come.
+- **By hand it's only closed,** `move <meeting> closed`: one that wasn't held or has its record elsewhere (`--text` says which), or one whose boxes were all ticked in the app. What's still to do in it stays.
+- **It decides nothing by itself.** An RD, a ticket or a sprint changes where it is, by whoever may change it, and an approval is given by the one whose it is.
 
 ## Approval
 
@@ -139,8 +155,8 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 
 | Role | What waits for it |
 |---|---|
-| Product owner | a release to approve · a question to them that they haven't answered · something to get from outside the team · work at `staging` to test · a sprint whose meeting hasn't been written down, or that's over · an RD that's still a draft |
-| Engineering owner | a release to approve, to change, or to send out · a question or comment to them · a TAD that was sent back, or whose RD has changed · work a test sent back · work to get merged, then to go on with · a bug · a ticket at `todo` · a question to research · a TAD to write or finish, tickets to make · a UI change at `todo` · a chore · what has passed and is in no release · the backlog |
+| Product owner | a release to approve · a question to them that they haven't answered · something to get from outside the team · work at `staging` to test · a sprint whose meeting hasn't been written down, or that's over · another meeting's notes · what they, or somebody without a role, took on in one · an RD that's still a draft |
+| Engineering owner | a release to approve, to change, or to send out · a question or comment to them · a TAD that was sent back, or whose RD has changed · work a test sent back · work to get merged · what they took on in a meeting, and a closed sprint's look back · work to go on with · a bug · a ticket at `todo` · a question to research · a TAD to write or finish, tickets to make · a UI change at `todo` · a chore · what has passed and is in no release · the backlog |
 | Principal engineer | a TAD to approve · a question to them |
 
 - **A TAD whose RD has changed goes to the engineering owner first,** then to the approver. A new requirement it doesn't cover shows; when it still holds as it is, a note on the TAD that says so passes it on.
@@ -166,8 +182,9 @@ One file, `connectors/tickets/<kind>.py`, with `connect(settings)`, which gets t
 | `children(id)` | the items under it |
 | `find(kind=None)` | every item, or one kind's, finished ones too |
 | `open_items()` | every item that isn't finished, each with its `notes`, in as few calls as the app allows: `waiting` reads all of them at once |
+| `changed(since)` | every item changed or commented on since a day (`2027-01-04`), finished ones too, each with its `notes`; more than that is fine |
 | `create(kind, title, body, stage, parent=None)` | makes one and returns it |
-| `update(id, body=None, stage=None, open=None)` | changes only what's given; a stage in `DONE` closes the item, any other opens it, and `open` alone closes or opens it at the stage it has |
+| `update(id, body=None, stage=None, open=None, title=None)` | changes only what's given, all of it at once or none; a stage in `DONE` closes the item, any other opens it, and `open` alone closes or opens it at the stage it has |
 | `note(id, text)` | adds a comment |
 | `people()` | who can be given work: `[(account, name)]` |
 | `assign(id, person)` | puts one account's name on an item in place of any there; `None` takes it off |

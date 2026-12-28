@@ -10,6 +10,8 @@ After a compaction or resume: re-read this file from your step, and the referenc
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/notes.md` with the Read tool: what goes in, where, and what never does. The starting files are in `${CLAUDE_PLUGIN_ROOT}/templates/repo/`.
 
+**What went wrong once, and mustn't again,** is a lesson: `/relay:learnings`.
+
 **A question about the code** ("why was X chosen?", "what runs where?") is answered from the notes, with the file it's in. If they don't say, find out, answer, and offer to write it down.
 
 **Which one:** `$ARGUMENTS`; without any, `check` when `claude-context/` is there (in a context repo, its own check), and `create` when it isn't. `now` and `adopt` are for a context repo. In a product owner's session, answer questions and stop there: the notes are the engineering owner's to change.

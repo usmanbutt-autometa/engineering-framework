@@ -13,6 +13,7 @@ Check `claude-context/` and `CLAUDE.md` against the code, line by line, not agai
 - **Doesn't belong:** what the code says by itself, requirements or a TAD copied in, ticket lists, statuses, "to be written". Say where it lives instead.
 - **The map:** each file is in `INDEX.md` and each line of `INDEX.md` leads to a file; links resolve; `CLAUDE.md` leads there and has 40 lines at most; a file over about 300 lines wants splitting.
 - **The changelog:** newest first, with its ticket. Whole months with merges and no line are from before the notes: leave them.
+- **Lessons:** `learnings.md` holds more than 20, or one that a check has replaced or whose code is gone; it's there and `CLAUDE.md` has no line that loads it, so nobody's Claude reads it.
 - **Decisions:** the index and the files disagree; two decisions share a number (two sessions took it at once) → offer to renumber the later one to the next free number and update the links to it; a superseded decision isn't marked on both sides.
 - **Hygiene:** secrets, people's data, or files over about 1 MB in git (`git ls-files` plus sizes).
 
