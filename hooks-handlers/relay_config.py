@@ -155,8 +155,34 @@ class Project:
 
     @property
     def connected(self):
-        """Whether the project's tickets are reached through tickets.py: whichever app keeps them, it has a connector."""
-        return self.tracker in ITEM_IDS
+        """Whether the project's tickets are reached through tickets.py: whichever app keeps them, it has a connector. Tickets that
+        are somebody else's, which Claude only reads or adds to (role developer, or tracker.writes "none" or "create"), are reached
+        with the app's own tools where relay knows those (tracker.md)."""
+        theirs = self.tracker in BY_HAND and (self.role == "developer" or self.tracker_writes != "all")
+        return self.tracker in ITEM_IDS and not theirs
+
+    def item_id(self, said):
+        """An item's number as the project's app writes it, from how somebody did: 14 of "#14", SHOP-14 of "shop-14" or "14", also
+        of one from when the project had another short name (tracker.keys). None when that's no item's number."""
+        m = re.fullmatch(r"#?(?:([^\W_]+)-)?(\d+)", said.strip()) if isinstance(said, str) and self.tracker in ITEM_IDS else None
+        if not m or ITEM_IDS[self.tracker] is None:
+            return m.group(2) if m and not m.group(1) else None
+        t = self.cfg["tracker"]
+        short, older = t.get(ITEM_IDS[self.tracker]), t.get("keys")
+        if not isinstance(short, str) or m.group(1) and m.group(1).upper() not in [short.upper(), *(older if isinstance(older, list) else ())]:
+            return None
+        return f"{short.upper()}-{m.group(2)}"
+
+    def item_calls(self):
+        """Patterns for the project's tickets in their app's own API, where only tickets.py changes them (guard_rules.check_item_call): an
+        address of one, an address of anybody's there, the app's hosts, what a ticket's own part of an address begins with, and any
+        beginning of the way there."""
+        hosts, way, whose, item, only, begins = ITEM_CALLS[self.tracker](self.cfg["tracker"])
+        host, parts = "|".join(map(re.escape, hosts)), (whose or "").split("/")
+        own = "/".join(rf"(?:{re.escape(part)}|{SOME})" for part in parts) + (f"|{SOME}" if len(parts) > 1 else "")
+        own, anybodys = (way.replace("{}", x) for x in (f"(?:{own})", "/".join([r"[^/\s\"'`]+"] * len(parts))))
+        by_itself = rf"|{SOME}(?:/[^\s\"'`]{{0,300}})?/{only}" if only else ""  # $BASE/work-items/…, whatever comes before
+        return [re.compile(x, re.I) for x in (rf"(?:{host}|{SOME}){own}/{item}{by_itself}", rf"(?:{host}){anybodys}/{item}", host, f"/{item}", begins)]
 
     @property
     def tracker_name(self):
@@ -328,7 +354,28 @@ CADENCES = ("ticket", "batch")
 OWN_DIR = ".relay"  # a shared context repo's own folder for relay's notes (NOW.md, the conventions file): local
 TRACKERS = ("notion", "plane", "github")
 TRACKER_NAMES = {"notion": "Notion", "plane": "Plane", "github": "GitHub Issues"}
-ITEM_IDS = {"github": re.compile(r"\d+")}  # the ones tickets.py has a connector for, and what an item's id looks like there
+# The ones tickets.py has a connector for, and the setting in `tracker` that their items' numbers start with (SHOP-14), if any.
+ITEM_IDS = {"github": None, "plane": "project"}
+# Where an app's own API has a project's tickets, given `tracker` (Project.item_calls): the app's hosts, the way there, with {} for whose
+# they are, whose this project's are, what a ticket's own part of an address begins with, which of those is no other app's, and any
+# beginning of that way.
+ITEM_CALLS = {
+    "github": lambda t: (["api.github.com"], "/repos/{}", t.get("repo"), r"(?:issues|labels)\b", None, r"(?:/repos(?:/[^/\s]+){0,2})?"),
+    "plane": lambda t: (PLANE_CLOUD if _host(t.get("url")) in ("", *PLANE_CLOUD) else [_host(t["url"])],
+                        r"/api/(?:v\d+/)?workspaces/{}(?:/projects/[^/\s\"'`]+)?", t.get("workspace"),
+                        r"(?:archived-)?(?:work-items|issues|intake-issues|states|labels)\b", r"(?:archived-)?work-items\b",
+                        r"(?:/api)?(?:/v\d+)?(?:/workspaces(?:/[^/\s]+)?)?(?:/projects(?:/[^/\s]+)?)?")}
+PLANE_CLOUD = ["api.plane.so", "app.plane.so"]
+# The variable a session nobody sits at has its key in, for each app that needs one: Claude doesn't read those (guard_rules.KEY_VAR_RE).
+KEY_VARS = ("RELAY_PLANE_KEY",)
+SOME = r"(?<![^\s\"'`/])[^\s\"'`/${]*[${][^\s\"'`/]*"  # a part of an address that's only known as a command runs: $BASE, {project}
+
+
+def _host(url):
+    return re.sub(r"^.*://|/.*$", "", (url or "").strip()).lower()
+
+
+BY_HAND = ("notion", "plane")  # the ones relay also knows without one, with the app's own tools (notion.md, tracker.md)
 TRACKER_WRITES = ("none", "create", "all")  # what Claude may change in the tracker (tracker.writes)
 TEXT_DIRS = ("ltr", "rtl")
 ENGINES = ("chromium", "webkit")
@@ -494,6 +541,15 @@ def validate(cfg):
             out.append('tracker.repo: missing; tracker.kind "github" needs the repo that holds the issues, as "owner/name"')
         for key in ("workspace", "project", "url"):
             _typed(out, t, key, str, "tracker.")
+        if t.get("kind") == "plane" and Project(cfg, "", "code").connected:  # through tickets.py, so it has to be found
+            for key, like, what in (("workspace", r"[\w.-]+", 'the workspace as in its address, "acme" for app.plane.so/acme'),
+                                    ("project", r"[^\W_a-z]{1,12}", 'the project\'s short name in capitals, "SHOP" for SHOP-14'),
+                                    ("url", r"https?://[^/\s]+/?", 'only the address of the team\'s own Plane, "https://plane.example.com"')):
+                value = t.get(key)
+                if value is None and key != "url":
+                    out.append(f"tracker.{key}: missing; it needs {what}")
+                elif isinstance(value, str) and not re.fullmatch(like, value):
+                    out.append(f"tracker.{key}: must be {what}, not {_shown(value)}")
 
         def key_prefix(item, label):
             if not isinstance(item, str) or not re.fullmatch(r"[A-Z][A-Z0-9]{0,11}", item):

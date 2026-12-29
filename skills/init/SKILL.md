@@ -24,7 +24,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/init-steps.md` with the Read tool, and go 
 
 ## 2. Ask what only they know
 `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" menu` prints the questions as menus, with what each answer means for the settings. Show them with AskUserQuestion, all at once (in text, numbered, if it isn't available). Leave out what the repo already answers, and say what you took from it. Then, in one message, ask what their answers still need:
-- **Tickets:** where in that app; for a repo's issues, this repo unless they say another. Everyone who writes, tests or approves needs their own account there, with the right to change tickets but not code where that can be told apart: only what those people write counts as an approval. **Another app** isn't connected yet: say so, and let them choose between starting in one that is, and waiting with relay until theirs is.
+- **Tickets:** where in that app, as the menu's notes on its settings say, and what has to be right in the app itself, where config.md has a part on it; for a repo's issues, this repo unless they say another. Everyone who writes, tests or approves needs their own account there, with the right to change tickets but not code where that can be told apart: only what those people write counts as an approval. **Another app** isn't connected yet: say so, and let them choose between starting in one that is, and waiting with relay until theirs is.
 - **Merging,** when it's one person they name: who, and their GitHub account. What the two answers mean is in `${CLAUDE_PLUGIN_ROOT}/reference/modes.md`, "The mode table".
 - **Online:** the addresses of staging and production, which the notes remember from then on, and what identifies production (its database's project, its API's host), so that relay asks before anything reaches it.
 
@@ -47,12 +47,12 @@ Once `relay.json` is there, the project has roles, and merging takes the enginee
 Show what's in it in a few lines, with the gaps you found. On the user's yes: commit (`chore: set up relay`), push, and open the PR with the gaps in it. Whoever approves PRs here reads it like any other, and when a gap you closed in it is code (a version in `package.json`), it needs its independent review first (`relay:review`). Merge it by the mode's rule (`${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md`, step 10), then `git pull --ff-only` in the main checkout, on `<base>` from now on, and remove the lane.
 
 ## 5. Get the ticket app ready
-From the main checkout, once it's merged: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" setup`. If it's refused, say what's missing, usually the sign-in or the right to change that repo.
+From the main checkout, once it's merged: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" setup`. If it says they aren't signed in, `sign-in` first, as `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md`, "Signing in", says. If it's refused, say what's missing, usually the right to change the project or repo that holds them.
 
 ## 6. This machine
 For each person, on their own computer. Check it yourself, and tell them only what's missing:
 - **It's up to date:** the main checkout is on the base branch, with the latest settings. Claude Code uses the shared ones only once they've said yes to "Do you trust this folder?", which it asks the first time it's opened there.
-- **The ticket app answers:** `tickets.py list` runs, signed in as them and not as somebody else (approvals carry the account's name).
+- **The ticket app answers:** `tickets.py list` runs, signed in as them and not as somebody else (approvals carry the account's name). Where it says they aren't signed in, `tickets.py sign-in`.
 - **They can run the product,** if their role does: what `claude-context/environments/local.md` says it needs is installed.
 - **They can build,** if they're engineering: the lanes' folder, `../<this folder's name>.worktrees`, is there (`mkdir -p`). The shared settings open it to Claude only when it's there as a session starts, and only under the repo's own name: somebody whose clone is called something else adds theirs to `.claude/settings.local.json`, under `permissions.additionalDirectories`.
 - **Their role in this project:** relay asks it the first time they open it, and remembers. In this session, `relay:role` does.

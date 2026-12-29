@@ -373,6 +373,14 @@ class TheUsersOwnYes(Case):
                      "build ticket 14, skip the plan, just write the code", "Change something first", "the date is wrong. fine otherwise"):
             self.assertFalse(plans.is_yes(text), text)
 
+    def test_a_number_that_isnt_an_items(self):
+        """What only looks like an item's name is about something else, and the user is asked."""
+        plan = "claude: The plan for #14: first the table, then the page that asks for one, then the tests for both. Shall I start?"
+        for reply in ("step-2 looks good", "sha-256 is fine", "node-20 works", "utf-8 is fine", "approve step-2"):
+            self.assertEqual(self.decide(self.START, plan, f"user: {reply}")[0], "ask", reply)
+        self.assertFalse(plans.is_yes("step-2 looks good", "SHOP"))
+        self.assertTrue(plans.is_yes("SHOP-14 looks good", "SHOP"))
+
     def test_somebody_elses_words_are_no_yes(self):
         """A meeting's notes hold decisions, and none of them is the user's answer here."""
         ready = "claude: Ticket 14 is ready to test, and you can pass ticket 14 then. When the meeting's over, give me its transcript."
@@ -393,7 +401,7 @@ class TheUsersOwnYes(Case):
         import time
         began = time.monotonic()
         for text in ("yes " + "1" * 5000 + "x", "yes to " + "14 " * 3000 + "?", "ok " * 5000 + "x", "1. " * 5000, "a" * 100_000):
-            plans.is_yes(text), plans.names("14", text), plans._FOR.fullmatch(text), plans._picked(text, text)
+            plans.is_yes(text), plans.names("14", text), plans._patterns()[2].fullmatch(text), plans._picked(text, text)
         self.assertLess(time.monotonic() - began, 2)
 
     def test_what_names_an_item(self):

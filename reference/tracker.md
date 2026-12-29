@@ -1,6 +1,6 @@
 # The project's tracker, and the developer role
 
-Where a project's tickets live, what Claude may change there, and what changes when the user is only its developer. Read this whenever the project's config sets `tracker` to something other than Notion or `role` to `developer`; skills that touch tickets say so at the top. With neither set, notion.md holds and nothing here applies.
+Where a project's tickets live, what Claude may change there, and what changes when the user is only its developer. Read this when the tickets are somebody else's, a client's: the config sets `role` to `developer`, or `tracker.writes` to `create` or `none`. Skills that touch tickets say so at the top. Everywhere else nothing here applies: a team's own tickets, in Plane too, go through the ticket actions (tickets.md), and Notion has notion.md.
 
 ## Which tracker
 
@@ -39,7 +39,7 @@ In a developer-role project, `/relay:tad` and `/relay:tickets` work only on an R
 
 ### A TAD in Plane
 
-`/relay:tad` and `/relay:tickets` now go through the ticket actions (tickets.md), which have no connector for Plane yet. Until they do, this section and the next are for writing one by hand, when the user asks; where they name a skill's steps or a `§`, that's the skill as it was.
+`/relay:tad` and `/relay:tickets` go through the ticket actions (tickets.md), which don't reach a client's Plane. This section and the next are for writing one there by hand, when the user asks; where they name a skill's steps or a `§`, that's the skill as it was.
 
 With `tracker.kind` `plane` and `tracker.writes` `create` or `all`, `/relay:tad` writes the TAD to Plane instead of Notion:
 

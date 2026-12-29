@@ -28,6 +28,13 @@ LOOKED_RE = re.compile(r"\[[xX]\]\s*" + re.escape(tickets.LOOK) + r"(?: \((done 
 FIXED = ("staging", "ready_for_release", "released")
 
 
+def a_day(text):
+    try:
+        return bool(datetime.date.fromisoformat(text))
+    except ValueError:  # 2027-02-30
+        return False
+
+
 def since(items, today, roots=()):
     """The day to look back to: when somebody last did, else when the first sprint began, else, where nobody plans sprints, when
     the lessons last changed, or two weeks ago."""
@@ -35,7 +42,7 @@ def since(items, today, roots=()):
     for item in (i for i in items if i.kind == "meeting"):
         for m in LOOKED_RE.finditer(item.body):
             if m.group(1) is None:  # ticked by hand, in the app: the last day it tells of
-                done.append(max(tickets.ISO_RE.findall(item.body), default=item.at[:10]))
+                done.append(max(filter(a_day, tickets.ISO_RE.findall(item.body)), default=tickets.day_here(item.at)))
             elif m.group(1).startswith("done"):
                 done.append(m.group(1)[-10:])
     first = [str(s[0]) for s in spans if s and str(s[0]) <= today]
@@ -52,15 +59,16 @@ def short(text, most=500):
 
 
 def came_back(tool, day):
-    """(what tests sent back, bugs with the cause their plan gives), a line each, the newest first."""
+    """(what tests sent back, bugs with the cause their plan gives, what wasn't read), a line each, the newest first."""
     back, bugs = [], []
-    for item in tool.changed(day):
-        for note in (n for n in item.notes or [] if n.trusted and n.at[:10] >= day):
-            to = back if tickets.RETURNED in note.text else bugs if item.kind == "bug" and item.stage in FIXED and tickets.PLAN in note.text[:120] \
+    items = tool.changed(str(datetime.date.fromisoformat(day) - datetime.timedelta(days=1)))  # their day may be the one before ours
+    for item in items:
+        for note in (n for n in item.notes or [] if n.trusted and tickets.day_here(n.at) >= day):
+            to = back if tickets.RETURNED_RE.search(note.text) else bugs if item.kind == "bug" and item.stage in FIXED and tickets.PLAN in note.text[:120] \
                 else None
             if to is not None:
-                to.append((note.at, f"  - {item}, {note.at[:10]}: {short(note.text)}"))
-    return [[line for _, line in sorted(some, reverse=True)] for some in (back, bugs)]
+                to.append((note.at, f"  - {item}, {tickets.day_here(note.at)}: {short(note.text)}"))
+    return [*([line for _, line in sorted(some, reverse=True)] for some in (back, bugs)), tickets.unread(items)]
 
 
 def rows(body):
@@ -107,8 +115,8 @@ def report(tool, project, day, today):
             raise tickets.Refused(f"\u201c{day}\u201d is no day: 2027-01-04")
     roots = relay_config.code_repo_roots(project)
     day = day or since(tool.find(), today, roots)
-    back, bugs = came_back(tool, day)
-    out = [f"What went wrong since {day}, as it's written down", *listed("Sent back by a test", back)]
+    back, bugs, late = came_back(tool, day)
+    out = [f"What went wrong since {day}, as it's written down", *late, *listed("Sent back by a test", back)]
     here = {os.path.normpath(root) for root in roots}
     away = [e["path"] for e in project.cfg.get("repos") or [] if isinstance(e, dict) and isinstance(e.get("path"), str)
             and os.path.normpath(os.path.join(project.config_root, e["path"])) not in here]

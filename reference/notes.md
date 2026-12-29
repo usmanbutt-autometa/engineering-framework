@@ -39,7 +39,7 @@ claude-context/
 
 ## Keeping them true
 
-- **Every PR that changes code says what's new here.** 🔒 The guard refuses one that changes code and nothing in `claude-context/`, once the notes are on the base branch. The least is a line in `changelog.md`: `- YYYY-MM-DD: <what's different now, for whoever works here next> (#<ticket>)`. The rest is whatever the change made untrue: a table's row in `architecture.md`, a variable, a command, an address.
+- **Every PR that changes code says what's new here.** 🔒 The guard refuses one that changes code and nothing in `claude-context/`, once the notes are on the base branch. The least is a line in `changelog.md`: `- YYYY-MM-DD: <what's different now, for whoever works here next> (<ticket>)`. The rest is whatever the change made untrue: a table's row in `architecture.md`, a variable, a command, an address.
 - **Two PRs that each add a changelog line don't conflict** when the base is merged into a branch locally, which relay does before every merge: `.gitattributes` has `claude-context/changelog.md merge=union`, and `lane.py add` puts the same line where every lane reads it. GitHub's own merge button ignores it.
 - **The reviewer reads them too:** are the notes the diff touches, or should have touched, true of the code as it is now?
 - **`/relay:context check`** compares them with the code, when somebody doubts them or a few weeks have gone by.
@@ -63,7 +63,7 @@ The file opens with this, and then has a line for each:
 
 What went wrong here once, and what to do instead. Every session reads all of it, so it holds 20 at most, the most useful first.
 
-- **<What to do>**: <what happened when it wasn't done> (#<ticket or PR>, 2027-01)
+- **<What to do>**: <what happened when it wasn't done> (<ticket or PR>, 2027-01)
 ```
 
 - **It says what to do,** in this code, so that somebody who knows nothing of the story can do it. "Be careful with dates" is no lesson; "Compare days in the user's own time zone, with `lib/day.ts`" is.

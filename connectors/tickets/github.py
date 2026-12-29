@@ -38,6 +38,11 @@ def connect(settings):
     return GitHub(repo)
 
 
+def sign_in(settings):
+    raise Refused("GitHub Issues goes by GitHub's own sign-in: `gh auth status` says who that is on this computer, and the user signs in "
+                  "with `! gh auth login`, or in a terminal of their own")
+
+
 def stage_label(stage):
     return STAGE + stage.replace("_", " ")
 

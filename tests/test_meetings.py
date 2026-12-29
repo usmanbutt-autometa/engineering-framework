@@ -627,6 +627,7 @@ class Lessons(Meetings):
         self.tool.create("meeting", "Retro of Sprint 1", f"From 2027-01-05 to 2027-01-14.\n\n- [x] {LOOK}", "closed")
         self.assertEqual(since(), "2027-01-14")  # ticked by hand
         self.tool.create("meeting", "Retro of Sprint 2", f"To 2027-01-15.\n\n- [x] {LOOK} (goes on in Retro of Sprint 3)", "closed")
+        self.tool.create("meeting", "Retro of Sprint 3", f"By 2027-02-30, said Sam.\n\n- [x] {LOOK}", "closed")  # no such day
         self.assertEqual(since(), "2027-01-14")  # that was no look
 
     def test_a_long_note_is_cut(self):

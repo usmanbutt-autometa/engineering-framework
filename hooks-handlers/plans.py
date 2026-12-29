@@ -15,6 +15,7 @@ otherwise the guard asks them.
 
 It works only where the project's tickets go through tickets.py and may be changed (applies), and reads files only.
 """
+import functools
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import relay_config
 
 PLANS_DIR = "relay-plans"
 ALLOWED_FILE = "relay-allowed"  # in a lane's own git folder, beside its claim
+SEEN_FILE = "relay-tickets.json"  # in the project's git folder: what a connector has read in its app, so that it asks for less
 BUILDING = ("in_progress", "in_review")  # the stages at which an approved plan is being built
 UNSTARTED = ("backlog", "todo", None)
 BUILT = ("staging", "ready_for_release", "released")  # merged: what's left is bringing a merge home (finishing)
@@ -62,6 +64,9 @@ def kept(path):
     None for any other."""
     if os.path.basename(path) == acting.FILE:
         return acting.KEPT
+    if os.path.basename(path) == SEEN_FILE:
+        return ("relay keeps there what it has read in the app that has the tickets, and nothing else writes it. Change the ticket itself, "
+                "with the ticket actions (tickets.md).")
     return KEPT if f"{os.sep}{PLANS_DIR}{os.sep}" in path or os.path.basename(path) == ALLOWED_FILE else None
 
 
@@ -77,9 +82,7 @@ def folder(project):
 
 def item_id(project, key):
     """The item a lane's key names, or None when it names none (a clean-up, an upgrade)."""
-    pattern = relay_config.ITEM_IDS.get(project.tracker)
-    key = key.lstrip("#") if isinstance(key, str) else ""
-    return key if pattern and pattern.fullmatch(key) else None
+    return project.item_id(key)
 
 
 def read(project, id):
@@ -218,27 +221,43 @@ def check(project, top, linked, rels, commit=False):
 
 # ---------- whose approval it is ----------
 
-# A clear yes opens with one of these, in English or in Roman Urdu. What isn't one of them is no refusal: the user is asked.
 _SURE = (r"y|ya|yea|yes+|yep|yeah|yup|sure|ok|okay|okey|k|alright|agreed?|approved?|lgtm|bilkul|haa?n|jee|ji|theek|thee?k|sahi|chalo|"
          r"kar ?do|do (?:it|that|both)|happy")
 # These are one only when they stand alone or go on like one: "go", "go ahead", "fine by me", but not "go over it again".
 _MAYBE = (r"(?:go|start|build|continue|proceed|great|good|fine|perfect|nice|works?|pass(?:es|ed)?)"
           r"(?=\W*$|\s*[,.!;:)]|\s+(?:ahead|for|on|it|this|that|both|now|and|with|to|by|please|building|thanks)\b)")
-YES_RE = re.compile(r"(?:👍\S?|✅)|\W*(?:(?:i|it|that|this|they|both|all|everything|the plan|#?\d+)(?:['’]m| am| is| are)?\s+)?"
-                    rf"(?:(?:looks?|sounds?|seems?)\s+(?:good|right|fine|great|ok|okay|perfect|correct)\b|(?:all\s+)?(?:(?:{_SURE})\b|{_MAYBE}))", re.I)
-# A decision in so many words, which counts wherever in a message it stands: "… all five steps were fine. pass it".
-_DECIDED = re.compile(r"\W*(?:(?:and|so|then|please|now|i)\s+)*(?:approved?|pass(?:ed)?|go ahead|build)"
-                      r"(?=\W*$|\s+(?:it|this|that|both|them|all|with|the plan|#?\d)|\s*,)", re.I)
-# An answer that's only a yes and the numbers it's for: "yes to 14 and 15", "only 14".
-_FOR = re.compile(r"\W*(?:(?:yes|yep|ok|okay|sure|go|go ahead|approve|pass|build|start|do|only|just|to|for|with|and|both|the|tickets?|bugs?|items?|"
-                  r"plans?|numbers?)\W+)*(#?\d+(?:\W+(?:(?:and|or)\W+)?#?\d+)*)(?:\W+(?:only|please|too|as well))?\W*", re.I)
+
+
+@functools.lru_cache(maxsize=None)
+def _patterns(short=None):
+    """(what a clear yes opens with, a decision in so many words, an answer that's only a yes and what it's for, how an item is named),
+    in a project whose items' numbers start with `short` (SHOP-14), or with nothing. Only its own name counts: "step-2 looks good" is
+    about a step of something."""
+    id = rf"#?(?:{re.escape(short)}-)?\d+" if short else r"#?\d+"
+    # A clear yes opens with one of these, in English or in Roman Urdu. What isn't one of them is no refusal: the user is asked.
+    yes = re.compile(rf"(?:👍\S?|✅)|\W*(?:(?:i|it|that|this|they|both|all|everything|the plan|{id})(?:['’]m| am| is| are)?\s+)?"
+                     rf"(?:(?:looks?|sounds?|seems?)\s+(?:good|right|fine|great|ok|okay|perfect|correct)\b|(?:all\s+)?(?:(?:{_SURE})\b|{_MAYBE}))", re.I)
+    # One in so many words counts wherever in a message it stands: "… all five steps were fine. pass it".
+    decided = re.compile(r"\W*(?:(?:and|so|then|please|now|i)\s+)*(?:approved?|pass(?:ed)?|go ahead|build)"
+                         rf"(?=\W*$|\s+(?:it|this|that|both|them|all|with|the plan|{id})|\s*,)", re.I)
+    # And one that's only a yes and the numbers it's for: "yes to 14 and 15", "only 14".
+    only = re.compile(r"\W*(?:(?:yes|yep|ok|okay|sure|go|go ahead|approve|pass|build|start|do|only|just|to|for|with|and|both|the|tickets?|bugs?|items?|"
+                      rf"plans?|numbers?)\W+)*({id}(?:\W+(?:(?:and|or)\W+)?{id})*)(?:\W+(?:only|please|too|as well))?\W*", re.I)
+    return yes, decided, only, re.compile(id, re.I)
+
+
+def _short(id):
+    """What an item's number starts with, SHOP of SHOP-14, or None."""
+    return str(id).rpartition("-")[0] or None
+
+
 # What takes a yes back, or leaves it open: in its own sentence, and in any other.
 _DOUBT = re.compile(r"\?|n['’]t\b|\b(?:no|nope|not|never|dont|cant|isnt|without|but|except|instead|however|though|wait|hold|stop|until|unless|"
                     r"before|after|first|later|again|back|other|another|changed?|redo|rather|nahin?|nai|mat|lekin|magar|pehle|ruko|abhi)\b", re.I)
 _STOP = re.compile(r"\?|\b(?:wait|hold (?:on|off)|stop|not yet|until|unless|but first|before you|nahin?|pehle|ruko)\b|"
                    r"\b(?:do not|don['’]?t) (?:start|build|begin|do|go|write|code|touch|approve|release|pass)\b", re.I)
 _LISTED = re.compile(r"(?:^|(?<=\s))\d+\s*[.)]\s+")  # "1. yes 2. no": a list's own numbers name nothing
-_CALLED = r"(?:tickets?|bugs?|tads?|rds?|ui changes?|chores?|releases?|spikes?|items?|numbers?|no\.)"
+CALLED = r"(?:tickets?|bugs?|tads?|rds?|ui changes?|chores?|releases?|spikes?|items?|numbers?|no\.)"
 _REFUSED = "The user doesn't want to proceed with this tool use"  # how Claude Code tells Claude of a prompt they declined
 _PLAN_YES = "User has approved your plan"  # and of a plan they approved in plan mode
 _NOT_WORDS = ("<local-command", "<bash-", "<system-reminder")  # what it records in their name
@@ -304,32 +323,34 @@ def _human(d):
     return not isinstance(origin, dict) or origin.get("kind") in (None, "human")
 
 
-def is_yes(text):
-    return _yes(text) is not None
+def is_yes(text, short=None):
+    return _yes(text, short) is not None
 
 
-def _yes(text):
+def _yes(text, short=None):
     """The line of a reply that's a clear yes, or None: it opens like one, or its last line says so in as many words, and nothing
     in it takes that back or leaves it open. One in the middle of several lines may be from somebody's notes."""
+    opens, decided, _, _ = _patterns(short)
     lines = [t for t in text.split("\n") if t.strip()] if len(text) <= LONG else []
     if not lines:
         return None
     first, *more = [t for t in re.split(r"[.!;]+", _LISTED.sub(".", lines[0])) if t.strip()] or [""]
-    if not YES_RE.match(first):
+    if not opens.match(first):
         more = more if len(lines) == 1 else re.split(r"[.!;]+", lines[-1]) if not re.match(r"\s*[-*\u2022]\s", lines[-1]) else []
-        first = next((t for t in more if _DECIDED.match(t)), None)
+        first = next((t for t in more if decided.match(t)), None)
         lines = lines[-1:]
     return lines[0] if first and not _DOUBT.search(first) and not _STOP.search(text) else None
 
 
 def names(id, text, theirs=False):
     """Whether a text names an item as one: "ticket 14", "TAD 13", "#14", and in the user's own words 14 too. Never a number
-    that only happens to be there, or a pull request's (PR #14). A key with letters in it (VA-14) is enough by itself."""
-    key = re.escape(str(id))
+    that only happens to be there, or a pull request's (PR #14). A key with letters in it (VA-14) is enough by itself, and in
+    the user's own words so is its number."""
+    key, number = re.escape(str(id)), str(id).rsplit("-", 1)[-1]
     if theirs or not str(id).isdigit():
-        return re.search(rf"(?<![\w.-])#?{key}(?![\w-]|\.\d)", text, re.I) is not None
+        return re.search(rf"(?<![\w.-])#?{f'(?:{key}|{number})' if theirs else key}(?![\w-]|\.\d)", text, re.I) is not None
     several = r"(?:#?\d+\s*(?:,|and|or|&)+\s*)*"
-    found = re.finditer(rf"(\b(?:PRs?|pull requests?)\W{{0,3}})?(?:\b{_CALLED}\W{{1,4}}{several}|#){key}(?![\w-]|\.\d)", text, re.I)
+    found = re.finditer(rf"(\b(?:PRs?|pull requests?)\W{{0,3}})?(?:\b{CALLED}\W{{1,4}}{several}|#){key}(?![\w-]|\.\d)", text, re.I)
     return any(not m.group(1) for m in found)
 
 
@@ -356,7 +377,7 @@ def unsaid(transcript, id, plan=None, asked=None):
     asked is what the yes must be about when there's no plan to go by ("approve", "pass"): a yes to "shall I check TAD 13?"
     approves nothing. Read from the end of the session's transcript, whose format is Claude Code's own: what can't be read is
     missing."""
-    said = list(_said(transcript))
+    said, short = list(_said(transcript)), _short(id)
     at = next((i for i, (who, _, _) in enumerate(said) if who == "user"), None)
     if at is None:
         return "it can't see what you last said"
@@ -366,15 +387,16 @@ def unsaid(transcript, id, plan=None, asked=None):
     before = "\n".join(text for _, text, _ in said[at + 1:until])
     if picks is not None:
         about = [q for q in picks if names(id, q)] or (list(picks) if len(picks) == 1 else [])
-        yes = bool(about) and all(is_yes(picks[q]) for q in about)
+        yes = bool(about) and all(is_yes(picks[q], short) for q in about)
         reply = "\n".join(about)
     else:
-        yes = _yes(_picked(reply, before))
+        yes = _yes(_picked(reply, before), short)
     if not yes:
         return "the last thing you said isn't a clear yes"
-    only = _FOR.fullmatch(_LISTED.sub(" ", reply)) if picks is None and not re.fullmatch(r"\W*\d\W*", reply) else None
-    chosen = re.findall(r"\d+", only.group(1)) if only else []
-    if chosen and str(id) not in chosen:
+    _, _, numbers, named = _patterns(short)
+    only = numbers.fullmatch(_LISTED.sub(" ", reply)) if picks is None and not re.fullmatch(r"\W*\d\W*", reply) else None
+    chosen = [x.lstrip("#").upper() for x in named.findall(only.group(1))] if only else []
+    if chosen and not {str(id).upper(), str(id).rsplit("-", 1)[-1]} & set(chosen):
         return f"your yes was to {' and '.join(chosen)}"
     if plan is not None and _shown(plan, before):
         return None

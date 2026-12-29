@@ -198,7 +198,7 @@ def glob_reads(pattern, rel):
 SECRET_NAMES = (".env", ".env.local", "app.env", "a.pem", "a.p12", "a.pfx", "a.key", "a.jks", "a.keystore", "id_rsa",
                 "id_ed25519", "id_ecdsa", "id_dsa", "credentials", "credentials.json",
                 "application_default_credentials.json", "client_secret_1.json", "a-firebase-adminsdk-b.json",
-                "service-account.json", "serviceaccount.json", ".pgpass", ".netrc", "secrets.toml")
+                "service-account.json", "serviceaccount.json", ".pgpass", ".netrc", "secrets.toml", "secret-key-1700000000000.csv")
 
 
 def globbed_secret(folder, pattern):
@@ -539,6 +539,15 @@ PLANE_CREATES = {("workitem", "create"), ("page", "create"), ("page", "attach_to
 CREATE_FIELDS = ("assignees", "labels", "state", "priority", "type_id", "estimate_point", "start_date", "target_date")
 
 
+# A tool of a tracker's that changes tickets, or what they go by: its states and labels. Not one that puts them in its cycles or pages.
+TICKET_TOOL_RE = re.compile(r"(?!.*(?:^|_)(?:cycles?|modules?|pages?)(?:_|$))(?:.*_)?(?:work_?items?|issues?|intake|epics?|comments?|states?|labels?)(?:_|$)")
+
+
+def snake(name):
+    """updateWorkItem and update-work-item as update_work_item."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z])|-", "_", name).lower()
+
+
 def production_env_files(cwd):
     """The env file names the relay project at cwd keeps off limits (production.env_files), [] when none."""
     try:
@@ -574,8 +583,8 @@ def tracker_reads(tool, tool_input):
     kind, own = found
     if kind == "plane":
         action = tool_input.get("action") if isinstance(tool_input, dict) else None
-        name = (action if isinstance(action, str) and action.strip() else own).strip().lower()
-        return name in PLANE_READS or re.split(r"[_-]", name)[0] in READ_VERBS
+        name = snake((action if isinstance(action, str) and action.strip() else own).strip())
+        return name in PLANE_READS or name.split("_")[0] in READ_VERBS
     name = re.sub(r"^notion[-_]", "", own.lower())
     return re.split(r"[_-]", name)[0] in READ_VERBS
 
@@ -624,7 +633,8 @@ def tracker_check(tool, tool_input, cwd):
     """(decision, reason, context) for a tracker call, or None to let it through. Only a call that could change the
     project's own tracker (tracker_reads False, from the tracker its config names) is looked at, and it goes by
     tracker.writes (relay_config.Project.tracker_writes: "none" for role developer and "all" otherwise when unset):
-    - "all": it goes through.
+    - "all": it goes through, but for a change to a ticket where those go through tickets.py (Project.connected): the ticket
+      actions record who acted and keep approvals. The app's other things, such as its cycles and pages, aren't tickets.
     - "none": refused ("deny"): a ticket's status, assignee, labels, a comment, a new or deleted item. In a
       developer-role project tickets are the PM's, and Claude only reads them (tracker.md).
     - "create" (Plane only): a call that adds something new (plane_create: a work item, a page, or a link or
@@ -640,7 +650,11 @@ def tracker_check(tool, tool_input, cwd):
         return None
     writes = getattr(project, "tracker_writes", None) or ("none" if project.role == "developer" else "all")
     if writes == "all":
-        return None
+        if not project.connected or not TICKET_TOOL_RE.match(snake(own)):
+            return None
+        return ("deny", "this project's tickets are changed only with relay's ticket actions, hooks-handlers/tickets.py (create, revise, "
+                "move, note, approve, send-back): they record who acted and keep approvals honest. Run the one you need instead "
+                "(tickets.md).", None)
     action = tool_input.get("action") if isinstance(tool_input, dict) else None
     what = own + (f" {action.strip()}" if isinstance(action, str) and action.strip() else "")
     if writes == "create":

@@ -172,7 +172,8 @@ def _conventions_of(repo):
 SECRET_RE = re.compile(
     r"(^|/)(\.env[^/]*|[^/]+\.env|[^/]*\.(pem|p12|pfx|key|jks|keystore)|id_(rsa|ed25519|ecdsa|dsa)[^/]*|"
     r"credentials(\.json)?|application_default_credentials\.json|client_secret[^/]*\.json|"
-    r"[^/]*-firebase-adminsdk-[^/]*\.json|[^/]*service[-_]?account[^/]*\.json|\.pgpass|\.netrc|secrets\.toml)$",
+    r"[^/]*-firebase-adminsdk-[^/]*\.json|[^/]*service[-_]?account[^/]*\.json|\.pgpass|\.netrc|secrets\.toml|"
+    r"[^/]*secret-key-\d+[^/]*\.csv)$",  # what Plane saves in somebody's downloads as they make a key there
     re.I,
 )
 SECRET_OK_RE = re.compile(r"\.(example|sample|template|pub|vault)$", re.I)  # .env.vault is dotenv-vault's encrypted file
@@ -305,11 +306,11 @@ SECRET_FILE_HINTS = ("scp", "sftp", "rsync", "rclone", "gsutil", "lerna",  # upl
                      "printenv", "env", "rg", "sh", "find", "railway", "heroku", "netlify", "xargs", "json.tool",
                      "perl", "ruby", "api-keys", "--no-index", "curl", "wget", ".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "credentials",
                      "pgpass", "service-account", "service_account", "serviceaccount", "client_secret", "adminsdk",
-                     "netrc", ".jks", ".keystore", "secrets.toml", "npx", "bunx", "dlx", "uvx", "eval", "grep", "rg ",
+                     "netrc", ".jks", ".keystore", "secrets.toml", "secret-key-", "npx", "bunx", "dlx", "uvx", "eval", "grep", "rg ",
                      "create", "init", "exec", "bun x", "pipx")  # matched in the lowercased command
 # Names a glob in a command is tried against, so the quick filter lets through one that could match a secret file.
 SECRET_SAMPLES = (".env", ".env.local", ".env.production", "app.env", "server.key", "cert.pem", "id_rsa",
-                  "credentials.json", "service-account.json", "client_secret.json", ".netrc", "secrets.toml")
+                  "credentials.json", "service-account.json", "client_secret.json", ".netrc", "secrets.toml", "secret-key-1700000000000.csv")
 INSTALLER_TOOLS = {"pip", "setuptools", "wheel", "uv"}  # upgrading the installer itself isn't a dependency
 # Options that take a value and can come before a program's subcommand (npm -w app install …).
 GLOBAL_VALUE_OPTIONS = {
@@ -2373,9 +2374,195 @@ def check_issue_write(args, session):
         else:
             writes = method != "GET" and bool(re.search(r"/issues(?:/|$)", path))
     if writes:
-        raise Block("this project's tickets are changed only with relay's ticket actions, hooks-handlers/tickets.py "
-                    "(create, revise, move, note, approve, send-back): they record who acted and keep approvals honest. "
-                    "Run the one you need instead (tickets.md). For a pull request, use gh pr.")
+        raise Block(ACTIONS_ONLY + " For a pull request, use gh pr.")
+
+
+ACTIONS_ONLY = ("this project's tickets are changed only with relay's ticket actions, hooks-handlers/tickets.py (create, revise, move, "
+                "note, approve, send-back): they record who acted and keep approvals honest. Run the one you need instead (tickets.md).")
+HTTP_READS, HTTP_WRITES = ("get", "head", "options"), ("post", "put", "patch", "delete")
+CURL_BODY = {"-d", "--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode", "--json", "-F", "--form", "--form-string",
+             "-T", "--upload-file"}
+HTTPIE_BODY_RE = re.compile(r"[^\s:=@/]+(?:=(?!=)|:=|@)")  # name=value, name:=1 and name@file go in the body; Name:value and name==value don't
+URL_START_RE = re.compile(r"(?:--url=)?(?:https?://)?(?:[^/@\s]+@)?")
+# What calls an address from a script, and what says that it changes something there.
+METHOD_RE = re.compile(r"\bmethod[\"']?\s*[:=]\s*f?[\"'`](?:post|put|patch|delete)[\"'`]", re.I)
+SENDER_RE = re.compile(r"request|fetch|call|send|api|^urlopen$", re.I)
+METHOD_FIRST_RE = re.compile(r"\s*f?[\"'`](?:post|put|patch|delete)[\"'`]\s*,", re.I)
+ADDRESS_RE = re.compile(r"/|url|uri|base|api|addr|path|endpoint|link|href|route", re.I)
+# urllib's Request(url, x), once its strings are out of the way; Request(url, data=x) says it by name.
+SECOND_RE = re.compile(r"[^,]*,\s*(?!(?:headers|method|timeout|context|origin_req_host|unverifiable)\s*=|[)\s]|$)")
+DATA_RE = re.compile(r"\bdata\s*=\s*(?!None\b|=)")
+STRING_RE = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
+PATH_RE = re.compile(r"[\"'`}](/[^\s\"'`{}$]*)")  # what a string in a script says of an address: "/work-items/", f"{base}/work-items/{id}/"
+NAMED_ADDRESS_RE = re.compile(r"\b([A-Za-z_]\w*)\s*=\s*f?[\"'`](https?://[^\s\"'`]*)")
+CONNECTOR_RE = re.compile(r"\b(?:tickets\s*\.\s*|from\s+tickets\s+import\b[^\n;]{0,200})(?:tool_of|connector)\b")
+CONNECTOR_CHANGE_RE = re.compile(r"\.\s*(?:create|update|note|assign|call)\s*\(")
+
+
+def item_calls(session):
+    """What an address of the project's own tickets in their app's API looks like (relay_config.Project.item_calls), where they go
+    through tickets.py; None elsewhere."""
+    project = session.project(session.cwd if session.cwd != UNKNOWN else session.start)
+    return project.item_calls() if project is not None and project.connected else None
+
+
+def options(args, plain):
+    """{option: its value} in these words, one-letter ones apart: -sXPATCH is -s, and -X with PATCH. plain: the letters without a value."""
+    out, i = {}, 0
+    while i < len(args):
+        a, i = args[i], i + 1
+        if a.startswith("--"):
+            name, eq, value = a.partition("=")
+            out[name] = value if eq else args[i] if i < len(args) else ""
+            continue
+        for at, letter in enumerate(a[1:], 2) if a.startswith("-") else ():
+            if letter not in plain:
+                out["-" + letter] = a[at:] or (args[i] if i < len(args) else "")
+                i += not a[at:]
+                break
+            out["-" + letter] = ""
+    return out
+
+
+def call_method(program, args):
+    """What curl, wget, HTTPie or xh does to the address it's given: get, post, …"""
+    given = options(args, CURL_PLAIN)
+    if program == "curl":
+        named, sends = given.get("-X") or given.get("--request"), CURL_BODY & set(given) and not {"-G", "--get"} & set(given)
+    elif program == "wget":
+        named, sends = given.get("--method"), {"--post-data", "--post-file", "--body-data", "--body-file"} & set(given)
+    else:
+        words = [a for a in args if not a.startswith("-")]
+        named = next((w for w in words if w.lower() in HTTP_READS + HTTP_WRITES), None)
+        sends = "--raw" in given or any(map(HTTPIE_BODY_RE.match, words))
+    return (named or ("post" if sends else "get")).lower()
+
+
+def check_item_call(program, args, session):
+    """The same of a call to the app's own API: it would change a ticket without anybody seeing who did, or why."""
+    found = item_calls(session) if program in ("curl", "wget", "http", "https", "xh", "xhs") else None
+    if found is None:
+        return
+    args = [re.sub(r"\$\([^()]*\)", "$_", w) for a in args for w in expand_word(a, session)]  # $(cat id) may be anything too
+    if any(found[0].match(a, URL_START_RE.match(a).end()) for a in args) and call_method(program, args) not in HTTP_READS:
+        raise Block(ACTIONS_ONLY)
+
+
+def own_words(args):
+    """A call's arguments without what the calls among them are given: post(hook, json=get(url).json()) sends nothing to that url."""
+    out, depth, last = [], 0, 0
+    for m in re.finditer(r"[()]", args):
+        out += [args[last:m.start()]] if depth == 0 else []
+        depth, last = depth + (1 if m.group() == "(" else -1), m.end()
+    return " ".join(out + ([args[last:]] if depth == 0 else []))
+
+
+def sent(code, named):
+    """What each call in a script is given that sends something to an address: requests.patch(…), fetch(…, {method: "POST"}),
+    urlopen(Request(url, data)). One that reads isn't among them, whatever words the script has in it. named: the variables that
+    hold an address. One pass, since a script can be long."""
+    ends, inside, says = {}, [], set()  # where each ( is closed, those open here, and the ones that say a method that changes something
+    for m in re.finditer(rf"([()])|{METHOD_RE.pattern}", code, re.I):
+        if m.group(1) == "(":
+            inside.append(m.start())
+        elif m.group(1):
+            ends[inside.pop() if inside else -1] = m.start()
+        else:
+            says.add(inside[-1] if inside else -1)
+    for m in CALL_RE.finditer(code):
+        name, at = m.group(1).rsplit(".", 1)[-1], m.end()
+        if at - 1 not in says and name not in HTTP_WRITES and not SENDER_RE.search(name):
+            continue
+        args = own_words(code[at:min(ends.get(at - 1, len(code)), at + 2000)])
+        if at - 1 in says or METHOD_FIRST_RE.match(args) and name not in HTTP_WRITES or \
+                name in HTTP_WRITES and "." in code[max(0, m.start() - 1):at] and (ADDRESS_RE.search(args) or set(re.findall(r"\w+", args)) & set(named)) or \
+                name in ("Request", "urlopen") and (DATA_RE.search(args) or SECOND_RE.match(STRING_RE.sub("s", args))):
+            says.discard(at - 1)
+            yield args
+    if says:
+        yield ""  # said apart from the call: const how = {method: "POST"}
+
+
+def check_item_script(code, session):
+    """And of a script that calls that API, or takes relay's own connector for it."""
+    found = item_calls(session)
+    if found is None:
+        return
+    own, every, host, item, begins = found
+    taken = CONNECTOR_RE.search(code)
+    if taken and CONNECTOR_CHANGE_RE.search(code, taken.end()):
+        raise Block(ACTIONS_ONLY)
+    if not own.search(code) and (every.search(code) or not host.search(code) or not item.search(code)):
+        return
+    named = dict(NAMED_ADDRESS_RE.findall(code))
+    for args in sent(code, named):
+        to = re.findall(r"https?://[^\s\"'`]*", args) or [named[w] for w in re.findall(r"[A-Za-z_]\w*", args) if w in named]
+        there = [x for x in to if host.search(x)]
+        if to and not there or there and all(every.search(x) and not own.search(x) for x in there):
+            continue  # to somewhere else that is known, or to another project's
+        paths = [re.sub(r"^https?://[^/]*", "", x) for x in there] + PATH_RE.findall(args)
+        if any(map(item.search, paths)) or not any(begins.sub("", x, count=1).strip("/") for x in paths):
+            raise Block(ACTIONS_ONLY)  # else it's to something else of the app's, a release or a cycle
+
+
+KEYCHAIN_HINTS = ("find-generic-password", "dump-keychain", "security -", "secret-tool")  # for the fast path
+KEPT_KEY = ("this would read the key somebody signed in with (tickets.py sign-in), which only relay's own ticket actions use: whatever a "
+            "command reads is in the conversation, and a call made with it goes round them. Use the ticket actions (tickets.md).")
+# The variable a session nobody sits at has its key in, however it's read. Whether it's set at all (-n, -z, :+) may be asked.
+_KEY = rf"(?:{'|'.join(relay_config.KEY_VARS)})\b"
+KEY_VAR_RE = re.compile(rf"(?<!-[nz] )(?<!-[nz] \")\$\{{?{_KEY}(?!:?\+)|\bprintenv\b[^|;&\n]{{0,200}}\b{_KEY}|"
+                        rf"\b(?:declare|typeset|export)\s+-\w*p\w*\b[^|;&\n]{{0,200}}\b{_KEY}|"
+                        rf"\b(?:env|printenv|set|export|declare|typeset)\b[^;&\n]{{0,80}}\|[^;&\n]{{0,200}}\b{_KEY}|"
+                        rf"(?i:env(?:iron)?)\W{{1,3}}(?:get\W{{1,3}})?{_KEY}(?![\"'\])]*\s*=)")
+# Everything in the environment, printed: only where such a variable is set.
+ALL_VARS_RE = re.compile(r"(?:^|[;&|(`]\s*)(?:env|printenv|set|(?:export|declare|typeset)(?:\s+-[px]+)?)\s*(?:$|[|;&)>`])", re.M)
+KEYCHAIN_IN_RE = re.compile(r"(?:\$\(|`)\s*(?:/\S*/)?(security|secret-tool)\s+([^)`|;&\n]*)")  # inside "$(…)", which isn't looked at otherwise
+KEY_SCRIPT_RE = re.compile(r"\b(?:signin\s*\.\s*|from\s+signin\s+import\b[^\n;]{0,200})(?:kept|_from_keychain|_in_file)\b|"
+                           r"\brelay\b\W{1,6}credentials\.json|\bget_password\W{1,4}relay\b")
+# What relay's own entry in a keychain has (connectors/signin.py).
+KEPT_AS = {"service": "relay", "label": "relay", "account": ".+/.+", "xdg:schema": r"org\.freedesktop\.Secret\.Generic"}
+
+
+def check_kept_key(program, args, session):
+    """A key that relay keeps for somebody stays where it is. Another program's is theirs to read, so long as the command says whose it
+    is: then what it asks for can't be relay's."""
+    if program not in ("security", "secret-tool"):
+        return
+    args, given = [w for a in args for w in expand_word(a, session)], None
+    if program == "security":
+        at = next((i for i, a in enumerate(args) if a[:1] != "-" and args[max(0, i - 1):i] != ["-p"]), len(args))
+        does, rest = args[at:at + 1], args[at + 1:]
+        if any(re.match("-[a-z]*[ip]", a) for a in args[:at]) or does == ["dump-keychain"] and any(re.match("-[a-z]*d", a) for a in rest):
+            raise Block(KEPT_KEY)  # it reads its commands from somewhere else, or prints everything there is
+        of = options(rest, "ghw")
+        if does == ["find-generic-password"] and {"-g", "-w"} & set(of):  # else it says whether there is one, and not what
+            given = {name: of[o] for o, name in (("-s", "service"), ("-l", "label"), ("-a", "account")) if o in of}
+    elif args[:1] in (["lookup"], ["search"]):
+        words = [a for a in args[1:] if not a.startswith("--")]
+        given = dict(zip(words[::2], words[1::2])) or None
+    if given is not None and all(name in KEPT_AS and ("$" in value or re.fullmatch(KEPT_AS[name], value)) for name, value in given.items()):
+        raise Block(KEPT_KEY)
+
+
+def reads_key(command):
+    """Whether a command prints the key of a session nobody sits at: by its name, or with everything else in the environment."""
+    return KEY_VAR_RE.search(command) or any(os.environ.get(name) for name in relay_config.KEY_VARS) and ALL_VARS_RE.search(command)
+
+
+def check_hidden_key(command, session):
+    """The same inside "$(…)", which the shell runs as well."""
+    for program, rest in KEYCHAIN_IN_RE.findall(command) if "security" in command or "secret-tool" in command else ():
+        try:
+            words = shlex.split(rest)
+        except ValueError:
+            words = rest.split()
+        check_kept_key(program, words, session)
+
+
+def check_key_script(code):
+    if KEY_SCRIPT_RE.search(code) or KEY_VAR_RE.search(code) or "tool_of" in code and re.search(r"\.\s*_?key\b|\bvars\s*\(|__dict__", code) or \
+            re.search("find-generic-password|secret-tool", code) and re.search(r"\brelay\b", code):
+        raise Block(KEPT_KEY)
 
 
 def gh_api_files(words, session):
@@ -2811,7 +2998,7 @@ def check_release_approved(name, sha, repo):
         return
     try:
         import tickets
-        tool = tickets.connector(repo.project).connect(repo.project.cfg.get("tracker") or {})
+        tool = tickets.tool_of(repo.project)
         tool.seconds = RELEASE_LOOKUP_SECONDS
 
         def same(planned, commit):
@@ -4881,7 +5068,7 @@ def check_find_writes(program, args, found_by, session):
 
 INTERPRETERS = {"node", "bun", "deno", "ruby", "perl"}  # and python (PYTHON_RE)
 SCRIPT_MAX_BYTES = 256 * 1024
-CALL_RE = re.compile(r"([A-Za-z_$][\w$.]*)\s*\(")  # a call: name( or a.b.name(
+CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_$][\w$.]{0,200})\s*\(")  # a call: name( or a.b.name(
 WRITE_NAMES = {  # calls that write, move or delete a file, by their last name (Path's, fs's Sync ones, fs-extra's)
     "write_text", "write_bytes", "unlink", "rename", "touch", "mkdir", "makedirs", "rmdir", "symlink_to",
     "hardlink_to", "writeFileSync", "appendFileSync", "rmSync", "rmdirSync", "renameSync", "copyFileSync", "cpSync",
@@ -5048,6 +5235,8 @@ def check_script_writes(program, args, session, inputs):
     writes = bool(code) and writes_files(code)
     if code:
         check_role_script(code, writes, session)
+        check_item_script(code, session)
+        check_key_script(code)
     if not writes or not session_id:
         return
     if session.cwd != UNKNOWN and keep_out(session, session.cwd, script=True):
@@ -5376,8 +5565,8 @@ def check_approval(program, args, session, inputs):
     if not plans.applies(project):
         return
     plan, where = given_plan(call[1], session, inputs) if action == "start" else (None, "in the command")
-    for id in (w.lstrip("#") for w in expand_word(words[0], session)):
-        ask_approval(action, id, plan, where, project, session)
+    for id in expand_word(words[0], session):
+        ask_approval(action, project.item_id(id) or id.lstrip("#"), plan, where, project, session)
 
 
 def ask_approval(action, id, plan, where, project, session):
@@ -5398,7 +5587,7 @@ def check_hidden_approval(command, session):
     project = session.project(session.start) if "tickets.py" in command and not tickets_runs else None
     if plans.applies(project):
         for action, id in HIDDEN_APPROVAL_RE.findall(command):
-            ask_approval(action, id, "\n".join(session.bodies) if action == "start" else None, "in the command", project, session)
+            ask_approval(action, project.item_id(id) or id, "\n".join(session.bodies) if action == "start" else None, "in the command", project, session)
     if project is not None and HIDDEN_ROLE_RE.search(command):
         ask_role(None, session)
 
@@ -6824,6 +7013,7 @@ def expand_cwd(word, cwd):
             above = [d for d in (cwd, *(cwd.rsplit("/", n)[0] for n in range(1, cwd.count("/")))) if d]
             folder = next((d for d in above if os.path.realpath(d) == folder), folder)
             word = folder + word[m.end():]
+    word = re.sub(r"^(?:\$XDG_CONFIG_HOME|\$\{XDG_CONFIG_HOME(?::?-[^}]*)?\})(?=/|$)", "~/.config", word)  # where it is unless it's set
     return re.sub(r"^(?:\$HOME|\$\{HOME\})(?=/|$)", "~", word)
 
 
@@ -10930,6 +11120,8 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
                     session.identity = kept
             return
         else:
+            check_kept_key(program, args, session)
+            check_item_call(program, args, session)
             check_install(program, args, session, [w for w in words[:at] if ASSIGNMENT_RE.match(w)])
             following = items[index + 1] if index + 1 < len(items) and items[index + 1][0] == "cmd" else None
             sink = pipe_sink(items, index)
@@ -11143,6 +11335,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
         check_holds(session)  # only for a command that isn't refused: a block always wins
     if depth == 0:
         check_hidden_approval(command, session)
+        check_hidden_key(command, session)
     session.settle_once()  # not for a refused command: the user never saw its question
     if session.ask:
         question = Ask(session.ask)  # only once every step has been checked, so a block always wins
@@ -11263,14 +11456,16 @@ def check_command(beat):
             return 0
         low = re.sub(r"[\"'\\]", "", command.lower())  # g"it" and \git run git too
         if not any(w in low for w in ("git", "gh", "relay_role", "tickets.py") + DEPLOY_CLIS + INSTALLERS + SECRET_FILE_HINTS + RUN_HINTS +
-                   ROOM_HINTS) \
+                   ROOM_HINTS + KEYCHAIN_HINTS) \
                 and "$'" not in command and not REMOVAL_RE.search(low) and not WRITE_RE.search(low) \
-                and not MORE_RE.search(low) and not names_production(command, cwd) and not may_name_secret(command, cwd):
+                and not MORE_RE.search(low) and not reads_key(command) and not names_production(command, cwd) and not may_name_secret(command, cwd):
             asked = ask_before_reason(command, cwd)
             if asked:
                 raise Ask(asked)
             wiring(cwd)
             return 0  # nothing here any rule looks at
+        if reads_key(command):
+            raise Block(KEPT_KEY)
         evaluate(command, cwd)
         asked = ask_before_reason(command, cwd)  # after evaluate, so a refusal wins over the question
         if asked:

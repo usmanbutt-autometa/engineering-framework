@@ -159,10 +159,13 @@ class TrackerHook(unittest.TestCase):
                                                                   "workitem_identifier": "APP-316"})[0], 0)
         self.assertEqual(self.hook(repo, "mcp__planetscale__execute_sql", {"query": "update t set x=1"})[0], 0)
 
-    def test_the_pm_and_developer_role_and_another_trackers_writes_are_unchanged(self):
+    def test_the_pm_and_developer_role_and_another_trackers_writes(self):
         full = make_repo("professional")
-        add_config(full, "professional", dict(CLIENT, role="full"))
-        self.assertEqual(self.hook(full, "mcp__plane__workitem", {"action": "update", "state": "Done"})[0], 0)
+        add_config(full, "professional", dict(CLIENT, role="full"))  # the team's own: tickets.py changes them
+        code, err = self.hook(full, "mcp__plane__workitem", {"action": "update", "state": "Done"})
+        self.assertEqual(code, 2)
+        self.assertIn("changed only with relay's ticket actions", err)
+        self.assertEqual(self.hook(full, "mcp__plane__cycle", {"action": "create", "name": "Week 1"})[0], 0)
         developer = make_repo("professional")
         add_config(developer, "professional", CLIENT)  # its tracker is Plane, so Notion isn't its tickets
         self.assertEqual(self.hook(developer, "mcp__notion__notion-update-page", {"page_id": "x"})[0], 0)
@@ -303,10 +306,10 @@ class TrackerWrites(unittest.TestCase):
         self.assertEqual(developer[0], "deny")
         self.assertIn("in this project you're the developer", developer[1])
         self.assertEqual(secret_guard.tracker_check("mcp__plane__workitem", create, self.repo(CLIENT))[0], "deny")
-        for cfg in (dict(CLIENT, role="full"), writes("all"), writes("all", role="full")):
-            repo = self.repo(cfg)
-            for tool_input in (update, create):
-                self.assertIsNone(secret_guard.tracker_check("mcp__plane__workitem", tool_input, repo), cfg)
+        for tool_input in (update, create):
+            self.assertIsNone(secret_guard.tracker_check("mcp__plane__workitem", tool_input, self.repo(writes("all"))))
+            for cfg in (dict(CLIENT, role="full"), writes("all", role="full")):  # the team's own: only tickets.py changes them
+                self.assertIn("ticket actions", secret_guard.tracker_check("mcp__plane__workitem", tool_input, self.repo(cfg))[1])
         read_only = self.repo(writes("none", role="full"))  # a full-role project that keeps Plane read-only
         decision, reason, _ = secret_guard.tracker_check("mcp__plane__workitem", update, read_only)
         self.assertEqual(decision, "deny")
@@ -454,7 +457,7 @@ class SecretFormats(unittest.TestCase):
         import secret_scan
         for text, kind in (("vcp_" + "A1b2C3d4" * 4, "a Vercel token"), ("cfut_" + "A1b2C3d4" * 5,
                            "a Cloudflare API token"), ("re_Ab12Cd34_Ef56Gh78Ij90Kl12", "a Resend API key"),
-                           ("sk_test_" + "a1B2c3D4e5" * 3, "a Stripe test-mode secret key")):
+                           ("sk_test_" + "a1B2c3D4e5" * 3, "a Stripe test-mode secret key"), ("plane_api_" + "0a1b2c3d" * 4, "a Plane API key")):
             self.assertEqual([k for k, _ in secret_scan.find(text)], [kind], text)
 
     def test_not_found(self):
@@ -506,7 +509,7 @@ class SessionStart(unittest.TestCase):
         tracker = dict(CLIENT["tracker"], writes="create")
         line = session_start.roles(self.project(dict(CLIENT, tracker=tracker)), "Pat")[0]
         self.assertIn("and Plane takes new items only, each on the user's yes (tracker.writes: create)", line)
-        self.assertIn("/relay:tad and /relay:tickets don't reach this tracker yet", line)
+        self.assertIn("/relay:tad and /relay:tickets don't reach a client's tracker", line)
         self.assertNotIn("read-only here", line)
 
     def test_another_projects_local_supabase_on_its_ports(self):

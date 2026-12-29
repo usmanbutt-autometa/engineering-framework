@@ -491,7 +491,7 @@ def developer_line(project, pm):
                 "each create and refuses any change to an existing item" if writes == "create" else
                 f"{tracker} takes changes here (tracker.writes: all)")
         skills = ("The PM's skills (sprint, weekly report, meeting notes) and releases aren't used, and /relay:tad and "
-                  "/relay:tickets don't reach this tracker yet (tickets.md): write those from tracker.md, by hand.")
+                  "/relay:tickets don't reach a client's tracker (tickets.md): write those from tracker.md, by hand.")
     return (f"Developer role: the user builds what {pm} assigns, and {rule}. Read each ticket from there, as "
             f"{docs} says. {skills} "
             f"At the end of each ticket, write the handoff note for the user to send {to}"

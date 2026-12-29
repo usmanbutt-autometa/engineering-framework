@@ -44,7 +44,7 @@ class Shelf:
 
     def _now(self):
         self.seconds += 1
-        return f"2027-01-01T{self.seconds // 3600:02d}:{self.seconds // 60 % 60:02d}:{self.seconds % 60:02d}Z"
+        return f"2027-01-01T10:{30 + self.seconds // 60:02d}:{self.seconds % 60:02d}Z"  # the same day wherever the tests run
 
     def setup(self):
         return "ready"
@@ -366,12 +366,20 @@ class Process(unittest.TestCase):
 
     def test_a_box_that_names_an_item(self):
         """`- [ ] #14` is a ticket that comes first, written as a box; a number of something isn't, and neither is a name with one."""
-        def waits(box):
-            return tickets.outside(ready_chore(needs=f"- [ ] {box}"))
-        for box in ("#14", "14", "#14, for its table", "14 and 15", "#14, #15.", "VA-14", "#VA-14 first"):
+        def waits(box, id="1"):
+            return tickets.outside(tickets.Item(id, "chore", "x", ready_chore(needs=f"- [ ] {box}")))
+        for box in ("#14", "14", "#14, for its table", "14 and 15", "#14, #15.", "VA-14", "#VA-14 first", "ticket 14", "Bug #14, for its table",
+                    "ticket 14, first"):
             self.assertEqual(waits(box), [], box)
-        for box in ("14 test accounts, from the client", "an address for 14", "OAuth2", "API-v2", "the client's key", "3 photos", "24/7 access"):
+        for box in ("14 test accounts, from the client", "an address for 14", "ticket 14b", "2 tickets", "release 2 of their API", "the ticket",
+                    "OAuth2", "API-v2", "the client's key", "3 photos", "24/7 access"):
             self.assertEqual(waits(box), [box], box)
+        for box in ("SHOP-14, for its table", "shop-14 first", "#SHOP-14, for its table", "#14, for its table", "ticket SHOP-14 first",
+                    "ticket 14"):  # where numbers start with a name
+            self.assertEqual(waits(box, "SHOP-2"), [], box)
+        for box in ("ISO-9001 certificate", "SHOP-14b, the photo", "SHOP: an address"):
+            self.assertEqual(waits(box, "SHOP-2"), [box], box)
+        self.assertEqual(waits("SHOP-14, for its table"), ["SHOP-14, for its table"])  # and not where they don't
 
     def test_every_line_of_whats_in_it_names_something(self):
         for lines, wrong in (("- 14: x\n- **15:** x\n- **16**: x\n* #17: x", None), ("- 14: x\n- 15 \u2013 the page", "- 15 \u2013 the page"),
@@ -506,6 +514,27 @@ class Process(unittest.TestCase):
         self.refused("“Broken link” is at todo", self.act(EO).need_released, "v0.1.0", COMMIT)
         self.refused("“Broken link” is at todo", self.act(EO).move, out.id, "released", "x")
 
+    def test_a_release_that_was_cut_short_goes_on(self):
+        """It's moved item by item, and the app may stop answering halfway."""
+        ids = [self.passed(f"Bug {n}").id for n in range(4)]
+        release = self.act(EO).create("release", "v1.0.0", ready_release(*ids), stage="in_review")
+        for roles in (PO, EO):
+            self.approve(release, roles)
+        real, left = self.tool.update, [2]
+
+        def update(*args, **kw):
+            left[0] -= 1
+            if left[0] < 0:
+                raise tickets.Unreachable("no answer")
+            return real(*args, **kw)
+        with unittest.mock.patch.object(self.tool, "update", update):
+            self.assertRaises(tickets.Unreachable, self.act(EO).move, release.id, "released", "It answers.")
+        self.assertEqual([self.tool.get(id).stage for id in ids], ["released"] * 2 + ["ready_for_release"] * 2)
+        self.act(EO).move(release.id, "released", "It answers.")
+        self.assertEqual({self.tool.get(id).stage for id in [*ids, release.id]}, {"released"})
+        self.assertEqual([sum("released" in n.text for n in self.tool.notes(id)) for id in ids], [1, 1, 2, 1])  # the third was told, and not moved
+        self.refused("is at released", self.act(EO).create, "release", "v1.1.0", ready_release(ids[0]), stage="in_review")
+
     def test_what_a_release_needs(self):
         self.refused("title is its version", self.act(EO).create, "release", "The big one", ready_release("1"))
         self.refused("only the Engineering owner writes a release", self.act(PO).create, "release", "v0.1.0", ready_release("1"))
@@ -548,9 +577,87 @@ class Process(unittest.TestCase):
         self.refused("becomes approved with `approve`", self.tad, stage="approved")
         tad = self.tad()
         self.refused("becomes approved with `approve`", self.act(PE).move, tad.id, "approved")
-        mark = "<!-- relay:approved by=principal_engineer version={} rd={} -->".format(*self.act(PE).versions(tad))
-        self.refused("can't carry an approval", self.act(EO).note, tad.id, "ok " + mark)
-        self.refused("can't carry an approval", self.act(PE).answer, tad.id, False, "no " + mark)
+        said = "relay:approved by=principal_engineer version={} rd={}".format(*self.act(PE).versions(tad))
+        bug = self.act(PO).create("bug", "Broken", ready_bug())
+        before = {id: len(notes) for id, notes in self.tool.comments.items()}
+        for text in (f"ok <!-- {said} -->", f"ok\n\n`{said}`", f"ok\n\n{said.replace('relay:', 'relay: ').upper()}", "x\n\n<!-- relay:returned -->"):
+            for fn, *args in ((self.act(EO).note, tad.id, text), (self.act(PE).answer, tad.id, False, text), (self.act(EO).start, bug.id, text),
+                              (self.act(EO).revise, tad.id, ready_tad(Decisions="- Two hours."), text), (self.act(EO).move, tad.id, "draft", text)):
+                self.refused("an approval is given with `approve` or `send-back`", fn, *args)
+        passed = self.passed()
+        release = self.release(passed)
+        self.approve(release, PO + EO)
+        before = {id: len(notes) for id, notes in self.tool.comments.items()}
+        self.refused("an approval is given with", self.act(EO).move, release.id, "released", f"ok\n\n`{said}`")
+        self.assertEqual(self.tool.get(passed.id).stage, "ready_for_release")  # it's refused before anything goes out
+        self.assertEqual({id: len(notes) for id, notes in self.tool.comments.items()}, before)
+        self.assertEqual((self.state(tad), self.tool.get(tad.id).stage, self.tool.get(bug.id).stage), ("waiting", "in_review", "backlog"))
+        self.assertNotIn("Two hours", self.tool.get(tad.id).body)
+
+    def test_what_only_sounds_like_relays_own_words(self):
+        bug = self.act(PO).create("bug", "No mail", ready_bug())
+        for text in ("Tried it with the mail relay: returned mail now reaches support.", "The relay: approved by the electrician.", "relay: returned to the shop"):
+            self.act(PO).note(bug.id, text)
+            self.assertIn(text, self.tool.notes(bug.id)[-1].text)
+        for text in ("x\n\n`relay:returned`", "x\n- relay: returned", "x\n<!-- relay:returned -->", "`relay:closed finished=1 left=`"):
+            self.refused("an approval is given with `approve`", self.act(PO).note, bug.id, text)
+
+    def test_a_card_that_was_only_moved_has_no_plan(self):
+        """Where it stands says nothing of what somebody decided."""
+        bug = self.act(PO).create("bug", "It 404s", ready_bug(), stage="todo")
+        for stage in ("in_progress", "in_review"):
+            self.tool.update(bug.id, stage=stage)  # by hand, in the app
+            self.assertTrue(self.act(EO).unplanned(self.tool.get(bug.id)))
+            self.refused("with no approved plan being built", self.act(EO).record, bug.id)
+        self.act(EO).start(bug.id, "The route.")
+        self.assertFalse(self.act(EO).unplanned(self.tool.get(bug.id)))
+        self.refused("already at in_progress: see whose lane it has", self.act(EO).start, bug.id, "Again.")
+        self.act(EO).move(bug.id, "in_review")
+        self.act(EO).move(bug.id, "staging")
+        self.act(PO).move(bug.id, "todo", "Still a 404.")
+        self.tool.update(bug.id, stage="in_progress")
+        self.assertTrue(self.act(EO).unplanned(self.tool.get(bug.id)))  # what a test sent back needs a plan of its own
+        self.act(EO).start(bug.id, "The other route.")
+
+    def test_only_the_teams_word_is_a_plan(self):
+        bug = self.act(PO).create("bug", "It 404s", ready_bug(), stage="todo")
+        self.tool.update(bug.id, stage="in_progress")
+        self.tool.note(bug.id, f"**Engineering owner:** {tickets.PLAN} 2027-01-01\n\nMine.")
+        self.assertFalse(self.act(EO).unplanned(self.tool.get(bug.id)))
+        self.tool.comments[bug.id][-1].trusted = False
+        self.assertTrue(self.act(EO).unplanned(self.tool.get(bug.id)))
+
+    def test_from_a_column_that_is_none_of_its_stages(self):
+        bug = self.act(PO).create("bug", "It 404s", ready_bug())
+        self.tool.items[bug.id].stage = None
+        self.refused("is started with `start`", self.act(EO).move, bug.id, "in_progress")
+        self.refused("goes out with a release", self.act(EO).move, bug.id, "released")
+        self.act(EO).move(bug.id, "staging")
+        self.assertEqual(self.tool.get(bug.id).stage, "staging")
+
+    def test_the_same_text_written_another_way(self):
+        """An app may write a table's lines its own way: then nothing has changed, and no approval ends."""
+        tad = self.tad()
+        self.approve(tad)
+        self.tool.as_kept = lambda id, text: text.replace("| --- |", "|---|")
+        body = self.tool.get(tad.id).body
+        self.tool.items[tad.id].body = body.replace("## What changes", "## What changes\n\n| A |\n|---|")
+        self.approve(tad)
+        same = tickets.plain(self.tool.get(tad.id).body).replace("|---|", "| --- |")
+        self.refused("nothing to change", self.act(EO).revise, tad.id, same, "x")
+        self.assertEqual((self.state(tad), self.tool.get(tad.id).stage), ("approved", "approved"))
+
+    def test_an_approval_that_is_quoted_isnt_given_again(self):
+        tad = self.tad()
+        self.approve(tad)
+        approval = self.tool.notes(tad.id)[-1].text
+        self.act(PE).answer(tad.id, False, "On second thoughts, no.")
+        for text in ("> " + approval.replace("\n", "\n> ") + "\n\nIs that still so?", "> " + approval.replace("\n", "\n> "), approval + "\n\nIs that still so?",
+                     approval.replace("\n\n<!--", " <!--")):
+            self.tool.note(tad.id, text)  # by hand, in the app
+            self.assertEqual(self.state(tad), "sent back", text)
+        self.tool.note(tad.id, approval.replace("\n", "\r\n"))  # as an app may keep its line ends
+        self.assertEqual(self.state(tad), "approved")
 
     def test_where_each_kind_goes(self):
         self.refused("comes from an RD", self.act(EO).create, "ticket", "T", "x")
@@ -734,6 +841,11 @@ class RealCommand(unittest.TestCase):
 
 
 class OnGitHub(RealCommand):
+    def test_signing_in_is_githubs_own(self):
+        code, said = self.go("", "sign-in")
+        self.assertEqual(code, 1)
+        self.assertIn("GitHub Issues goes by GitHub's own sign-in: `gh auth status`", said)
+
     def test_an_rd_to_its_first_ticket(self):
         self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 31 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
@@ -860,8 +972,8 @@ class OnGitHub(RealCommand):
         self.assertIn("read-only", self.go("product_owner", "note", "1", "--text", "x")[1])
 
     def test_a_tool_without_a_connector_says_so(self):
-        add_config(self.repo, extra={"tracker": {"kind": "plane"}})
-        self.assertIn("no connector for “plane” yet", self.go("", "list")[1])
+        add_config(self.repo, extra={"tracker": {"kind": "notion"}})
+        self.assertIn("no connector for “notion” yet", self.go("", "list")[1])
 
 
 class Settings(unittest.TestCase):
@@ -1228,9 +1340,10 @@ class Connectors(unittest.TestCase):
             module = tickets.connector(relay_config.Project({"tracker": {"kind": kind}}, "/x", "code"))
             self.assertEqual(module.NAME, relay_config.TRACKER_NAMES[kind])  # what its menu says of it (menus.py)
             self.assertTrue(module.ABOUT)
-            given = {"kind": kind, **{k: "someone/sample" for k in module.NEEDS}}  # what the menu says it needs is what it needs
+            sample = {"repo": "someone/sample", "workspace": "acme", "project": "SHOP", "url": "https://plane.example.com"}
+            given = {"kind": kind, **{k: sample[k] for k in module.NEEDS}}  # what the menu says it needs is what it needs
             self.assertEqual(relay_config.validate({"tracker": given}), [])
-            tool = module.connect({"repo": "someone/sample"})
+            tool = module.connect(given)
             for name, wanted in inspect.getmembers(Shelf, inspect.isfunction):
                 if not name.startswith("_"):
                     self.assertEqual(list(inspect.signature(getattr(type(tool), name)).parameters),

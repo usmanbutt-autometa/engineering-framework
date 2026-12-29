@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -197,6 +198,11 @@ class Rules(unittest.TestCase):
         self.act(PO).move(bug.id, "ready_for_release", "Fine now.")
         self.act(PO).move(bug.id, "todo", "No, it isn't.", to="engineering_owner")
         self.waits(eo=[f"{bug.id} put right what the test found"])
+        answer = self.tool.notes(bug.id)[-1].text
+        self.act(EO).start(bug.id, "The other route.")
+        self.act(EO).move(bug.id, "todo", "Something else first.")
+        self.tool.note(bug.id, "> " + answer.replace("\n", "\n> ") + "\n\nDoes that still hold?")  # by hand, in the app
+        self.assertNotIn("put right", str(self.turns(EO)))
         self.act(EO).start(bug.id, "The other route.")
         self.act(EO).move(bug.id, "todo", "Not today.")
         self.waits(eo=[f"{bug.id} fix it"])
@@ -282,6 +288,74 @@ class Rules(unittest.TestCase):
         self.act(PO).answer(out.id, False, "Wait for 2.")
         self.waits(eo=["4 change it: the Product owner sent it back", "2 put right", "3 release it"])
 
+    def test_a_release_that_was_cut_short(self):
+        """Some of it is out: what's left is to send out the rest, and not to change the release."""
+        bugs = [self.act(PO).create("bug", f"Bug {n}", ready_bug()) for n in (1, 2, 3)]
+        for bug in bugs:
+            self.merged(bug)
+            self.act(PO).move(bug.id, "ready_for_release", "Tried it.")
+        out = self.act(EO).create("release", "v0.1.0", ready_release("1", "2", "3"), stage="in_review")
+        self.approve(out, PO + EO)
+        self.tool.update("1", stage="released")
+        self.tool.update("2", stage="released")
+        self.waits(eo=["4 finish sending it out: that was cut short, with 1, 2 out already. `move 4 released` once more does the rest"])
+        self.tool.update("3", stage="todo")
+        self.waits(eo=["4 change it: 1, 2, 3 are no longer passed", "3 fix it"])
+        self.tool.update("3", stage="ready_for_release")
+        del self.tool.items["1"]  # and one that isn't there any more is no reason to go on
+        self.waits(eo=["4 change it: 1, 2 are no longer passed"])
+
+    def test_what_somebody_only_moved(self):
+        """A card says where it stands, and not that somebody decided it."""
+        bug = self.act(PO).create("bug", "Broken", ready_bug(), stage="todo")
+        self.tool.update(bug.id, stage="in_progress")
+        self.waits(eo=["1 show its plan first: somebody only moved it to in_progress"])
+        self.act(EO).start(bug.id, "x")
+        self.waits(eo=["1 go on building it"])
+        self.tool.update(bug.id, stage="ready_for_release")
+        said = "1 say what you tried: somebody only moved it to ready_for_release"
+        self.waits(po=[said], eo=["1 release it"])
+        self.act(EO).note(bug.id, "It's on staging.")
+        self.waits(po=[said], eo=["1 release it"])
+        self.act(PO).note(bug.id, "Tried it, on a phone too.")
+        self.waits(eo=["1 release it"])
+        chore = self.act(EO).create("chore", "Upgrade", ready_chore())
+        self.tool.update(chore.id, stage="ready_for_release")  # nobody sees it in the product, so it isn't the product owner's
+        self.waits(eo=["1 release it with 2"])
+
+    def test_a_pass_after_it_was_sent_back(self):
+        bug = self.act(PO).create("bug", "Broken", ready_bug())
+        self.merged(bug)
+        self.act(PO).move(bug.id, "todo", "It 404s.")
+        self.tool.update(bug.id, stage="ready_for_release")
+        self.waits(po=["1 say what you tried"], eo=["1 release it"])  # the last word on it was no
+        self.tool.note(bug.id, "Works now.")  # by hand, in the app
+        self.assertNotIn("say what you tried", str(self.turns(PO)))
+
+    def test_a_column_that_is_none_of_its_stages(self):
+        """Done, say, for a ticket: somebody has to say where it is, and until then nothing else is said of it."""
+        rd = self.rd()
+        self.approve(self.tad(rd))
+        first = self.ticket(rd)
+        second = self.ticket(rd, "The email", needs=first.id)
+        for id, where in ((first.id, "Done"), (rd.id, "Someday")):
+            self.tool.items[id].stage, self.tool.items[id].where = None, where
+        self.waits(po=["1 say where it is: somebody put it in “Someday”, which is none of its stages (`move 1 <stage>`)"],
+                   eo=["3 say where it is: somebody put it in “Done”, which is none of its stages (`move 3 <stage>`)"])
+        self.tool.items[rd.id].stage, self.tool.items[rd.id].where = "in_development", ""
+        self.assertEqual([(i.id, why) for i, why in turns.Board(self.tool).blocked], [(second.id, "3 is merged")])
+        self.assertEqual([x.split(":")[0] for x in self.turns(EO)], ["3 say where it is"])  # and not that it's to be built
+        self.assertIn("of the 2 under it, 1 backlog, 1 in “Done”", "\n".join(turns.report(turns.Board(self.tool), PO, TODAY)))
+        out = self.act(EO).create("release", "v0.1.0", ready_release("9"))
+        self.tool.items[out.id].stage, self.tool.items[out.id].where = None, "Done"
+        self.assertIn(f"{out.id} say where it is", str(self.turns(EO)))
+        self.assertNotIn("send it for approval", str(self.turns(EO)))
+
+    def test_an_answer_on_the_rd_names_the_item_in_any_way(self):
+        for said, id, names in (("On #3: an hour.", "SHOP-3", True), ("shop-3: an hour", "SHOP-3", True), ("Ticket 3 can wait.", "SHOP-3", True), ("3", "SHOP-3", True),
+                                ("An hour, 3 at most.", "SHOP-3", False), ("PR #3 has it.", "SHOP-3", False), ("SHOP-33: no", "SHOP-3", False), ("On #3: an hour.", "3", True)):
+            self.assertEqual(turns.mentions(said, id), names, said)
+
     def test_the_order_and_what_was_filed_by_hand(self):
         self.act(PO).create("ui", "Bigger button", test_tickets.ready_ui())
         self.tool.create("bug", "Filed in the app", "it broke", None)  # with no stage, and none of the headings
@@ -302,6 +376,22 @@ class Rules(unittest.TestCase):
         self.waits(po=["1 test it, and answer", "2 test it"])
         self.assertEqual(self.turns(PO)[1], "2 test it")
 
+    def test_a_question_on_what_nobody_has_begun(self):
+        """It's asked now, and the item's own turn may be weeks away."""
+        first, last = (self.act(PO).create(kind, title, text, stage=stage) for kind, title, text, stage in (
+            ("bug", "Broken", ready_bug(), "todo"), ("ui", "Darker", test_tickets.ready_ui(), "backlog")))
+        self.act(PO).note(last.id, "It's for the summer.", to="engineering_owner")  # asks nothing
+        self.waits(eo=["1 fix it", "2 make the change"])
+        self.assertEqual(self.turns(EO)[1], "2 make the change")
+        self.act(PO).note(last.id, "Is it much work?", to="engineering_owner")
+        self.waits(eo=["2 make the change; and answer the Product owner: “Is it much work?”", "1 fix it"])
+        self.act(EO).note(last.id, "An hour.")
+        self.waits(eo=["1 fix it", "2 make the change"])
+        self.act(EO).start(first.id, "The route.")
+        self.act(PO).note(first.id, "Is it nearly done?", to="engineering_owner")
+        self.waits(eo=["1 go on building it", "2 make the change"])
+        self.assertEqual(self.turns(EO)[0], "1 go on building it")  # it's open already, with what's said on it
+
     def test_sent_back_work_waits_for_its_tad_too(self):
         rd = self.rd()
         tad = self.tad(rd)
@@ -315,6 +405,21 @@ class Rules(unittest.TestCase):
         self.act(EO).note(tad.id, "Still holds.")
         self.approve(tad)
         self.waits(eo=["3 put right what the test found"])
+
+    def test_the_day_is_the_one_here(self):
+        """An app's times are in UTC: what was moved a minute ago isn't a day old, however late it is here."""
+        saved = os.environ.get("TZ")
+        try:
+            for zone, at, day in (("Asia/Karachi", "2026-12-28T22:51:00.123456Z", "2026-12-29"), ("Asia/Karachi", "2026-12-29T10:00:00Z", "2026-12-29"),
+                                  ("America/New_York", "2026-12-29T02:00:00Z", "2026-12-28"), ("UTC", "2026-12-28T22:51:00Z", "2026-12-28"),
+                                  ("America/New_York", "2026-12-29", "2026-12-29")):
+                os.environ["TZ"] = zone
+                time.tzset()
+                self.assertEqual((tickets.day_here(at), turns.waited(at, day)), (day, " (since today)"), zone)
+        finally:
+            os.environ.pop("TZ") if saved is None else os.environ.update(TZ=saved)
+            time.tzset()
+        self.assertEqual(turns.waited("", "2026-12-29"), "")
 
     def test_what_it_prints(self):
         rd = self.rd()

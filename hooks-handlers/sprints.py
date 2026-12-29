@@ -186,7 +186,7 @@ def close(t, sprint, text="", after=None):
     said += [f"- {every[i]}: {every[i].stage}, so not counted" if i in every else f"- {i}: it isn't in the app any more" for i in ids
              if i not in every or every[i].stage in DROPPED]
     head = t.says(f"closed {t.today}" + (f": {text.strip()}" if text.strip() else ""))
-    t.tool.note(sprint.id, f"{head}\n\n" + "\n".join(said) + "\n\n<!-- relay:closed finished={} left={} -->".format(
+    t.comment(sprint.id, f"{head}\n\n" + "\n".join(said), "<!-- relay:closed finished={} left={} -->".format(
         *(",".join(i.id for i in some) for some in (done, left))))
     span = dates(sprint.body)
     return said + look_back(t, sprint, every, said[0], span and str(span[0]) <= t.today)
@@ -228,7 +228,7 @@ def look_back(t, sprint, every, how, ran):
         for need in promised("meeting", body) if old in missed else [LOOK]:
             body = tickets.ticked(body, need, f"goes on in {own.title}")
         if old in missed:
-            t.tool.note(old.id, t.says(f"nobody wrote it down, and what it left goes on in {own}"))
+            t.comment(old.id, t.says(f"nobody wrote it down, and what it left goes on in {own}"))
         t.tool.update(old.id, body=body, stage="expected" if old in looks and old.stage == "expected" else "open" if promised("meeting", body) else
                       "closed")
     return [said + (f", and takes over from {' and '.join(i.title for i in missed + looks)}" if missed or looks else "")]

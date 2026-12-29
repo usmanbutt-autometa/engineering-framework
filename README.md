@@ -2,7 +2,7 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't install it in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), each person's `role` in it, its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `sprint`, `implement`, `fix`, `test`, `report`, `release`, `status`, `meeting` and `learnings` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues so far. `weekly-report` still works the way relay does, with Notion or Plane.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), each person's `role` in it, its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `sprint`, `implement`, `fix`, `test`, `report`, `release`, `status`, `meeting` and `learnings` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues or Plane so far. `weekly-report` still works the way relay does, with Notion.
 
 ## relay
 
@@ -41,7 +41,8 @@ Both images are generated: after changing relay's flow, run `python3 docs/workfl
 
 ## Before you start
 
-- **The app that keeps the tickets,** signed in as yourself: for GitHub Issues, `gh` (`gh auth status`), which opens the PRs too. `weekly-report` still needs the Notion MCP connected (`/mcp`).
+- **`gh`,** signed in as yourself (`gh auth status`): it opens the PRs, wherever the tickets are.
+- **The app that keeps the tickets,** signed in as yourself. GitHub Issues goes by `gh`. For Plane, relay asks for a key of your own the first time, in a window on your screen: Claude never sees it, and your computer keeps it (`reference/tickets.md`, "Signing in"). `weekly-report` still needs the Notion MCP connected (`/mcp`).
 - **`git`** 2.28 or newer (`/relay:context create` runs `git init -b main`) and **`python3`** 3.9 or newer (standard library only) for the hooks.
 - **Searching code:** Claude Code's own `rg` and `grep` are enough. A search that would print a real `.env` asks first, and from a context repo's root `grep` sees no code unless you name the folder (`rg` does).
 - **Optional:** `uv` and `npm` for the dependency checks; the Supabase CLI for a local database copy.
@@ -304,7 +305,7 @@ It names tickets and links to each repo's own `claude-context/` rather than copy
 
 Some projects aren't run through relay's whole process: a client's PM and senior dev keep the tickets and merge the PRs, and you build what's assigned. The config says so (`reference/config.md`), and relay fits the team's way rather than its own:
 - **Tickets in Plane, read-only unless you allow creates** (`tracker.kind: plane`; `role: developer`). relay reads your work items through Plane's MCP server and never changes one (unless `tracker.writes` says otherwise): the secret hook refuses every Plane call that isn't a known read, so a status, an assignee, a label or a comment is the PM's, not Claude's. The PM's skills (tickets, sprint, TAD, weekly report, feedback) and releases stop with a line saying so.
-- **Creating in Plane, with your yes** (`tracker.writes: create`). relay asks before each new work item, page or link, and refuses any change to an existing one. `/relay:tad` and `/relay:tickets` wait for Plane's connector.
+- **Creating in Plane, with your yes** (`tracker.writes: create`). relay asks before each new work item, page or link, and refuses any change to an existing one. `/relay:tad` and `/relay:tickets` don't reach a client's Plane: ask for one, and it's written by hand with your yes.
 - **The handoff note.** Each ticket, or each batch, ends with a short note for you to send the PM yourself (on Slack, say): the PR, the preview (once relay has seen it load), what changed, how it was checked, what wasn't, and the open questions. relay copies it to your clipboard and sends nothing (`reference/tracker.md`).
 - **The repo's own conventions.** Its branch and commit types and subject length go in the config, so the guard enforces those rather than the Git Conventions Guide's, and a conventions file measured from its history says how its PRs are written (`reference/conventions.md`).
 - **A day's work in one PR** (`pr_cadence: batch`): tickets go one at a time into a batch's lane, each committed and verified before the next, and one PR closes them all when you ask, usually at the end of the day (`reference/merge-steps.md`, "Batches").
@@ -418,11 +419,13 @@ reference/                   shared knowledge the skills read, split by topic so
   guard.md                   how the hooks apply the rules; no skill needs to load it
   notion.md                  how to read and write the Delivery databases
   tickets.md                 the ticket actions: RDs, TADs and tickets in any app, roles, approval, adding an app
-  tracker.md                 a project whose tickets aren't in Notion (Plane), the developer role, the handoff note
+  tracker.md                 a client's tickets in Plane, the developer role, the handoff note
   screens.md                 comparing pages with their designs: sizes, languages, references, reading the results
   config.md                  .claude/relay.json, the project's settings: each field, with an example
   context-repo.md            the context repo of a product with several code repos: layout, making one, formats
-connectors/tickets/<app>.py  what the ticket actions need from each app; github.py is the first
+connectors/tickets/<app>.py  what the ticket actions need from each app: github.py, plane.py
+connectors/signin.py         a person's own key for an app: the window that asks for it, and where the computer keeps it
+connectors/richtext.py       relay's texts as the HTML some apps keep, and back
 templates/rd.md, tad.md, ticket.md, bug.md, ui.md, chore.md, spike.md, release.md, sprint.md, meeting.md  what each says; their headings are what one needs before it's handed on
 templates/repo/              what setting up adds to a code repo: settings, notes, PR template
 templates/context-repo/      starting files for a new context repo
@@ -453,6 +456,9 @@ tests/test_messages.py       the roster and the message check
 tests/test_stop.py           the turn-end note
 tests/test_sound.py          the sounds and banners when a session needs you, is done or stops on an error
 tests/test_tickets.py        the ticket actions and their connectors, and that no skill names an app
+tests/test_plane.py          the same on Plane, against a stand-in for its API (fake_plane.py): calls, limits, time zones, whose word counts
+tests/test_richtext.py       a text is the same after an app and its editor have had it (editor_sample.*: what a real one saved)
+tests/test_signin.py         a person's key: asked for in a window, kept by the computer, shown to nobody
 tests/test_turns.py          whose turn it is, at every step from an idea to a release
 tests/test_sprints.py        what can be planned, what a sprint held and how far it got, and what still has to come
 tests/test_meetings.py       a meeting's record, what somebody promised in it, the search, and what a sprint leaves to look back on

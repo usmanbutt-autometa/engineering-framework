@@ -20,6 +20,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 |---|---|
 | `role [<roles>\|none] [--here]` | Whom the user acts for in this project ("Who's acting"), with the menu that asks them. With roles, keeps what they picked or said, for good or `--here` for this session alone, and says what waits for it. |
 | `menu` | The questions a project is set up with, as menus, and what each answer means for its settings (`/relay:init`). |
+| `sign-in` | Where everybody needs a key of their own, asks for it in a window on their screen, and keeps it on their computer ("Signing in"). |
 | `setup` | Gets the app ready for the kinds and stages below. Once per project; running it again changes nothing. |
 | `create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]` | Makes one item, with the text its template asks for (`templates/`). Refused when the same title is already open there. |
 | `show <id> [--notes]` | One item: stage, parent, what's under it, its approval and the version to approve, what it still needs, the requirements no ticket covers, its text, and with `--notes` its comments. |
@@ -38,6 +39,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `approve <id> --version <v>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
 
 `<f>` is a file, or `-` to read standard input. The user has read the text before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again. If there's no connector for the project's app, the skills that use these actions don't work there yet: stop.
+
+## Signing in
+
+Every item and comment is written in the name of whoever sits here, so an approval is really theirs. Each person signs in once for each app, on their own computer. Some apps have a sign-in of their own, and for others the ticket actions need a key: then they say so, and `tickets.py sign-in` asks for it. Give that command ten minutes, and tell the user first that a window is coming: it has a button that opens the page where the app makes a key.
+
+🔒 The key never goes through the conversation. Don't ask for it, don't take one that's offered here (tell them to delete it in the app and make another), and don't look for it on the computer. In a session nobody sits at, it's in the variable the message names, set by whoever starts it.
+
+An app may take only so many calls a minute. The actions wait for it, and when that isn't enough they say so and keep what they've read: run the same again a minute later.
 
 ## Kinds and stages
 
@@ -105,7 +114,7 @@ An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_rev
 - **A ticket:** a first line `**Covers:** R1, R2` that names requirements the RD has. `show <rd>` lists the ones no ticket covers.
 - **A ticket or a chore:** its size, `**Size:** small`, `medium` or `large`.
 - **A spike** needs only its question to be made.
-- **A sprint:** when it runs, `**Dates:** 2027-01-04 to 2027-01-15`, its goal, and in "What's in it" a line for each thing, `- 14: …`.
+- **A sprint:** when it runs, `**Dates:** 2027-01-04 to 2027-01-15`, its goal, and in "What's in it" a line for each thing, `- 14: …`. The number alone will do, also where the app's numbers start with a name (`SHOP-14`); in a release too.
 - **A meeting:** the day it was, `**Date:** 2027-01-04`, and who for each thing to do, `- [ ] Product owner: …`. One that's still `expected` may lack anything.
 - **A release:** the full ID of the commit that ships, and in "What's in it" a line for each thing, `- 14: …`, all of them passed (`ready_for_release`).
 
@@ -144,14 +153,14 @@ What was decided stays with the tickets, whatever the meeting was about (meeting
 
 ## Approval
 
-A TAD is approved by the principal engineer, and tickets can't be made under its RD before that. The approval is kept as a comment with the role, the date and a fingerprint of the exact texts, the TAD's and its RD's. So:
+A TAD is approved by the principal engineer, and tickets can't be made under its RD before that. The approval is kept as a comment with the role, the date and a fingerprint of the exact texts, the TAD's and its RD's. (Where an app can't hide that, it's the line of code under the comment: it belongs there.) So:
 
 - It's for the version that was read: `approve` takes the one `show` gave, and is refused when either text has changed since.
 - When either text changes afterwards, through `revise` or by hand in the app, the approval no longer counts. `show` says which changed, no new tickets can be made, and the TAD needs approving again. Tickets that exist stay.
 - Only comments by people who can write to the project count. Anyone else's is only text.
 - `approve` only on the user's own yes, in this conversation, to the text as `show` gives it.
 
-This stops mistakes and shortcuts. It isn't proof against somebody on the team who writes the comment by hand to look like an approval.
+Only `approve` and `send-back` write one. Any other text that has such a line is refused, and an approval that somebody quotes in a comment counts for nothing. This stops mistakes and shortcuts. It isn't proof against somebody on the team who writes the comment by hand to look like an approval.
 
 ## Whose turn it is
 
@@ -165,6 +174,7 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 
 - **A TAD whose RD has changed goes to the engineering owner first,** then to the approver. A new requirement it doesn't cover shows; when it still holds as it is, a note on the TAD that says so passes it on.
 - **A question** is a note `--to` a role. It waits until that role writes something on the same item, or on its RD naming the item. One that only says what was `revised` asks nothing, and one that says something has come (`got`) answers nothing.
+- **What somebody only moved,** by hand in the app, stands where they put it, and nothing was decided by that. One at `in_progress` has no plan until `start`, so no code either. One at `ready_for_release` waits for the product owner to say what they tried (a `note` will do), and a release that holds it says so. One in a column that's none of its kind's stages waits to be moved to one.
 - **A comment written by hand** in the app, by somebody on the team, waits for whoever asked something there, and otherwise for the one whose item it is. A stranger's comment waits for nobody.
 - **What can't start yet** is listed apart, with what it waits for: a TAD whose RD has an open spike, and a ticket whose TAD isn't approved, whose RD is on hold, or whose "Depends on" names one that isn't merged, or something from outside the team that hasn't come.
 
@@ -177,7 +187,7 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 
 ## Adding an app
 
-One file, `connectors/tickets/<kind>.py`. What it says of itself puts it in the menu a project is set up with: `NAME`, `ABOUT` (a line in plain words) and `NEEDS` (each setting it takes in `tracker`, and what that is). An app for the team's chat goes the same way, in `connectors/chat/`, and its menu shows once there's one. And it has `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. Items and notes are `tickets.Item` and `tickets.Note`, each with the account that wrote it (`author`), an item also with the account of whoever takes it (`person`), and a failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take.
+One file, `connectors/tickets/<kind>.py`. What it says of itself puts it in the menu a project is set up with: `NAME`, `ABOUT` (a line in plain words) and `NEEDS` (each setting it takes in `tracker`, and what that is). An app for the team's chat goes the same way, in `connectors/chat/`, and its menu shows once there's one. And it has `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. `kept_in` among the settings is a folder on this machine where it may keep what it has read, None when there's none. Where a person needs a key of their own, `sign_in(settings)` asks for it, tries it and keeps it, with `connectors/signin.py`; for an app that keeps its texts as HTML, `connectors/richtext.py` turns relay's into that and back. Items and notes are `tickets.Item` and `tickets.Note`, each with the account that wrote it (`author`), an item also with the account of whoever takes it (`person`), and a failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take. It has half a minute for all it asks, so with a short one a connector that needs several calls gives up in time (`Unreachable`): a guard that's still reading is stopped, and then nobody was asked.
 
 | Operation | What it does |
 |---|---|
@@ -186,14 +196,22 @@ One file, `connectors/tickets/<kind>.py`. What it says of itself puts it in the 
 | `children(id)` | the items under it |
 | `find(kind=None)` | every item, or one kind's, finished ones too |
 | `open_items()` | every item that isn't finished, each with its `notes`, in as few calls as the app allows: `waiting` reads all of them at once |
-| `changed(since)` | every item changed or commented on since a day (`2027-01-04`), finished ones too, each with its `notes`; more than that is fine |
+| `changed(since)` | every item changed or commented on since a day (`2027-01-04`), finished ones too, each with its `notes`; more than that is fine. A finished one whose comments would take too long to read has None, and whoever asked is told how many |
 | `create(kind, title, body, stage, parent=None)` | makes one and returns it |
 | `update(id, body=None, stage=None, open=None, title=None)` | changes only what's given, all of it at once or none; a stage in `DONE` closes the item, any other opens it, and `open` alone closes or opens it at the stage it has |
 | `note(id, text)` | adds a comment |
+| `as_kept(id, text)` | only for an app that writes a text its own way: a new text of an item as it would come back |
 | `people()` | who can be given work: `[(account, name)]` |
 | `assign(id, person)` | puts one account's name on an item in place of any there; `None` takes it off |
 | `notes(id)` | the comments, oldest first, each `trusted` only if its writer can write to the project, and `at` its full time (`2027-01-04T10:00:00Z`), which decides who spoke last |
 
-What's read must include what was written a moment ago: a list that catches up some seconds later lets a retry make the same item twice, or a ticket through just after its TAD was sent back. Try both on the real app.
+What to try on the real app, since each has gone wrong in one:
 
-Then add the kind to `TRACKERS` in `relay_config.py`, with any setting it needs, and what an item's id looks like there to `ITEM_IDS`, and try it on a real project. The tests check that it has every operation; the rules above are in `tickets.py`, so the connector repeats none of them.
+- **What's read must include what was written a moment ago.** A list that catches up some seconds later lets a retry make the same item twice, or a ticket through just after its TAD was sent back.
+- **A text must come back as it went in,** also after somebody has opened it in the app and saved it: an approval is for exactly one text. That goes for every template.
+- **Every stage needs its own place there,** for each kind, and `open` must be right for one that somebody moved by hand. `where` names the place when it's none of its kind's stages.
+- **What an app shows and relay doesn't know,** a file or a mention, must still be in a text that relay writes again.
+- **Who wrote a comment, and what they may do in the project,** decides whose word counts.
+- **How many calls it allows.** A day's work has some hundreds.
+
+A session nobody sits at has its key in `RELAY_<APP>_KEY`. Then, in `relay_config.py`, add the kind to `TRACKERS`, its name, what `validate` checks of its settings, whether its items' numbers start with one of them (`ITEM_IDS`), and, for the guard, what its API's addresses look like (`ITEM_CALLS`) and that variable (`KEY_VARS`), which Claude doesn't read; and its own tools to `secret_guard.py`, when it has any. The tests check that a connector has every operation; the rules above are in `tickets.py`, so it repeats none of them.

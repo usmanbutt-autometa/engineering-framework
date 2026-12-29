@@ -46,6 +46,8 @@ Sum up in a few lines: what they tried and what they saw, what wasn't tried, and
 - **Pass:** `move <id> ready_for_release --text "Passed on <version>, <where>. Tried: <what>. Not tried: <what, or nothing>."`
 - **Send back:** `move <id> todo --to engineering_owner --text "<each thing that isn't right: the step, what they saw, what they should have seen>"`. When they now want something other than what it asked for, say so to them, and once they've said what it should be, change its text too with `revise` (an RD's ticket is engineering's to change: the note is enough, or `/relay:rd` when the requirement itself changes).
 
+It's at `ready_for_release` already, because somebody only moved it there by hand: a pass is `note <id> --text "Tried: <what, where>. Not tried: <what, or nothing>."`, and it's sent back the same way.
+
 If they pass it with something important not tried, say so once, plainly, and do as they say. An answer they gave to engineering's question goes in its own note, `--to engineering_owner`; when it changes what was asked for, it's a change to the RD (`/relay:rd`).
 
 Finish with what's still waiting for them. When every ticket, bug and UI change under an RD has passed (`list --parent <rd>`), say that the RD is ready to be released.
