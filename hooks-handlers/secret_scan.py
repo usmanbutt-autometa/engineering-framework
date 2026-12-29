@@ -40,11 +40,12 @@ PATTERNS = (
     ("a Cartesia API key", re.compile(r"\bsk_car_[0-9A-Za-z_\-]{20,}")),
     ("a Twilio API key SID", re.compile(r"\bSK[0-9a-f]{32}\b")),
     ("a Plane API key", re.compile(r"\bplane_api_[0-9a-f]{32}\b")),
+    ("a Notion token", re.compile(r"\b(?:ntn_[0-9A-Za-z]{40,}|secret_[0-9A-Za-z]{43})\b")),
 )
 # A quick pass first: text without any of these can't hold a secret this module recognises.
 MAYBE = re.compile(
     r"AIza|sk-|gh[pousr]_|github_pat_|AKIA|ASIA|_live_|_test_|vcp_|cfut_|re_|xox[abprs]-|hooks\.slack\.com|SG\.|"
-    r"sb_secret_|sbp_|npm_|plane_api_|"
+    r"sb_secret_|sbp_|npm_|plane_api_|ntn_|secret_[0-9A-Za-z]{43}|"
     r"_authToken|GOCSPX-|whsec_|pypi-|hf_|glpat-|sk_|\bSK[0-9a-f]{32}|PRIVATE KEY|eyJ|://"
 )
 JWT_RE = re.compile(r"\beyJ[0-9A-Za-z_\-]{8,}\.(eyJ[0-9A-Za-z_\-]{8,})\.[0-9A-Za-z_\-]{8,}")

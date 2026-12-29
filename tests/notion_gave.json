@@ -1,0 +1,177 @@
+[
+ {
+  "name": "template rd",
+  "text": "## The problem\n\n<Who has it, what happens to them today, and how we know. What the product does or can't do now, where that matters.>\n\n## What we want\n\n<What those people will be able to do, in a sentence or two. Not how it's built.>\n\n## What it must do\n\n### R1. <What someone can do, or what happens>\n\n<A sentence or two, when the heading isn't enough.>\n\n- Given <how things stand>, when <what someone does>, then <what they see or get>.\n\n## What it won't do\n\n- <Something a reader might expect, left out on purpose, and why.>\n\n## How we'll know it worked\n\n<One or two things to look at after the release, and what a good result is.>\n\n## Open questions\n\n- [ ] Product owner: <A question. Until it's answered: what we'd do.>\n- [ ] Engineering owner: <A question only engineering can answer.>\n",
+  "gave": "## The problem\n\n\\<Who has it, what happens to them today, and how we know. What the product does or can't do now, where that matters.>\n\n## What we want\n\n\\<What those people will be able to do, in a sentence or two. Not how it's built.>\n\n## What it must do\n\n### R1. \\<What someone can do, or what happens>\n\n\\<A sentence or two, when the heading isn't enough.>\n\n- Given \\<how things stand>, when \\<what someone does>, then \\<what they see or get>.\n\n## What it won't do\n\n- \\<Something a reader might expect, left out on purpose, and why.>\n\n## How we'll know it worked\n\n\\<One or two things to look at after the release, and what a good result is.>\n\n## Open questions\n\n- [ ] Product owner: \\<A question. Until it's answered: what we'd do.>\n- [ ] Engineering owner: \\<A question only engineering can answer.>"
+ },
+ {
+  "name": "template tad",
+  "text": "## In short\n\n<The approach in a few sentences, and whether anything makes it hard or risky. The approver starts here.>\n\n## How each requirement is met\n\n- **R1:** <What makes it true: which part of the product changes, and how. One line for each requirement of the RD.>\n\n## What changes\n\n<The parts that change and the ones that stay: data, screens, services, settings by name. Name what's reused. As deep as this work needs.>\n\n## What could go wrong\n\n<Security and private data, existing data, failures, and how to undo the release.>\n\n## Tickets\n\n1. <What it does. Covers R1. Depends on nothing. Small.>\n\n## Decisions\n\n- <A choice, why, and what was turned down. What was assumed for Product goes here too, marked as that.>\n\n## Open questions\n\n- [ ] <A question that has to be answered before this can be approved.>\n",
+  "gave": "## In short\n\n\\<The approach in a few sentences, and whether anything makes it hard or risky. The approver starts here.>\n\n## How each requirement is met\n\n- <b>R1:</b> \\<What makes it true: which part of the product changes, and how. One line for each requirement of the RD.>\n\n## What changes\n\n\\<The parts that change and the ones that stay: data, screens, services, settings by name. Name what's reused. As deep as this work needs.>\n\n## What could go wrong\n\n\\<Security and private data, existing data, failures, and how to undo the release.>\n\n## Tickets\n\n1. \\<What it does. Covers R1. Depends on nothing. Small.>\n\n## Decisions\n\n- \\<A choice, why, and what was turned down. What was assumed for Product goes here too, marked as that.>\n\n## Open questions\n\n- [ ] \\<A question that has to be answered before this can be approved.>"
+ },
+ {
+  "name": "template ticket",
+  "text": "**Covers:** <R1, R2>\n**Size:** <small, medium or large>\n\n## What and why\n\n<What this ticket delivers and who it's for, so that someone who has read nothing else can start.>\n\n## Done when\n\n- Given <how things stand>, when <what happens>, then <the result>.\n\n## How\n\n<Where the change goes, what to reuse, the shape of the data, and what not to touch.>\n\n## Tests\n\n<The tests to write, and what to try by hand.>\n\n## Depends on\n\n<The tickets that have to be done first, what has to come from outside the team first, as `- [ ] a test key from the client`, or \"Nothing\".>\n",
+  "gave": "<b>Covers:</b> \\<R1, R2><br /><b>Size:</b> \\<small, medium or large>\n\n## What and why\n\n\\<What this ticket delivers and who it's for, so that someone who has read nothing else can start.>\n\n## Done when\n\n- Given \\<how things stand>, when \\<what happens>, then \\<the result>.\n\n## How\n\n\\<Where the change goes, what to reuse, the shape of the data, and what not to touch.>\n\n## Tests\n\n\\<The tests to write, and what to try by hand.>\n\n## Depends on\n\n\\<The tickets that have to be done first, what has to come from outside the team first, as <code>- [ ] a test key from the client</code>, or \"Nothing\".>"
+ },
+ {
+  "name": "template bug",
+  "text": "## What happens\n\n<What the person sees, in their words, with the exact text of any message.>\n\n## What should happen\n\n<What they should see instead, and where that was promised: an RD, a ticket, or plain sense.>\n\n## Steps\n\n1. <Each step, from opening the product to seeing it go wrong.>\n\n## Where and how often\n\n<The place it was seen (staging, production, a computer), its version if known, the phone or browser, and whether it happens every time.>\n\n## How much it matters\n\n<Who it stops, from doing what, and whether there's a way round.>\n",
+  "gave": "## What happens\n\n\\<What the person sees, in their words, with the exact text of any message.>\n\n## What should happen\n\n\\<What they should see instead, and where that was promised: an RD, a ticket, or plain sense.>\n\n## Steps\n\n1. \\<Each step, from opening the product to seeing it go wrong.>\n\n## Where and how often\n\n\\<The place it was seen (staging, production, a computer), its version if known, the phone or browser, and whether it happens every time.>\n\n## How much it matters\n\n\\<Who it stops, from doing what, and whether there's a way round.>"
+ },
+ {
+  "name": "template ui",
+  "text": "## Where\n\n<The page or step, and the screen sizes it's about.>\n\n## Now\n\n<How it looks today.>\n\n## Wanted\n\n<How it should look instead. A design or a page that already does it, if there is one.>\n\n## Why\n\n<What's hard or wrong about it now, and for whom.>\n\n## Done when\n\n- Given <a page, at a size>, when <someone does something>, then <what they see>.\n",
+  "gave": "## Where\n\n\\<The page or step, and the screen sizes it's about.>\n\n## Now\n\n\\<How it looks today.>\n\n## Wanted\n\n\\<How it should look instead. A design or a page that already does it, if there is one.>\n\n## Why\n\n\\<What's hard or wrong about it now, and for whom.>\n\n## Done when\n\n- Given \\<a page, at a size>, when \\<someone does something>, then \\<what they see>."
+ },
+ {
+  "name": "template chore",
+  "text": "**Size:** <small, medium or large>\n\n## What and why\n\n<What gets upgraded, cleaned up or moved, and what happens when it isn't. What people see stays as it is.>\n\n## Done when\n\n- <What can be checked afterwards: a command and what it prints, a version, a file that's gone.>\n\n## How\n\n<Where the change goes, in what order, and what not to touch.>\n\n## Depends on\n\n<The tickets that have to be done first, what has to come from outside the team first, as `- [ ] admin access from the host`, or \"Nothing\".>\n",
+  "gave": "<b>Size:</b> \\<small, medium or large>\n\n## What and why\n\n\\<What gets upgraded, cleaned up or moved, and what happens when it isn't. What people see stays as it is.>\n\n## Done when\n\n- \\<What can be checked afterwards: a command and what it prints, a version, a file that's gone.>\n\n## How\n\n\\<Where the change goes, in what order, and what not to touch.>\n\n## Depends on\n\n\\<The tickets that have to be done first, what has to come from outside the team first, as <code>- [ ] admin access from the host</code>, or \"Nothing\".>"
+ },
+ {
+  "name": "template spike",
+  "text": "## Question\n\n<One question, so that an answer settles it.>\n\n## What waits for it\n\n<The choice it decides, for whom, and what happens while it's open.>\n\n## What was found\n\n<Each check: what was run, when, and what came out. One that was only read about says so.>\n\n## Answer\n\n<What to do and why, what it costs, and what it rules out.>\n\n## Still open\n\n<What nobody could check, and who decides whether to go ahead without it. \"Nothing\" when that's so.>\n",
+  "gave": "## Question\n\n\\<One question, so that an answer settles it.>\n\n## What waits for it\n\n\\<The choice it decides, for whom, and what happens while it's open.>\n\n## What was found\n\n\\<Each check: what was run, when, and what came out. One that was only read about says so.>\n\n## Answer\n\n\\<What to do and why, what it costs, and what it rules out.>\n\n## Still open\n\n\\<What nobody could check, and who decides whether to go ahead without it. \"Nothing\" when that's so.>"
+ },
+ {
+  "name": "template release",
+  "text": "**Commit:** <the full ID of the commit that ships>\n\n## What's in it\n\n- <number>: <what people can do now, or what's fixed>\n\n## What people will notice\n\n<In plain words, for the product owner and whoever tells the people who use it.>\n\n## Not tried\n\n<What nobody tested, from the records of the tests. \"Nothing\" when that's so.>\n\n## How to undo it\n\n<The release to go back to and how, whether this one changes the database, and what happens to data saved since.>\n",
+  "gave": "<b>Commit:</b> \\<the full ID of the commit that ships>\n\n## What's in it\n\n- \\<number>: \\<what people can do now, or what's fixed>\n\n## What people will notice\n\n\\<In plain words, for the product owner and whoever tells the people who use it.>\n\n## Not tried\n\n\\<What nobody tested, from the records of the tests. \"Nothing\" when that's so.>\n\n## How to undo it\n\n\\<The release to go back to and how, whether this one changes the database, and what happens to data saved since.>"
+ },
+ {
+  "name": "template sprint",
+  "text": "**Dates:** <first day> to <last day>\n\n## Goal\n\n<What should be true when it ends, in a sentence or two.>\n\n## What's in it\n\n- <number>: <What people can do then, or what's fixed.> <Its size, and who takes it when that was said.>\n\n## What was left out\n\n- <What could have been in it, and why it isn't, or what it waits for. \"Nothing\" when that's so.>\n\n## Decided in the meeting\n\n- <What else was decided. \"Nothing\" when that's so.>\n- [ ] <Who took something on, a role or a name>: <what>, by <a day, as 2027-01-08>\n",
+  "gave": "<b>Dates:</b> \\<first day> to \\<last day>\n\n## Goal\n\n\\<What should be true when it ends, in a sentence or two.>\n\n## What's in it\n\n- \\<number>: \\<What people can do then, or what's fixed.> \\<Its size, and who takes it when that was said.>\n\n## What was left out\n\n- \\<What could have been in it, and why it isn't, or what it waits for. \"Nothing\" when that's so.>\n\n## Decided in the meeting\n\n- \\<What else was decided. \"Nothing\" when that's so.>\n\n- [ ] \\<Who took something on, a role or a name>: \\<what>, by \\<a day, as 2027-01-08>"
+ },
+ {
+  "name": "template meeting",
+  "text": "**Date:** <the day it was, as 2027-01-04>\n\n## What it was about\n\n<What kind of meeting it was, and what for, in a sentence or two.>\n\n## Decided\n\n- <What, who decided it, and why when that will be asked for later. The item it's about, by its number. \"Nothing\" when that's so.>\n\n## To do\n\n- [ ] <Who, a role or a name>: <what>, by <a day, as 2027-01-08>\n\n## Came up\n\n- <What was new, and what became of it: the number it was written up as, or \"only an idea\". \"Nothing\" when that's so.>\n",
+  "gave": "<b>Date:</b> \\<the day it was, as 2027-01-04>\n\n## What it was about\n\n\\<What kind of meeting it was, and what for, in a sentence or two.>\n\n## Decided\n\n- \\<What, who decided it, and why when that will be asked for later. The item it's about, by its number. \"Nothing\" when that's so.>\n\n## To do\n\n- [ ] \\<Who, a role or a name>: \\<what>, by \\<a day, as 2027-01-08>\n\n## Came up\n\n- \\<What was new, and what became of it: the number it was written up as, or \"only an idea\". \"Nothing\" when that's so.>"
+ },
+ {
+  "name": "the editor sample",
+  "text": "**Covers:** R1, R2\n**Size:** small\n\nA paragraph with `code <b>`, _slanted_, **strong and _both_**, ~~gone~~, 2 * 3 * 4, snake_case_name, 5 < 6 & \"quotes\", C:\\new and\na second line.\n\n## What it must do\n\n### R1. Ask for a link\n\n- Given an account, when they [ask](https://example.test/a?b=1&c=2), then https://example.test/x_y_z works\n- Second\n  - nested\n    1. deeper\n    2. still\n- Third\n\n  with a paragraph of its own\n\n3. three\n4. four\n\n- [ ] Product owner: ask for the logo, by 2027-01-08\n- [x] done, with **words**\n  - under it\n\n```js\nconst a = \"<x>\";\n\n  if (a) { b(); }\n```\n\n| What | Who |\n|---|---|\n| Plan **approved** | Sam \\| me |\n| `a` |  |\n\n> quoted\n>\n> - in a list\n\n\\- not a list, \\*not slanted\\* and \\`not code\\`\n\n---\n_Product owner, with relay_\n",
+  "gave": "<b>Covers:</b> R1, R2<br /><b>Size:</b> small\n\nA paragraph with <code>code <b></code>, <i>slanted</i>, <b>strong and </b><i><b>both</b></i>, <s>gone</s>, 2 \\* 3 \\* 4, snake\\_case\\_name, 5 \\< 6 & \"quotes\", C:\\\\new and<br />a second line.\n\n## What it must do\n\n### R1. Ask for a link\n\n- Given an account, when they [ask](https://example.test/a?b=1&c=2), then [https://example.test/x\\_y\\_z](https://example.test/x_y_z) works\n- Second\n  - nested\n    1. deeper\n    2. still\n- Third\n  <p>\n  with a paragraph of its own\n  </p>\n\n3. three\n4. four\n\n- [ ] Product owner: ask for the logo, by 2027-01-08\n- [x] done, with <b>words</b>\n  - under it\n\n```javascript\nconst a = \"<x>\";\n\n  if (a) { b(); }\n```\n\n| What | Who |\n| --- | --- |\n| Plan <b>approved</b> | Sam \\| me |\n| <code>a</code> |  |\n\n<quote>\nquoted\n\n- in a list\n</quote>\n\n\\- not a list, \\*not slanted\\* and \\`not code\\`\n\n---\n\n<i>Product owner, with relay</i>"
+ },
+ {
+  "name": "plain words",
+  "text": "It costs $5 and $10.\n\nSet ${KEY} and $PATH\n\n$x^2$ is it\n\nA :smile: here\n\nAt 10:30:45 or :x:\n\n2 * 3 * 4 and 2*3*4\n\n\\*as it is\\*\n\n\\*\\*two\\*\\*\n\nsnake\\_case and \\_x\\_\n\n\\~\\~gone\\~\\~ but \\~5 \\~x\\~\n\nPress <b> or <enter>\n\n&lt;b&gt; &amp; & more\n\nC:\\new \\n\n\na [b](c) and [d]\n\n\\[ask\\](<https://example.test/a>) typed\n\n\\`not code\\`\n\n1\\. One\n\n2\\) two\n\n\\# no\n\n\\## no\n\n\\+ plus\n\n\\- minus\n\n\\* star\n\n\\> said\n\n\\| a | b |\n\n--- three\n\n\\---\n\n\\- [ ] box\n\nx^2^ H~2~O\n\n<!-- a comment -->\n\nDone! [^1] note\n\n!no\n\n![x](y)\n\na_b\n\n= equals\n\n===\n\n\\``` fence\n\n@today @nina\n\n#14 and #tag\n\nhttp://example.test/a_b\n\nwww.example.test\n\nme@example.test\n\na\\\\|b | c\n\n(c) (tm) -- ---\n\n\"quotes\" 'single' …\n\ntab here\n\ntwo spaces\n\nend with backslash \\\n\n<<https://example.test>>\n\n\\<br\\> typed\n\n\\\\\\<b\\\\\\>\n\n$$x$$\n\n100% & 5 > 3 < 4\n\n{color=\"red\"}\n\n~ ~ ~\n\n\\_ _ _\n\n\\* * *\n\n1\\\\. x",
+  "gave": "It costs \\$5 and \\$10.\n\nSet \\$\\{KEY\\} and \\$PATH\n\n\\$x\\^2\\$ is it\n\nA \\:smile\\: here\n\nAt 10:30:45 or \\:x\\:\n\n2 \\* 3 \\* 4 and 2\\*3\\*4\n\n\\*as it is\\*\n\n\\*\\*two\\*\\*\n\nsnake\\_case and \\_x\\_\n\n\\~\\~gone\\~\\~ but \\~5 \\~x\\~\n\nPress \\<b> or \\<enter>\n\n\\&lt;b\\&gt; \\&amp; & more\n\nC:\\\\new \\\\n\n\na \\[b\\](c) and \\[d\\]\n\n\\[ask\\]([https://example.test/a](https://example.test/a)) typed\n\n\\`not code\\`\n\n1\\. One\n\n2\\) two\n\n\\# no\n\n\\## no\n\n\\+ plus\n\n\\- minus\n\n\\* star\n\n\\> said\n\n\\| a \\| b \\|\n\n--- three\n\n\\---\n\n\\- \\[ \\] box\n\nx\\^2\\^ H\\~2\\~O\n\n\\<!-- a comment -->\n\nDone! \\[\\^1\\] note\n\n!no\n\n!\\[x\\](y)\n\na\\_b\n\n= equals\n\n===\n\n\\`\\`\\` fence\n\n@today @nina\n\n#14 and #tag\n\n[http://example.test/a\\_b](http://example.test/a_b)\n\nwww.example.test\n\nme@example.test\n\na\\\\\\|b \\| c\n\n(c) (tm) -- ---\n\n\"quotes\" 'single' …\n\ntab here\n\ntwo spaces\n\nend with backslash \\\\\n\n\\<[https://example.test](https://example.test)>\n\n\\<br> typed\n\n\\\\\\<b\\\\>\n\n\\$\\$x\\$\\$\n\n100% & 5 > 3 \\< 4\n\n\\{color=\"red\"\\}\n\n\\~ \\~ \\~\n\n\\_ \\_ \\_\n\n\\* \\* \\*\n\n1\\\\. x"
+ },
+ {
+  "name": "code in a point",
+  "text": "- one\n\n  ```js\n  a = 1;\n\n    b\n  ```\n- two",
+  "gave": "- one\n  ```javascript\n  a = 1;\n\n    b\n  ```\n- two"
+ },
+ {
+  "name": "a table in a point",
+  "text": "- one\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |",
+  "gave": "- one\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |"
+ },
+ {
+  "name": "deep",
+  "text": "- a\n  - b\n    - c\n      - d\n        1. e\n           - f",
+  "gave": "- a\n  - b\n    - c\n      - d\n        1. e\n           - f"
+ },
+ {
+  "name": "ten",
+  "text": "1. n1\n   - under 1\n2. n2\n   - under 2\n3. n3\n   - under 3\n4. n4\n   - under 4\n5. n5\n   - under 5\n6. n6\n   - under 6\n7. n7\n   - under 7\n8. n8\n   - under 8\n9. n9\n   - under 9\n10. n10\n   - under 10\n11. n11\n   - under 11",
+  "gave": "1. n1\n   - under 1\n2. n2\n   - under 2\n3. n3\n   - under 3\n4. n4\n   - under 4\n5. n5\n   - under 5\n6. n6\n   - under 6\n7. n7\n   - under 7\n8. n8\n   - under 8\n9. n9\n   - under 9\n10. n10\n    - under 10\n11. n11\n    - under 11"
+ },
+ {
+  "name": "headings",
+  "text": "# one\n\n## two\n\n### three\n\n#### four\n\n##### five\n\n###### six",
+  "gave": "# one\n\n## two\n\n### three\n\n#### four\n\n#### five\n\n#### six"
+ },
+ {
+  "name": "quote",
+  "text": "> one\n> two\n>\n> three",
+  "gave": "<quote>\none<br />two\n\nthree\n</quote>"
+ },
+ {
+  "name": "quote one",
+  "text": "> one",
+  "gave": "> one"
+ },
+ {
+  "name": "quote list",
+  "text": "> - a\n> - b",
+  "gave": "<quote>\n<p />\n\n- a\n- b\n</quote>"
+ },
+ {
+  "name": "rules",
+  "text": "a\n\n---\n\nb\n\n---",
+  "gave": "a\n\n---\n\nb\n\n---"
+ },
+ {
+  "name": "code",
+  "text": "`a\\b` `<x>` ``a`b`` `a|b` `</code>` `$x` `*y*` ` z `",
+  "gave": "<code>a\\b</code> <code><x></code> <code>a`b</code> <code>a|b</code> <code><\\\\/code></code> <code>$x</code> <code>*y*</code> <code>z</code>"
+ },
+ {
+  "name": "code table",
+  "text": "| `a|b` | x \\| y |\n|---|---|\n| `</code>` | a<br>b |",
+  "gave": "| <code>a\\|b</code> | x \\| y |\n| --- | --- |\n| <code><\\\\/code></code> | a<br />b |"
+ },
+ {
+  "name": "marks",
+  "text": "**a** _b_ ~~c~~ <u>d</u> **a _b_ c** _**x**y_ **bold [link](https://example.test/a_b) more**",
+  "gave": "<b>a</b> <i>b</i> <s>c</s> <u>d</u> <b>a </b><i><b>b</b></i><b> c</b> <i><b>x</b></i><i>y</i> <b>bold </b>[<b>link</b>](https://example.test/a_b)<b> more</b>"
+ },
+ {
+  "name": "links",
+  "text": "[a_b *c*](https://example.test/x(1)) https://example.test/x_(y) [`code`](https://example.test)",
+  "gave": "[a\\_b ](<https://example.test/x(1)>)[<i>c</i>](<https://example.test/x(1)>) [https://example.test/x\\_(y)](<https://example.test/x_(y)>) [code](https://example.test)"
+ },
+ {
+  "name": "empty",
+  "text": "a\n\n\n\nb\n\n- \n- x",
+  "gave": "a\n\nb\n\n<ul>\n<li></li>\n<li>\nx\n</li>\n</ul>"
+ },
+ {
+  "name": "todo with",
+  "text": "- [ ] a\n\n  para\n- [x] b\n  - c",
+  "gave": "- [ ] a\n  <p>\n  para\n  </p>\n- [x] b\n  - c"
+ },
+ {
+  "name": "mix",
+  "text": "- a\n- [ ] b\n- c\n1. d\n2. e\n- f",
+  "gave": "- a\n\n- [ ] b\n\n- c\n\n1. d\n2. e\n\n- f"
+ },
+ {
+  "name": "languages",
+  "text": "```\nx = 1\n```\n\n```js\nx = 1\n```\n\n```python\nx = 1\n```\n\n```sh\nx = 1\n```\n\n```zsh\nx = 1\n```\n\n```yml\nx = 1\n```\n\n```c#\nx = 1\n```\n\n```nginx\nx = 1\n```\n\n```foo\nx = 1\n```\n\n```mermaid\nx = 1\n```",
+  "gave": "```txt\nx = 1\n```\n\n```javascript\nx = 1\n```\n\n```py\nx = 1\n```\n\n```bash\nx = 1\n```\n\n```shell\nx = 1\n```\n\n```yaml\nx = 1\n```\n\n```cs\nx = 1\n```\n\n```txt\nx = 1\n```\n\n```txt\nx = 1\n```\n\n```mermaid\nx = 1\n```"
+ },
+ {
+  "name": "marks in each other",
+  "text": "**a _b ~~c~~ d_ e** <u>f **g**</u> ~~h _i_~~ **[j](https://example.test/a)** `k` **`l`** <u>_~~**m**~~_</u>",
+  "gave": "<b>a </b><i><b>b </b></i><s><i><b>c</b></i></s><i><b> d</b></i><b> e</b> <u>f </u><b><u>g</u></b> <s>h </s><s><i>i</i></s> [<b>j</b>](https://example.test/a) <code>k</code> <code>l</code> <s><i><b><u>m</u></b></i></s>"
+ },
+ {
+  "name": "two under a point",
+  "text": "- a\n\n  b\n\n  c\n  - d\n\n  e\n- f",
+  "gave": "- a\n  <p>\n  b\n  </p>\n\n  <p>\n  c\n  </p>\n\n  - d\n\n  <p>\n  e\n  </p>\n- f"
+ },
+ {
+  "name": "a quote with all",
+  "text": "> ## a\n>\n> b\n> c\n>\n> - d\n>\n> ```\n> e\n> ```",
+  "gave": "<quote>\n<p />\n\n## a\n\nb<br />c\n\n- d\n\n```txt\ne\n```\n</quote>"
+ },
+ {
+  "name": "code in a table",
+  "text": "| a | b |\n|---|---|\n| `x|y` and **z** | - 5% |\n|  | a<br><br>b |",
+  "gave": "<table header-row=\"true\">\n<tr>\n<td>\na\n</td>\n<td>\nb\n</td>\n</tr>\n<tr>\n<td>\n<code>x|y</code> and <b>z</b>\n</td>\n<td>\n  • 5%\n</td>\n</tr>\n<tr>\n<td></td>\n<td>\na<br />b\n</td>\n</tr>\n</table>"
+ },
+ {
+  "name": "dots in a table",
+  "text": "| - a | b |\n|---|---|\n| `x` - y and **+ z** | c<br>- d<br>- **e** |\n| [- f](https://example.test/a) - g | `- h` |\n| 1. i<br>2. j | -5% and a - b |",
+  "gave": "<table header-row=\"true\">\n<tr>\n<td>\n  • a\n</td>\n<td>\nb\n</td>\n</tr>\n<tr>\n<td>\n<code>x</code>  • y and <b>  • z</b>\n</td>\n<td>\nc<br />  • d<br />  • <b>e</b>\n</td>\n</tr>\n<tr>\n<td>\n[  • f](https://example.test/a)  • g\n</td>\n<td>\n<code>  • h</code>\n</td>\n</tr>\n<tr>\n<td>\n1. i<br />2. j\n</td>\n<td>\n-5% and a - b\n</td>\n</tr>\n</table>"
+ },
+ {
+  "name": "a first heading",
+  "text": "# One\n\nTwo\n\n# Three",
+  "gave": "# One\n\nTwo\n\n# Three"
+ }
+]

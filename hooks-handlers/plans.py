@@ -74,6 +74,19 @@ KEPT = ("relay keeps this itself: a plan is approved with `tickets.py start` onc
         "when they answer relay's question. Nothing else writes it.")
 
 
+def app_ids(project):
+    """The IDs under which the app has the project's tickets and what holds them, without their dashes, as far as a connector has read
+    them here: for an app whose own tools say which page they change, and not what's on it."""
+    found = relay_config.checkout_of(project.config_root)
+    try:
+        with open(os.path.join(found["common"], SEEN_FILE), encoding="utf-8") as f:
+            seen = json.load(f)
+        ids = [*seen.get("items", ()), *seen.get("rows", ()), *((seen.get("frame") or {}).get(k) for k in ("db", "items", "notes"))]
+        return {id.replace("-", "") for id in ids if id}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return set()
+
+
 def folder(project):
     """Where the project's plans are kept on this machine, or None outside git."""
     found = relay_config.checkout_of(project.config_root)

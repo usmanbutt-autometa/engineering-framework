@@ -455,7 +455,7 @@ def report(board, roles, today):
     if loose:
         counts = {k: sum(i.kind == k for i in loose) for k in ("ticket", "bug", "ui", "chore")}
         out.append("Open under no RD: " + ", ".join(f"{n} {KINDS[k]}{'s' if n > 1 else ''}" for k, n in counts.items() if n))
-    return out
+    return out + [x for x in [getattr(board.tool, "late", "")] if x]
 
 
 def place(item):

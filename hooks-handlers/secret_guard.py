@@ -589,6 +589,31 @@ def tracker_reads(tool, tool_input):
     return re.split(r"[_-]", name)[0] in READ_VERBS
 
 
+def on_a_ticket(project, tool_input):
+    """Whether a call is on one of the project's tickets, or on what holds them, by the app's own ID for it (plans.app_ids)."""
+    import plans  # here: few calls need it
+    named = set(ids_in(tool_input))
+    return bool(named) and bool(named & plans.app_ids(project))
+
+
+def ids_in(value, key=""):
+    """The IDs of the app's, without their dashes, where a call says what it's on: in a field for an ID or an address, by itself or after a
+    page's title. What a text of the call's links to is only spoken of."""
+    if isinstance(value, dict):
+        for name, v in value.items():
+            yield from ids_in(v, name) if name != "properties" else ()  # a page's own, whatever they're called
+    elif isinstance(value, list):
+        for v in value:
+            yield from ids_in(v, key)
+    elif isinstance(value, str) and re.search(r"(?:\A|_)(?:ids?|urls?)\Z", snake(str(key))):
+        way, _, more = value.strip().lower().partition("?")
+        ways = way.split("/") if way.startswith("discussion:") else [way.partition("#")[0].rstrip("/")]  # what was said, on what, on which page
+        for one in (*ways, *re.findall(r"(?:\A|&)p=([\w-]+)", more)):  # p: the page that's open at the side of it
+            found = re.search(r"[0-9a-f]{32}\Z", one.replace("-", ""))
+            if found:
+                yield found.group()
+
+
 def _text(tool_input, key, limit=100):
     """A call's text field (or list of them, joined), on one line and cut to limit characters; None when empty, or
     when it spells a null ("null", "none")."""
@@ -650,7 +675,7 @@ def tracker_check(tool, tool_input, cwd):
         return None
     writes = getattr(project, "tracker_writes", None) or ("none" if project.role == "developer" else "all")
     if writes == "all":
-        if not project.connected or not TICKET_TOOL_RE.match(snake(own)):
+        if not project.connected or not (TICKET_TOOL_RE.match(snake(own)) if kind == "plane" else on_a_ticket(project, tool_input)):
             return None
         return ("deny", "this project's tickets are changed only with relay's ticket actions, hooks-handlers/tickets.py (create, revise, "
                 "move, note, approve, send-back): they record who acted and keep approvals honest. Run the one you need instead "

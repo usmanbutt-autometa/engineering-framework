@@ -109,7 +109,7 @@ class TheMenus(unittest.TestCase):
             return shown("\n".join(said)), "\n".join(said)
         write(os.path.join(folder, "tickets", "board.py"), 'NAME = "The Board"\nABOUT = "Cards on a board"\nNEEDS = {"board": "its name"}\n')
         (call,), said = ask()
-        self.assertEqual([o["label"] for o in call["questions"][0]["options"]], ["The Board", "GitHub Issues", "Plane", "Another app"])
+        self.assertEqual([o["label"] for o in call["questions"][0]["options"]], ["The Board", "GitHub Issues", "Notion", "Another app"])
         self.assertIn('- The Board: tracker.kind "board"; tracker.board, its name', said)
         write(os.path.join(folder, "chat", "talk.py"), 'NAME = "Talk"\nABOUT = "Where everybody is"\nNEEDS = {}\n')
         calls, said = ask()
@@ -123,7 +123,7 @@ class TheMenus(unittest.TestCase):
             self.fits(call)
         last = calls[0]["questions"][0]["options"]
         self.assertEqual([o["label"] for o in last], ["The Board", "GitHub Issues", "More 1", "Another app"])
-        self.assertTrue(last[-1]["description"].startswith("More 2, Plane, or one relay can't use yet."), last[-1])  # none goes missing
+        self.assertTrue(last[-1]["description"].startswith("More 2, Notion, Plane, or one relay can't use yet."), last[-1])  # none goes missing
 
 
 class TheInstall(unittest.TestCase):

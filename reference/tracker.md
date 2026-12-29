@@ -1,10 +1,10 @@
 # The project's tracker, and the developer role
 
-Where a project's tickets live, what Claude may change there, and what changes when the user is only its developer. Read this when the tickets are somebody else's, a client's: the config sets `role` to `developer`, or `tracker.writes` to `create` or `none`. Skills that touch tickets say so at the top. Everywhere else nothing here applies: a team's own tickets, in Plane too, go through the ticket actions (tickets.md), and Notion has notion.md.
+Where a project's tickets live, what Claude may change there, and what changes when the user is only its developer. Read this when the tickets are somebody else's, a client's: the config sets `role` to `developer`, or `tracker.writes` to `create` or `none`. Skills that touch tickets say so at the top. Everywhere else nothing here applies: a team's own tickets, in Plane and in Notion too, go through the ticket actions (tickets.md), and the older way to keep them in Notion has notion.md.
 
 ## Which tracker
 
-`tracker.kind` in `.claude/relay.json`: `notion` (the default; notion.md's rules) or `plane` (below). `tracker.keys` lists the ticket keys' prefixes the project uses (`["APP", "AP"]`): a project that renamed its Plane project's identifier keeps both, and a key with either prefix is one of its tickets.
+`tracker.kind` in `.claude/relay.json`: `notion` (the default, with no `page` in `tracker`; notion.md's rules) or `plane` (below). `tracker.keys` lists the ticket keys' prefixes the project uses (`["APP", "AP"]`): a project that renamed its Plane project's identifier keeps both, and a key with either prefix is one of its tickets.
 
 ## Reading a Plane ticket
 

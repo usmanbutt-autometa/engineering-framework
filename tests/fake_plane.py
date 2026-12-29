@@ -118,6 +118,9 @@ class FakePlane:
     def labels(self, number):
         return [self.db["labels"][x] for x in self.item(number)["labels"]]
 
+    def kind(self, number):
+        return ", ".join(self.labels(number))
+
     def said(self, number):
         return [c["comment_html"] for c in self.db["comments"].get(self.item(number)["id"], [])]
 

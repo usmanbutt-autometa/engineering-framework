@@ -457,7 +457,8 @@ class SecretFormats(unittest.TestCase):
         import secret_scan
         for text, kind in (("vcp_" + "A1b2C3d4" * 4, "a Vercel token"), ("cfut_" + "A1b2C3d4" * 5,
                            "a Cloudflare API token"), ("re_Ab12Cd34_Ef56Gh78Ij90Kl12", "a Resend API key"),
-                           ("sk_test_" + "a1B2c3D4e5" * 3, "a Stripe test-mode secret key"), ("plane_api_" + "0a1b2c3d" * 4, "a Plane API key")):
+                           ("sk_test_" + "a1B2c3D4e5" * 3, "a Stripe test-mode secret key"), ("plane_api_" + "0a1b2c3d" * 4, "a Plane API key"),
+                           ("ntn_" + "1234567890" + "aBcDeFgHiJ" * 4, "a Notion token"), ("secret_" + "aB1" * 14 + "c", "a Notion token")):
             self.assertEqual([k for k, _ in secret_scan.find(text)], [kind], text)
 
     def test_not_found(self):

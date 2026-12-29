@@ -159,6 +159,12 @@ class Item:
         self.stage, self.url, self.parent, self.open = stage, url, parent and str(parent), open
         self.at, self.notes, self.author, self.person, self.where = at, notes, author or "", person or "", where
 
+    @property
+    def exact(self):
+        """Its text as an approval is for it. An app that shows something in one otherwise later on, such as what somebody is called now, has
+        that here as what it stands for."""
+        return self.body
+
     def __str__(self):
         return f"{KINDS.get(self.kind, 'item')} {self.id} \u201c{self.title}\u201d"
 
@@ -404,7 +410,7 @@ def uncovered(rd, children):
 
 def versions(item, rd=None):
     """What an approval is for: exactly this text, for exactly this RD."""
-    return version(item.body), version(rd.body) if rd else "none"
+    return version(item.exact), version(rd.exact) if rd else "none"
 
 
 def judge(item, notes, rd=None):
@@ -627,6 +633,7 @@ class Tickets:
         release = next((i for i in self.tool.find("release") if i.title == title and i.stage != "cancelled"), None)
         if release is None:
             raise Refused(f"there's no release {title}: both owners approve one before it goes out (create release)")
+        release = self.tool.get(release.id)  # as it is now: a list may give a text that was read before
         self.need_approved_release(release)
         planned = COMMIT_RE.search(plain(release.body)).group(1)
         if commit and commit != planned and not (same and same(planned, commit)):
@@ -771,8 +778,11 @@ class Tickets:
     def move_release(self, release, stage, text):
         """What has to hold before a release moves, and what moves with it: everything in it, and each RD that's then
         finished, or no longer is."""
+        at = release.stage
+        if (at, stage) == ("in_review", "released") and self.approval(release)[0] == "approved":
+            at = "approved"  # both owners answered in the same moment, and neither saw the other's yet
         allowed = {"draft": ("in_review", "cancelled"), "in_review": ("draft", "cancelled"),
-                   "approved": ("draft", "released", "cancelled"), "released": ("rolled_back",)}.get(release.stage, ())
+                   "approved": ("draft", "released", "cancelled"), "released": ("rolled_back",)}.get(at, ())
         if stage not in allowed:
             raise Refused(f"{release} is at {release.stage}" + (f", and goes from there to {' or '.join(allowed)}" if allowed
                                                                else ", and stays there: a new release takes its place"))
@@ -935,9 +945,9 @@ def search(tool, words):
 
 
 def unread(items):
-    """What to say of items whose comments the app would have taken too long to give (a connector's changed)."""
+    """What to say of items whose text or comments the app would have taken too long to give (a connector's changed)."""
     n = sum(i.notes is None for i in items)
-    return [f"the comments of {n} finished ones weren't read yet: the same again in a minute reads more of them"] if n else []
+    return [f"{n} finished ones weren't read in full yet: the same again in a minute reads more of them"] if n else []
 
 
 # ---------- the command ----------
@@ -1169,7 +1179,7 @@ def run(args, tickets, out=print):
                     out(f"out already: {line(i)}")
                 elif within and not passed:
                     out(f"not passed: {line(i)}")
-                elif within and i.kind != "chore" and not turns.tried(said.get(i.id)):
+                elif within and i.kind != "chore" and not turns.tried(said.get(i.id)) and not turns.tried(tool.notes(i.id)):  # nor since that was read
                     out(f"nobody has said what they tried: {line(i)}")
                 elif passed and not within:
                     out(f"passed, but not in it: {line(i)}")
@@ -1264,6 +1274,8 @@ def run(args, tickets, out=print):
     elif act == "people":
         for account, name in tool.people():
             out(f"{account}  {name}".rstrip())
+        if getattr(tool, "OTHERS", ""):  # for an app that doesn't say who there is
+            out(tool.OTHERS)
     elif act == "assign":
         item, account = tickets.assign(args.id, args.person)
         out(f"{item} is for {account or 'whoever starts it'}")
@@ -1302,7 +1314,10 @@ def main(argv=None):
             return 0
         if args.action not in ("show", "list", "waiting", "record", "sprint", "people", "search", "lessons") and project.tracker_writes == "none":
             raise Refused("this project keeps its tickets read-only (tracker.writes: none)")
-        run(args, Tickets(tool_of(project), session_roles(project), project=project))
+        tool = tool_of(project)
+        run(args, Tickets(tool, session_roles(project), project=project))
+        for said in getattr(tool, "lost", ()):  # what somebody has said there, and a new text has dropped
+            print(said)
     except Refused as e:
         print(f"relay tickets: {e}", file=sys.stderr)
         return 1

@@ -11,14 +11,14 @@ The hooks read it to decide whether a repo is a relay project, which rules apply
 
 If it can't be read or doesn't fit the shape below, the git guard asks before every push, merge, tag and deploy until it's fixed.
 
-Sections: "Shape" · "Fields" · "In a context repo" · "Projects without a connector".
+Sections: "Shape" · "Fields" · "Tickets on a board" · "In a context repo" · "Projects without a connector".
 
 ## Shape
 
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.29.0",
+  "relay_version": "0.30.0",
   "mode": "mvp",
   "tracker": { "kind": "github", "repo": "your-org/sample-app" },
   "repo": {
@@ -50,7 +50,7 @@ Sections: "Shape" · "Fields" · "In a context repo" · "Projects without a conn
 | `project` | The project's name, as session start and the skills show it |
 | `relay_version` | The relay version that last wrote or upgraded this config (`version` in relay's `.claude-plugin/plugin.json`), as N.N.N (`0.15.2`). `/relay:init` writes it. Session start compares it with the relay on this machine: an older project is offered the changes it missed, and a person whose relay is older than the project is told to update it |
 | `mode` | `mvp` or `professional`; see modes.md |
-| `tracker` | Where the tickets live. `kind` names the app, one that has a connector (`connectors/tickets/<kind>.py`), with what that one needs. `github`: issues in the repo that `repo` names (`"owner/name"`). `plane`: the project whose items' numbers start with `project`, in capitals (`"SHOP"` for SHOP-14), in `workspace`, as in its address (`"acme"` for app.plane.so/acme); `url` only when the team runs Plane itself, its address (`"https://plane.example.com"`); and `keys`, the short names the project had before, if any. They're read and changed only with the ticket actions (tickets.md). For the older ways, see "Projects without a connector" |
+| `tracker` | Where the tickets live. `kind` names the app, one that has a connector (`connectors/tickets/<kind>.py`), with what that one needs. `github`: issues in the repo that `repo` names (`"owner/name"`). `plane`: the project whose items' numbers start with `project`, in capitals (`"SHOP"` for SHOP-14), in `workspace`, as in its address (`"acme"` for app.plane.so/acme); `url` only when the team runs Plane itself, its address (`"https://plane.example.com"`); and `keys`, the short names the project had before, if any. `notion`: the database on the page at `page` (its address, from "Copy link"), whose items' numbers start with `project`, and `keys` as in Plane. They're read and changed only with the ticket actions (tickets.md), and what has to be right in the app is in "Tickets on a board". For the older ways, see "Projects without a connector" |
 | `people.dev_champ` | Who approves and merges every PR in `professional` mode, `{"name", "github"}`: relay calls them the Dev Champ. Not needed in `mvp` |
 | `repo.github` | The code repo on GitHub, as `<owner>/<repo>`: what `gh -R`, `gh api repos/…` and the deployments lookups name |
 | `repo.release_model` | `tags` (main only; release tags mark what Staging and Production run) or `branches` (work merges into `staging`, then `main`). Missing means `branches`, so write it. See release-models.md, "Release models" |
@@ -71,17 +71,37 @@ Sections: "Shape" · "Fields" · "In a context repo" · "Projects without a conn
 
 **Checked, not trusted.** The hooks check this file's shape: bad JSON, a field of the wrong type, or a value outside its list (`mode` other than `mvp` or `professional`, `release_model` other than `branches` or `tags`, a production identifier shorter than 6 characters) is named at session start, with its line or field, and the guard asks before every push, merge, tag and deploy until it's fixed.
 
-## Tickets in Plane
+## Tickets on a board
 
-What has to be right in Plane itself, for a project whose tickets go through the ticket actions:
+In Plane and in Notion a project's items share one board, and somebody who may change it runs `tickets.py setup` once. What has to be right in the app itself:
 
-- **The board.** An admin of the project runs `tickets.py setup` once. It adds the states and labels that are missing, and leaves the ones there as they are. relay goes by their names, so don't rename or delete them. A column of the team's own is fine, but says nothing to relay: it asks where such an item stands. Most columns are empty most of the time: Display, "Show empty groups" hides those.
+- **Its columns.** `setup` adds the ones that are missing, and leaves those there as they are. relay goes by their names, so don't rename or delete them. A column of the team's own is fine, but says nothing to relay: it asks where such an item stands.
 - **Dragging a card** says where it stands, and relay goes by that at once. It decides nothing: a plan, a design and a release are approved with relay by the one whose approval it is. A card somebody drags to In Progress has no plan yet, so nothing is built for it before one is approved; one dragged to Ready for Release still waits for the product owner to say what they tried. A ticket belongs in none of the other columns, not in Done either (that's for spikes, sprints and meetings): relay then asks where it stands.
-- **Who's in it.** Everybody who writes, tests or approves is a member of the project (the paid plans call that a contributor). A guest or a commenter can't use the actions, and what they write counts as no approval.
+- **An item somebody makes there by hand** is relay's once it has its kind: one of relay's labels in Plane, "Kind" in Notion. Without one it's the team's own, and relay says nothing of it.
+- **The app is for the project management alone.** What it could do by itself stays off for this project, so there's nothing to choose: whatever moves, closes or archives a card, or refuses a move.
+- **A limit on calls.** relay asks only for what may have changed, so a day's work stays under it. The first look at a long list may take a few minutes, and goes on from where it was when it's asked again.
+
+### In Plane
+
+- **Who's in it.** An admin of the project runs `setup`. Everybody who writes, tests or approves is a member of it (the paid plans call that a contributor). A guest or a commenter can't use the actions, and what they write counts as no approval.
 - **Each person's key,** from their settings (their picture, Settings, Personal Access Tokens). It has a last day, so let it last a year: when it runs out, relay asks for another. Plane also saves the key in a file in their downloads, `secret-key-….csv`: they delete that one.
-- **Plane is for the project management alone.** What it could do by itself stays off for this project, so there's nothing to choose: its workflows, which can refuse a move; its GitHub link's moving of items with pull requests; and closing or archiving old items, since relay no longer finds an archived one.
-- **60 calls a minute** for each person, in every plan as far as Plane's documents say. relay asks only for what has changed, so a day's work stays under it. The first look at a board with more open items than that takes a few minutes, and goes on from where it was when it's asked again.
+- **What stays off:** its workflows; its GitHub link's moving of items with pull requests; and closing or archiving old items, since relay no longer finds an archived one.
+- **60 calls a minute** for each person, in every plan as far as Plane's documents say.
+- **Empty columns:** Display, "Show empty groups" hides them.
 - **Cycles, modules, pages and estimates** are the team's own. relay neither reads nor changes them.
+
+### In Notion
+
+- **The page.** Somebody makes an empty page that the whole team may edit, and its address ("Copy link") is `tracker.page`. `setup` makes a database there, in two parts: "Tickets", with a board and a few lists, and "Notes". Properties, views and pages of the team's own may be added, and the database may be moved about on that page. Moved to another page, its own address goes into `tracker.page`; and a copy of it on the same page stops relay, which can't know which one is the team's.
+- **The board shows every column,** also an empty one, or nobody could drag a card there. Those that only RDs, TADs and releases use (Draft, Ready, Approved) stay empty on it: "•••" at the top of a column hides it.
+- **What relay says is in Notes,** not in Notion's comments: an approval, a plan, a question to a role. Each is a row with whose it is and when, and stands on its item under "Notes". Notion doesn't give a comment to other programs any more once somebody has resolved it, and an approval mustn't go with a click. Only what `approve` wrote there is an approval: a row that somebody made by hand, or has changed since, counts for nothing.
+- **Whose it is.** Notion says of what a person's token makes that the token made it ("Created by"). So relay puts the person themselves in "Written by", on every item and every note. Each person is in Notes once as well ("works here with relay"), by which the others' relay knows whose token is whose.
+- **People's own comments,** on an item's page or on some words in its text, are read until they're resolved: that says it's settled. When relay changes a text they stay on their words, or on what stands there instead of them. One whose line is taken out goes with it, since Notion keeps none without its words: relay says which. With more than 60 open items, `waiting` asks for those of 60 at a time, and says when some are older; what's shown of one item is always as it is now.
+- **What people put in a text there,** such as a callout, a file or a colour, stays as it is when relay changes something else in it. How it looks is no part of the text, so another colour ends no approval.
+- **Who's in it.** Everybody who writes, tests or approves may edit the page, and signs in with relay once, also when they then work by hand there: that's how everybody's relay knows that their word counts. Somebody who may only comment can't use the actions, and what they write is only text, also when they were given something to do.
+- **Each person's token,** a personal access token, from the page that opens when they sign in. It lasts a year at most: when it runs out, relay asks for another. Who may make one goes by the plan: on Free only the workspace's owners; on Plus every member; on Business and Enterprise its owners, until one of them allows all members (Settings, Connections). A guest never can.
+- **Names.** Notion gives a program no list of the people in a workspace. relay knows those who have signed in, those who have written something there by hand, and those somebody has put in "For": only they can be given work.
+- **180 calls a minute** for each person, 600 on Business and Enterprise.
 
 ## In a context repo
 
@@ -90,7 +110,7 @@ The same file, committed at `.claude/relay.json` in the context repo. Repo-speci
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.29.0",
+  "relay_version": "0.30.0",
   "mode": "mvp",
   "tracker": { "kind": "github", "repo": "your-org/sampleapp-context" },
   "context": { "github": "your-org/sampleapp-context" },
@@ -120,7 +140,7 @@ The same file, committed at `.claude/relay.json` in the context repo. Repo-speci
 
 ## Projects without a connector
 
-The older ways to keep tickets: in Notion, or in a client's Plane, read with the app's own tools (notion.md, tracker.md). The skills that use the ticket actions don't work there. A Plane project is a client's with `role` `developer`, or with `tracker.writes` `create` or `none`; any other goes through the ticket actions, as above. Such a config is one person's, kept out of a client's repo: it sits in that person's context repo, or at a code repo's root with a line in `.git/info/exclude`.
+The older ways to keep tickets: in databases of the company's own in Notion, or in a client's Plane, read with the app's own tools (notion.md, tracker.md). A Notion project is one of these as long as its `tracker` names no `page`. The skills that use the ticket actions don't work there. A Plane project is a client's with `role` `developer`, or with `tracker.writes` `create` or `none`; any other goes through the ticket actions, as above. Such a config is one person's, kept out of a client's repo: it sits in that person's context repo, or at a code repo's root with a line in `.git/info/exclude`.
 
 ```json
 {
@@ -178,7 +198,7 @@ The older ways to keep tickets: in Notion, or in a client's Plane, read with the
 
 | Field | Meaning |
 |---|---|
-| `tracker` (`notion`, `plane`) | `kind` `notion` (what a config without a `tracker` gets; the `notion` fields below) or a client's `plane`, with `workspace` (its slug), `project` (its name), `url` and `keys`, the ticket keys' prefixes the project uses (`["APP", "AP"]`, every one it has had, in capitals). tracker.md says how a skill reads it |
+| `tracker` (`notion`, `plane`) | `kind` `notion` without a `page` (what a config without a `tracker` gets; the `notion` fields below) or a client's `plane`, with `workspace` (its slug), `project` (its name), `url` and `keys`, the ticket keys' prefixes the project uses (`["APP", "AP"]`, every one it has had, in capitals). tracker.md says how a skill reads it |
 | `tracker.writes` | What Claude may change in the tracker: `none` (it only reads; the default for `role: developer`), `create` (Plane only: the hook asks the user before each new work item, page, or link or attachment that goes with one, naming its title and parent, and refuses every change to an existing item, every comment, delete or archive, and any action it doesn't know) or `all` (anything; the default for every other role). Where the tickets go through the ticket actions, only those change them, whatever this says. In a client's Plane, with `create` or `all`, a TAD page and an RD's tickets are written by hand when the user asks, for an RD assigned to them. The hook can't tell whose RD a ticket goes under, so each create is the user's yes (tracker.md, "Writing to Plane") |
 | `role` | `full` (the default: the user is the project's PM and developer, or works with one through relay's whole process) or `developer`: the user builds what the PM assigns, the tracker is read-only (the hook refuses any change to a ticket) unless `tracker.writes` says otherwise, the PM's skills stop, and each ticket ends with a handoff note (tracker.md) |
 | `handoff` | For a developer-role project: `channel` (where the user sends the handoff note, such as `Slack`) and `to` (who it's for). Missing means the PM, with no channel named |

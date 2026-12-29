@@ -1,6 +1,6 @@
 # Working with the project's Notion
 
-Rules for every relay skill that reads or writes Notion.
+Rules for every relay skill that reads or writes Notion with Notion's own tools: the weekly report, and a project whose tickets are in databases of the company's own there. Where `tracker` names a `page`, the tickets go through the ticket actions (tickets.md), and none of this is for them.
 
 ## Reading
 

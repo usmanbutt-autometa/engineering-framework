@@ -2444,7 +2444,8 @@ def check_item_call(program, args, session):
     if found is None:
         return
     args = [re.sub(r"\$\([^()]*\)", "$_", w) for a in args for w in expand_word(a, session)]  # $(cat id) may be anything too
-    if any(found[0].match(a, URL_START_RE.match(a).end()) for a in args) and call_method(program, args) not in HTTP_READS:
+    if any(found[0].match(a, URL_START_RE.match(a).end()) for a in args) and any(map(found[5].search, args)) and \
+            call_method(program, args) not in HTTP_READS:
         raise Block(ACTIONS_ONLY)
 
 
@@ -2488,11 +2489,11 @@ def check_item_script(code, session):
     found = item_calls(session)
     if found is None:
         return
-    own, every, host, item, begins = found
+    own, every, host, item, begins, says = found
     taken = CONNECTOR_RE.search(code)
     if taken and CONNECTOR_CHANGE_RE.search(code, taken.end()):
         raise Block(ACTIONS_ONLY)
-    if not own.search(code) and (every.search(code) or not host.search(code) or not item.search(code)):
+    if not says.search(code) or not own.search(code) and (every.search(code) or not host.search(code) or not item.search(code)):
         return
     named = dict(NAMED_ADDRESS_RE.findall(code))
     for args in sent(code, named):

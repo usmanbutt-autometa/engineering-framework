@@ -1,6 +1,6 @@
 """relay's ticket actions on Plane, through its REST API (v1): Plane Cloud, or a team's own server.
 
-Each item is a work item of one project. Its kind is a label, its stage one of the project's states (STATES), what's under an RD
+Each item is a work item of one project. Its kind is a label, its stage one of the project's states (board.py), what's under an RD
 are its sub-work items, and notes are comments. connect() needs tracker.workspace and tracker.project in the project's config, and
 tracker.url where the team runs Plane itself. Everybody signs in with a key of their own (sign_in), so that Plane shows who wrote
 what.
@@ -13,23 +13,19 @@ notes). Plane Cloud may answer from a copy that's a moment behind, so a run goes
 import concurrent.futures
 import datetime
 import hashlib
-import http.client
-import json
 import os
 import re
-import ssl
-import sys
-import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from html import escape
 
+import board
 import plans
 import richtext
-import signin
-from tickets import DONE, Item, Note, Refused, Unreachable, numbered
+import webapi
+from board import plain
+from tickets import Item, Note, Refused, Unreachable, numbered
+from webapi import NotThere
 
 NAME = "Plane"  # what the menu says as a project is set up (menus.py), and what it needs in tracker
 ABOUT = "A board for the whole team, online or on your own server. Each person signs in once"
@@ -41,32 +37,14 @@ CLOUD, CLOUD_API = "https://app.plane.so", "https://api.plane.so"
 # settings say where this one is sent.
 KEY_VAR = "RELAY_PLANE_KEY"
 
-LABELS = {"rd": ("RD", "#5319e7"), "tad": ("TAD", "#1d76db"), "ticket": ("Ticket", "#0e8a16"), "bug": ("Bug", "#d73a4a"),
-          "ui": ("UI change", "#fbca04"), "chore": ("Chore", "#8fb8de"), "spike": ("Spike", "#c5def5"), "release": ("Release", "#0052cc"),
-          "sprint": ("Sprint", "#d876e3"), "meeting": ("Meeting", "#e0b400")}
-# Every state there is, in the order a board shows them, with the group that says what it means to Plane, and its colour. A new
-# project has five of them; setup() makes the others.
-BOARD = {"Backlog": ("backlog", "#60646c"), "Draft": ("backlog", "#8b8d98"),
-         "Todo": ("unstarted", "#60646c"), "Ready": ("unstarted", "#3e63dd"), "On Hold": ("unstarted", "#8b8d98"),
-         "In Progress": ("started", "#f59e0b"), "In Review": ("started", "#8e4ec6"), "Approved": ("started", "#30a46c"),
-         "Staging": ("started", "#0090ff"), "Ready for Release": ("started", "#12a594"),
-         "Released": ("completed", "#46a758"), "Done": ("completed", "#46a758"),
-         "Cancelled": ("cancelled", "#9aa4bc"), "Rolled Back": ("cancelled", "#e5484d")}
-_WORK = {"backlog": "Backlog", "todo": "Todo", "in_progress": "In Progress", "in_review": "In Review", "staging": "Staging",
-         "ready_for_release": "Ready for Release", "released": "Released", "cancelled": "Cancelled"}
-# Each kind's stages on that board: a plain word people know from any board, wherever there's one for it.
-STATES = {
-    "rd": {"draft": "Draft", "ready": "Ready", "in_development": "In Progress", "released": "Released", "on_hold": "On Hold",
-           "rejected": "Cancelled"},
-    "tad": {"draft": "Draft", "in_review": "In Review", "approved": "Approved"},
-    "ticket": _WORK, "bug": _WORK, "ui": _WORK, "chore": _WORK,
-    "spike": {"todo": "Todo", "in_progress": "In Progress", "answered": "Done", "cancelled": "Cancelled"},
-    "release": {"draft": "Draft", "in_review": "In Review", "approved": "Approved", "released": "Released", "rolled_back": "Rolled Back",
-                "cancelled": "Cancelled"},
-    "sprint": {"planning": "Draft", "planned": "Ready", "active": "In Progress", "closed": "Done", "cancelled": "Cancelled"},
-    "meeting": {"expected": "Todo", "open": "In Progress", "closed": "Done"},
-}
-SHUT = {"approved": "Done", "draft": "Cancelled"}  # a TAD's, once its RD is finished: whether it was approved is what's left to know
+COLOURS = {"rd": "#5319e7", "tad": "#1d76db", "ticket": "#0e8a16", "bug": "#d73a4a", "ui": "#fbca04", "chore": "#8fb8de", "spike": "#c5def5",
+           "release": "#0052cc", "sprint": "#d876e3", "meeting": "#e0b400"}
+LABELS = {kind: (name, COLOURS[kind]) for kind, name in board.KINDS.items()}
+# Every state there is, with the group that says what it means to Plane, and its colour. A new project has five of them; setup() makes the others.
+GROUPS = dict(zip(board.COLUMNS, (
+    ("backlog", "#60646c"), ("backlog", "#8b8d98"), ("unstarted", "#60646c"), ("unstarted", "#3e63dd"), ("unstarted", "#8b8d98"),
+    ("started", "#f59e0b"), ("started", "#8e4ec6"), ("started", "#30a46c"), ("started", "#0090ff"), ("started", "#12a594"),
+    ("completed", "#46a758"), ("completed", "#46a758"), ("cancelled", "#9aa4bc"), ("cancelled", "#e5484d"))))
 
 MEMBER = 15  # a project role in Plane: a guest has 5, an admin 20. Only a member's word counts
 FIELDS = "id,sequence_id,name,description_html,state,labels,assignees,parent,created_at,updated_at,created_by"
@@ -81,23 +59,12 @@ KEPT = plans.SEEN_FILE
 FRESH = 600  # seconds the project's states, labels and people are gone by, unless one turns up that isn't among them
 OVERLAP = 300  # seconds: what changed this long before the last change that's known is read again, in case it was saved late
 WHOLE = 86400  # seconds after which the list is read to its end once more, whatever is known
-LAG = 60  # seconds a copy of Plane's may take to have what was written: what this machine wrote is there, whatever a list says
-AGAIN = (1, 3)  # the seconds to wait before a second and a third try, when a read gets no answer
-PATIENCE = 65  # seconds a run waits in all for Plane to take more calls: a minute's worth
 MOST_FINISHED = 40  # finished items whose comments one run reads
 SIGN_IN = ("the user isn't signed in to Plane on this computer. Run `tickets.py sign-in`, and give that command ten minutes: it opens a "
            "window where they paste a key of their own. Never ask for the key in the conversation. (A session nobody sits at has its key in "
            f"{KEY_VAR}, set by whoever starts it.)")
 BUSY = ("Plane takes 60 calls a minute from each person, and there was more to read than that. What was read is kept, so run the same "
         "again in a minute, and it goes on from there")
-
-
-class NotThere(Refused):
-    """Plane has nothing at that address."""
-
-
-class WrongKey(Unreachable):
-    """Plane doesn't know the key, or no longer does: nothing is known then, which is no no."""
 
 
 def connect(settings):
@@ -113,24 +80,7 @@ def sign_in(settings):
     text = ("relay reads and writes your team's tickets as you, so it needs a key of your own.\n\n1. Open Plane. There: your picture, "
             "Settings, Personal Access Tokens. Add a token that lasts a year.\n2. Copy it, and paste it here.\n3. Plane also saves it in a file "
             "in your downloads (secret-key-\u2026.csv). Delete that file.\n\nThe key stays on this computer. Claude never sees it.")
-    try:
-        key = signin.ask(NAME, text, f"{plane.web}/settings/profile/api-tokens/")
-    except signin.NoWindow as e:
-        raise Refused(f"there's no screen here to ask on ({e}): the user runs `python3 {os.path.abspath(sys.argv[0])} sign-in` in a "
-                      "terminal of their own, in this folder")
-    if not key:
-        raise Refused("no key was given, so nothing has changed")
-    if not signin.KEY_RE.fullmatch(key):
-        raise Refused("what they pasted isn't a key: a key is one long word. Nothing has changed, so run it again")
-    plane.key = key
-    try:
-        frame = plane.frame(anew=True)
-    except WrongKey:
-        raise Refused("Plane doesn't know the key they pasted, so nothing has changed: run it again, and they copy the whole of it")
-    try:
-        place = signin.keep(plane.account, key)
-    except (OSError, ValueError) as e:
-        raise Refused(f"the key works, and couldn't be kept: {e}")
+    frame, place, more = plane.sign_in(text, f"{plane.web}/settings/profile/api-tokens/", lambda: plane.frame(anew=True))
     account, name, role, _ = frame["people"][frame["me"]]
     lacks = plane.lacking()
     said = [f"signed in to Plane as {name or account}, {'an admin' if role > MEMBER else 'a member'} of \u201c{frame['name']}\u201d. The key is in {place}",
@@ -138,14 +88,11 @@ def sign_in(settings):
     if lacks:
         who = "run" if role > MEMBER else "an admin of it in Plane runs"
         said.append(f"The project isn't set up for relay yet ({len(lacks)} states and labels are missing): {who} `tickets.py setup`")
-    if os.environ.get(KEY_VAR, "").strip() not in ("", key):
-        said.append(f"But {KEY_VAR} is set here, and goes before it: whoever started this session takes that out")
-    return ". ".join(said)
+    return ". ".join(said + more)
 
 
-def plain(name):
-    """A state's or a label's name, however somebody spelled it: "Ready for release", "ready_for_release"."""
-    return re.sub(r"[\W_]+", " ", name or "").strip().casefold()
+def _source():
+    return webapi.source(__file__, richtext.__file__)
 
 
 def utc(at):
@@ -154,46 +101,9 @@ def utc(at):
     return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-class _Stay(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None  # a key goes to the address it's for, and never on to another
+class Plane(webapi.App, board.Numbered):
+    NAME, KEY_VAR, SIGN_IN, BUSY, ELSEWHERE = NAME, KEY_VAR, SIGN_IN, BUSY, ": see tracker.url in the project's config"
 
-
-def _source():
-    """The code that reads what Plane gives."""
-    found = b""
-    for path in (__file__, richtext.__file__):
-        with open(path, "rb") as f:
-            found += f.read()
-    return found
-
-
-def _opener():
-    trusted = ssl.create_default_context()
-    if not trusted.cert_store_stats()["x509_ca"]:  # python.org's Python for the Mac comes without certificates
-        for path in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"):
-            if os.path.exists(path):
-                trusted.load_verify_locations(path)
-                break
-    return urllib.request.build_opener(_Stay, urllib.request.HTTPSHandler(context=trusted))
-
-
-def _words(body):
-    """What an answer that says no says, in one line."""
-    text = body.decode("utf-8", "replace")
-    try:
-        said = json.loads(text)
-    except ValueError:
-        said = re.sub(r"<[^>]*>", " ", text)
-    if isinstance(said, dict):
-        def flat(v):
-            return "; ".join(map(str, v)) if isinstance(v, list) else str(v)
-        said = "; ".join(flat(v) if k in ("error", "detail", "error_message", "message", "non_field_errors") else f"{k}: {flat(v)}"
-                         for k, v in said.items() if k != "error_code")
-    return " ".join(str(said).split())[:300]
-
-
-class Plane:
     def __init__(self, workspace, project, url=None, keys=None, kept_in=None):
         m = re.match(r"(https?://[^/\s?#]+)", (url or CLOUD).strip(), re.I)
         if not m:
@@ -203,91 +113,21 @@ class Plane:
         self.web = CLOUD if self.api == CLOUD_API else self.web
         self.workspace, self.short = workspace.strip().strip("/"), project.strip().upper()
         self.shorts = {self.short, *(k.upper() for k in keys or ())}  # those its numbers have started with
-        self.account = f"{self.web.split('://')[1]}/{self.workspace}"
-        self.file = os.path.join(kept_in, KEPT) if kept_in else None
-        self.seconds = 60  # how long one call may take
-        self.lock, self.resting, self.patience, self.until, self.began = threading.RLock(), threading.Lock(), PATIENCE, 0, None
-        self._key = self._opener = self._kept = None
+        super().__init__(f"{self.api}/api/v1", f"{self.web.split('://')[1]}/{self.workspace}", kept_in and os.path.join(kept_in, KEPT))
         # Of this run alone: whether everything was read, the items it read by themselves or wrote ({number: Plane's own ID}), the
         # comments it read, by item, the ones it wrote, and whether the project's states, labels and people were read again.
-        self.whole, self.own, self.said, self.wrote, self.renewed, self.dirty = False, {}, {}, set(), False, False
+        self.whole, self.own, self.said, self.wrote, self.renewed = False, {}, {}, set(), False
 
     # ---------- calls ----------
 
-    @property
-    def key(self):
-        if self._key is None:
-            self._key = os.environ.get(KEY_VAR, "").strip() or signin.kept(self.account)
-            if self._key is None:
-                raise Unreachable(SIGN_IN)
-        return self._key
+    def headers(self):
+        return {"X-API-Key": self.key}
 
-    @key.setter
-    def key(self, key):
-        self._key, self._kept = key, None
-
-    def call(self, method, path, data=None, again=None):
-        """Plane's answer, read from JSON. A read that gets none is tried again where there's time for it; a write never is: it
-        may have been made."""
-        if self.patience < 0:
-            raise Unreachable(BUSY)
-        left = self.seconds
-        if left <= 30:  # the guard's: its own time runs out, so all it asks has as long as two calls
-            self.began = self.began or time.time()
-            left = min(left, self.began + 2 * left - time.time())
-            if left <= 0:
-                raise Unreachable("Plane didn't answer in time")
-        again = (AGAIN if method == "GET" and self.seconds > 30 else ()) if again is None else again  # the guard has no time for it
-        self._opener = self._opener or _opener()
-        request = urllib.request.Request(
-            f"{self.api}/api/v1/{path}", method=method, data=None if data is None else json.dumps(data).encode("utf-8"),
-            headers={"X-API-Key": self.key, "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "relay"})
-        try:
-            with self._opener.open(request, timeout=left) as answer:
-                body = answer.read()
-            return json.loads(body) if body.strip() else None
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                self.rest(e.headers)
-                return self.call(method, path, data, again)
-            if e.code < 500:
-                raise self.no(e.code, _words(e.read()), method, e.headers.get("Location"))
-            why = f"it said {e.code}"
-        except ValueError:
-            raise Refused(f"what answers at {self.api} isn't Plane's API: see tracker.url in the project's config")
-        except (OSError, http.client.HTTPException) as e:
-            why = getattr(e, "reason", None) or e
-        if again:
-            time.sleep(again[0])
-            return self.call(method, path, data, again[1:])
-        raise Unreachable(f"Plane didn't answer ({why})" + ("" if method == "GET" else
-                          ". Look before trying again: the change may have been made"))
-
-    def rest(self, headers):
-        """Wait until Plane takes calls again, unless this run has waited long enough."""
-        wait = 10
-        for name in ("Retry-After", "X-RateLimit-Reset"):
-            if (headers.get(name) or "").isdigit():
-                wait = int(headers[name]) if name == "Retry-After" else int(headers[name]) - time.time()
-                break
-        if self.lock.acquire(blocking=False):  # it may be stopped while it waits
-            self.save()
-            self.lock.release()
-        with self.resting:  # never self.lock: whoever holds that may be waiting for this call
-            until = time.time() + min(max(wait, 0), 60) + 0.5
-            self.patience -= max(0, until - max(self.until, time.time()))  # several calls that wait at once wait once
-            self.until = max(self.until, until)
-        if self.patience < 0 or self.seconds <= 30:
-            raise Unreachable(BUSY)
-        time.sleep(max(0, self.until - time.time()))
-
-    def no(self, status, said, method, moved=None):
+    def no(self, status, body, method, headers):
         """What to say of a call that Plane refused."""
+        said, moved = webapi.words(body), headers.get("Location")
         if status == 401 or "token is not valid" in said:
-            if self.key == os.environ.get(KEY_VAR, "").strip():
-                return WrongKey(f"the key in {KEY_VAR} doesn't work, or no longer does: whoever started this session sets another")
-            return WrongKey("the key kept here for Plane doesn't work, or no longer does. Run `tickets.py sign-in` again: the user "
-                               "gives it a new one")
+            return self.wrong_key()
         if moved:
             return Refused(f"Plane has moved to {moved.split('/api/')[0]}: put that in tracker.url, in the project's config")
         if status == 404:
@@ -311,38 +151,13 @@ class Plane:
 
     # ---------- what's kept ----------
 
-    @property
-    def kept(self):
-        """What was read of the project here, in this run or an earlier one with the same key: {"of": which project, "frame", "items":
-        {Plane's own ID: the item}, "until": the last change that a whole reading of them has seen, "read": when that went to the end,
-        "notes": {the same ID: {"of": when it had last changed, "notes": its comments}}, "wrote": {the same ID: the comments this machine
-        has just written}}."""
-        with self.lock:
-            if self._kept is None:
-                # With another key, or once what reads it has changed, all of it is read again: a text read another way is another text.
-                of = [self.api, self.workspace, self.short, *(hashlib.sha256(x).hexdigest()[:12] for x in (self.key.encode(), _source()))]
-                try:
-                    with open(self.file or "", encoding="utf-8") as f:
-                        self._kept = json.load(f)
-                except (OSError, ValueError):
-                    pass
-                if not isinstance(self._kept, dict) or self._kept.get("of") != of:
-                    self._kept = {"of": of, "frame": None, "items": {}, "until": "", "read": 0, "notes": {}, "wrote": {}}
-            return self._kept
-
-    def save(self):
-        """Keep it for the next run. Where that can't be, relay only asks Plane for more."""
-        with self.lock:
-            if not self.file or not self.dirty:
-                return
-            fresh = f"{self.file}.{os.getpid()}"
-            try:
-                with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-                    json.dump(self.kept, f, ensure_ascii=False)
-                os.replace(fresh, self.file)
-                self.dirty = False
-            except OSError:
-                pass
+    def blank(self):
+        """What's kept: {"of": which project it's of, "frame", "items": {Plane's own ID: the item}, "until": the last change that a whole
+        reading of them has seen, "read": when that went to the end, "notes": {the same ID: {"of": when it had last changed, "notes": its
+        comments}}, "wrote": {the same ID: the comments this machine has just written}}."""
+        # With another key, or once what reads it has changed, all of it is read again: a text read another way is another text.
+        of = [self.api, self.workspace, self.short, *(hashlib.sha256(x).hexdigest()[:12] for x in (self.key.encode(), _source()))]
+        return {"of": of, "frame": None, "items": {}, "until": "", "read": 0, "notes": {}, "wrote": {}}
 
     def frame(self, anew=False):
         """How the project is set up: its ID and name, its states, labels and people, and which of them the key is for."""
@@ -407,24 +222,10 @@ class Plane:
         """The states and labels relay needs that the project hasn't got: [("states" or "labels", what to make)]."""
         f = self.frame()
         states, labels = {plain(name) for name, _ in f["states"].values()}, {plain(name) for name in f["labels"].values()}
-        return ([("states", {"name": name, "group": group, "color": colour}) for name, (group, colour) in BOARD.items() if plain(name) not in states]
+        return ([("states", {"name": name, "group": group, "color": colour}) for name, (group, colour) in GROUPS.items() if plain(name) not in states]
                 + [("labels", {"name": name, "color": colour}) for name, colour in LABELS.values() if plain(name) not in labels])
 
     # ---------- items ----------
-
-    def number(self, id):
-        """The number in an item's ID: 14 of SHOP-14, shop-14, 14, #14 or its address."""
-        m = re.fullmatch(r"#?(?:([^\W_]+)-)?(\d+)", str(id).split("?")[0].rstrip("/").rsplit("/", 1)[-1].strip())
-        if not m or m.group(1) and m.group(1).upper() not in self.shorts:
-            raise Refused(f"\u201c{id}\u201d isn't the number of an item in this project: those look like {self.short}-14")
-        return int(m.group(2))
-
-    def called(self, said):
-        """An item's number as Plane writes it, or None when that's none of this project's."""
-        try:
-            return f"{self.short}-{self.number(said)}"
-        except Refused:
-            return None
 
     def _put(self, raw, by_itself=False):
         """Keep an item as Plane has just given it, unless what's here is newer. Its ID in Plane. In a list, one that hasn't changed
@@ -458,11 +259,6 @@ class Plane:
                 return here[0]
             self.own[n] = self._put(raw, True)
         return self.own[n]
-
-    @staticmethod
-    def lately(entry):
-        """Whether this machine wrote an item or a comment so short a time ago that Plane's answer may not have it yet."""
-        return time.time() - entry["wrote"] < LAG
 
     def all(self):
         """Every item in the project as it is now, those of no kind of relay's too: {Plane's own ID: the item}. The last one changed
@@ -512,20 +308,16 @@ class Plane:
             cursor = {"cursor": d["next_cursor"]}
 
     def kind(self, entry):
-        names = {plain(self.named("labels", x)) for x in entry["labels"]}
-        return next((k for k, (label, _) in LABELS.items() if plain(label) in names), None)
+        return board.kind_of(self.named("labels", x) for x in entry["labels"])
 
     def item(self, id):
         e = self.kept["items"][id]
         kind, (state, group) = self.kind(e), self.named("states", e["state"]) or ("", "")
-        stage = next((s for s, name in STATES.get(kind, {}).items() if plain(name) == plain(state)), None)
-        shut = next((s for s, name in SHUT.items() if plain(name) == plain(state)), None) if kind == "tad" else None
-        # A column that says nothing of this kind. One that means "called off" says enough.
-        where = state if kind not in (None, "tad") and stage is None and group != "cancelled" else ""
+        stage, open, where = board.stand(kind, state, group == "completed", group == "cancelled")
         above, text = self.above(e), MENTION_RE.sub(lambda m: self.mention(m.group(1)) or m.group(), e["text"])
         text = numbered(text, self.called) if kind in ("release", "sprint") else text  # somebody may have written "- 14: …" there by hand
-        return Item(f"{self.short}-{e['n']}", kind, e["title"], text, stage or shut, f"{self.web}/{self.workspace}/browse/{self.short}-{e['n']}/",
-                    above and f"{self.short}-{above['n']}", stage not in DONE if stage else group not in ("completed", "cancelled"), e["at"],
+        return Item(f"{self.short}-{e['n']}", kind, e["title"], text, stage, f"{self.web}/{self.workspace}/browse/{self.short}-{e['n']}/",
+                    above and f"{self.short}-{above['n']}", open, e["at"],
                     author=self.who(e["by"])[0], person=", ".join(x for x in (self.who(p)[0] for p in e["who"]) if x), where=where)
 
     def mention(self, about):
@@ -631,8 +423,7 @@ class Plane:
         elif open is not None:
             if item.kind != "tad":  # only a TAD is ever closed at the stage it has: with its RD
                 raise Refused(f"{item} can't be {'opened' if open else 'closed'} by itself in Plane: it goes by its state there")
-            stage = item.stage or "draft"  # None: somebody moved it to a state that's no TAD's
-            change["state"] = self.state("tad", stage) if open else self.state_id(SHUT["approved" if stage == "approved" else "draft"])
+            change["state"] = self.state_id(board.closing(item.stage, open))
         self.written(self.call("PATCH", f"{self.frame()['at']}/work-items/{self.look(id)}/", change))
 
     def assign(self, id, person):
@@ -652,7 +443,7 @@ class Plane:
         return sorted((account, name) for account, name, role, here in self.frame()["people"].values() if role >= MEMBER and here)
 
     def state(self, kind, stage):
-        return self.state_id(STATES[kind][stage])
+        return self.state_id(board.STAGES[kind][stage])
 
     def state_id(self, name):
         return self.one("states", name, lambda s: s[0])
@@ -726,7 +517,7 @@ class Plane:
         self.frame(anew=True)
         made = [what for what, _ in lacks]
         return (f"\u201c{frame['name']}\u201d ({self.short}) is ready: {made.count('states')} states and {made.count('labels')} labels made, "
-                f"{len(BOARD) + len(LABELS) - len(made)} were there. " + (
+                f"{len(GROUPS) + len(LABELS) - len(made)} were there. " + (
                     "It closes or archives old items by itself, and relay no longer finds an archived one: switch that off (project settings, "
                     "Automations). " if frame["tidies"] else "") + "Plane's own workflows, and its moving of items with pull requests, stay off for "
                 "it: relay does both, by the team's rules")

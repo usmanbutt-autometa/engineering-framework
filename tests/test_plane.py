@@ -5,7 +5,6 @@ import json
 import os
 import re
 import stat
-import subprocess
 import sys
 import time
 import unittest
@@ -14,210 +13,62 @@ import unittest.mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "hooks-handlers"), HERE]
+import on_a_board  # noqa: E402
 import test_guard  # noqa: E402
 import test_plans  # noqa: E402
 from fake_plane import Answer, FakePlane  # noqa: E402
+from on_a_board import EO, KEPT, PE, PO  # noqa: E402
 from test_guard import GuardCase, add_config, make_repo  # noqa: E402
-from test_tickets import COMMIT, SCRIPT, ready_bug, ready_meeting, ready_rd, ready_release, ready_tad, ready_ticket  # noqa: E402
+from test_tickets import ready_bug, ready_meeting, ready_rd, ready_tad, ready_ticket  # noqa: E402
 import plans  # noqa: E402
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
-import turns  # noqa: E402
 
-PO, EO, PE = ("sam", "product_owner"), ("nina", "engineering_owner"), ("sam", "principal_engineer")
-KEPT = os.path.join(".git", "relay-tickets.json")
 
 
 def setUpModule():
     test_guard.setUpModule()
 
 
-class PlaneCase(unittest.TestCase):
+class PlaneCase(on_a_board.Case):
+    FAKE, KEY = FakePlane, "RELAY_PLANE_KEY"
+
     def setUp(self):
-        self.plane = FakePlane()
-        self.addCleanup(self.plane.close)
-        self.repo = make_repo()
-        self.configure()
-        self.go(*PO, "setup")
+        super().setUp()
+        self.plane = self.app
 
-    def configure(self, **more):
-        self.tracker = {"kind": "plane", "workspace": "acme", "project": "SHOP", "url": self.plane.url, **more}
-        add_config(self.repo, extra={"tracker": self.tracker})
+    def settings(self):
+        return {"kind": "plane", "workspace": "acme", "project": "SHOP", "url": self.app.url}
 
-    def go(self, who, role, *args, text=None, **env):
-        """The real command, as somebody with a key of their own: (its exit code, what it printed)."""
-        given = {k: v for k, v in os.environ.items() if k != "RELAY_ROLE"}
-        given.update({"RELAY_ROLE": role, "RELAY_PLANE_KEY": f"key-of-{who}", **env})
-        p = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo, env=given, input=text or "", capture_output=True, encoding="utf-8")
-        return p.returncode, (p.stdout + p.stderr).strip()
+    def ticks(self, number):
+        return [x == "true" for x in re.findall('data-checked="(.*?)"', self.app.item(number)["description_html"])]
 
-    def done(self, *args, **kw):
-        code, said = self.go(*args, **kw)
-        self.assertEqual(code, 0, said)
-        return said
+    def edit(self, number, old, new):
+        self.app.by_hand(number, html=self.app.item(number)["description_html"].replace(old, new))
 
-    def refused(self, why, *args, **kw):
-        code, said = self.go(*args, **kw)
-        self.assertEqual(code, 1, said)
-        self.assertIn(why, said)
-
-    def make(self, who, role, kind, title, text, *more):
-        return re.search(r"created (\S+)", self.done(who, role, "create", kind, "--title", title, "--file", "-", *more, text=text)).group(1)
-
-    def version(self, id):
-        return re.search(r"^version: (\S+)$", self.done("sam", "", "show", id), re.M).group(1)
-
-    def tool(self, who="sam", **settings):
-        """The connector itself, in this process."""
-        project = relay_config.Project({"tracker": self.tracker}, self.repo, "code")
-        self.module = tickets.connector(project)
-        tool = self.module.connect({**self.tracker, "kept_in": os.path.join(self.repo, ".git"), **settings})
-        tool.key = f"key-of-{who}"
-        return tool
-
-    def waits(self, then=None):
-        """Time for the connector, which passes only as it waits: a list of how long it did, each time. then: what happens after."""
-        waited, now = [], [time.time()]
-
-        def sleep(seconds):
-            waited.append(seconds)
-            until = now[0] + seconds
-            time.sleep(0.05)  # so that others who wait do so at the same time
-            now[0] = max(now[0], until)
-            if then:
-                then()
-        patched = unittest.mock.patch.object(self.module, "time", unittest.mock.Mock(sleep=sleep, time=lambda: now[0]))
-        patched.start()
-        self.addCleanup(patched.stop)
-        return waited
-
-    def kept(self):
-        with open(os.path.join(self.repo, KEPT), encoding="utf-8") as f:
-            return json.load(f)
+    def addresses(self, number):
+        return [f"{self.app.url}/acme/browse/SHOP-{number}/"]
 
 
-class Process(PlaneCase):
+class Process(on_a_board.Process, PlaneCase):
     """relay's process, held on Plane."""
 
-    def test_an_rd_to_its_release(self):
-        rd = self.make(*PO, "rd", "Forgot password", ready_rd(), "--stage", "ready")
-        self.assertEqual((rd, self.plane.state(1), self.plane.labels(1)), ("SHOP-1", "Ready", ["RD"]))
-        tad = self.make(*EO, "tad", "Forgot password", ready_tad(), "--parent", rd, "--stage", "in_review")
-        ticket = ["create", "ticket", "--title", "Page", "--parent", rd, "--file", "-"]
-        self.refused("TAD SHOP-2 is waiting for the Principal engineer's approval", *EO, *ticket, text=ready_ticket())
-        self.refused("only the Principal engineer may answer", *EO, "approve", tad, "--version", self.version(tad))
-        self.done(*PE, "approve", tad, "--version", self.version(tad), "--text", "Good, 5 < 6.")
-        self.assertEqual(self.plane.state(2), "Approved")
-        self.assertIn("<code>relay:approved by=principal_engineer version=", self.plane.said(2)[0])
-        shown = self.done("nina", "", "show", tad, "--notes")
-        for line in ("under: SHOP-1  RD  [ready]", "approval: approved (Principal engineer)", "A link by email.",
-                     "--- sam, 2027-01-03\n**Principal engineer:** approved"):
-            self.assertIn(line, shown)
-        self.assertNotIn("relay:approved", shown)  # what's said to relay itself
-        self.done(*EO, *ticket, text=ready_ticket())
-        self.done(*EO, "start", "SHOP-3", "--file", "-", text="The page first.\n\n```\na\n\nb\n```")
-        self.assertEqual([self.plane.state(n) for n in (1, 3)], ["In Progress", "In Progress"])
-        self.assertIn("| Plan approved | Engineering owner, nina | 2027-01-03, [ticket SHOP-3](", self.done(*EO, "record", "SHOP-3"))
-        for (who, role), stage, state in ((EO, "in_review", "In Review"), (EO, "staging", "Staging"), (PO, "ready_for_release", "Ready for Release")):
-            self.done(who, role, "move", "SHOP-3", stage, "--text", "x")
-            self.assertEqual(self.plane.state(3), state)
-        release = self.make(*EO, "release", "v1.0.0", ready_release("SHOP-3"), "--stage", "in_review")
-        for who, role in (PO, EO):
-            self.done(who, role, "approve", release, "--version", self.version(release))
-        self.done(*EO, "move", release, "released", "--text", "It answers.")
-        self.assertEqual([self.plane.state(n) for n in (1, 2, 3, 4)], ["Released", "Done", "Released", "Released"])
-        self.assertEqual(self.done("sam", "", "list"), "nothing found")
-        self.assertIn("SHOP-2  TAD  [approved]", self.done("sam", "", "list", "--all"))
-        self.done(*EO, "move", release, "rolled_back", "--text", "It didn't.")
-        self.assertEqual([self.plane.state(n) for n in (1, 2, 3, 4)], ["In Progress", "Approved", "Ready for Release", "Rolled Back"])
-
-    def test_a_change_in_the_app_ends_an_approval_and_saving_it_again_doesnt(self):
+    def test_saving_a_text_again_leaves_its_approval(self):
         rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
         tad = self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
         self.done(*PE, "approve", tad, "--version", self.version(tad))
+        self.assertIn("<code>relay:approved by=principal_engineer version=", self.plane.said(2)[0])
         text = self.plane.item(2)["description_html"]
         saved = re.sub(r"<(p|h2|h3)>", r'<\1 class="editor-block" data-id="3f">', text).replace("<div>", "").replace("</div>", "")
         self.plane.by_hand(2, html=saved)  # opened in the app and saved as it was
         self.assertIn("approval: approved", self.done("nina", "", "show", tad))
-        self.plane.by_hand(2, html=saved.replace("A link by email", "A link by SMS"))
-        self.assertIn("approval: none now: its text changed after it was approved", self.done("nina", "", "show", tad))
-        self.refused("changed after it was approved", *EO, "create", "ticket", "--title", "T", "--parent", rd, "--file", "-", text=ready_ticket())
 
-    def test_a_card_somebody_drags(self):
-        """The board says where it stands. That somebody decided something is said by their word alone."""
-        self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
-        self.plane.by_hand(1, state="In Progress")
-        self.assertIn("not started: somebody only moved it to in_progress, and nobody has approved a plan. `start` takes it", self.done(*EO, "show", "1"))
-        self.assertIn("show its plan first: somebody only moved it to in_progress", self.done(*EO, "waiting"))
-        self.done(*EO, "start", "1", "--file", "-", text="The route.")
-        self.assertNotIn("not started", self.done(*EO, "show", "1"))
-        self.plane.by_hand(1, state="Ready for Release")
-        self.assertIn("say what you tried: somebody only moved it to ready_for_release", self.done(*PO, "waiting"))
-        release = self.make(*EO, "release", "v1.0.0", ready_release("1"), "--stage", "in_review")
-        self.assertIn("nobody has said what they tried: SHOP-1", self.done(*PO, "show", release))
-        self.done(*PO, "note", "1", "--text", "Tried it on staging.")
-        self.assertNotIn("nobody has said", self.done(*PO, "show", release))
-        self.assertNotIn("say what you tried", self.done(*PO, "waiting"))
-
-    def test_a_ticket_somebody_puts_in_done(self):
-        """That's no place for a ticket: is it merged, tried, out?"""
-        self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
-        self.make(*PO, "meeting", "Call", ready_meeting("2026-12-01"))
-        self.plane.by_hand(1, state="Done")
-        self.plane.by_hand(2, state="Cancelled")  # which says enough, of anything
-        self.assertEqual(re.findall(r"^SHOP-\d+ .*?\]", self.done(*EO, "list"), re.M), ["SHOP-1  bug  [in “Done”, which is none of its stages]"])
-        said = self.done(*EO, "waiting")
-        self.assertIn("SHOP-1 “Broken”: say where it is: somebody put it in “Done”, which is none of its stages (`move SHOP-1 <stage>`)", said)
-        self.assertNotIn("SHOP-2", said)
-        self.refused("goes out with a release", *EO, "move", "1", "released")
-        self.done(*EO, "move", "1", "staging")
-        self.assertEqual((self.plane.state(1), "say where it is" in self.done(*EO, "waiting")), ("Staging", False))
-
-    def test_a_release_that_was_cut_short_says_what_is_left(self):
-        for n in range(3):
-            self.make(*PO, "bug", f"Bug {n}", ready_bug(), "--stage", "todo")
-            self.plane.by_hand(n + 1, state="Ready for Release")
-            self.done(*PO, "note", str(n + 1), "--text", "Tried it.")
-        release = self.make(*EO, "release", "v1.0.0", ready_release("1", "2", "3"), "--stage", "in_review")
-        for who in (PO, EO):
-            self.done(*who, "approve", release, "--version", self.version(release))
-        self.plane.by_hand(1, state="Released")
-        self.assertIn("finish sending it out: that was cut short, with SHOP-1 out already. `move SHOP-4 released` once more", self.done(*EO, "waiting"))
-        self.assertIn("out already: SHOP-1", self.done(*EO, "show", release))
-        self.done(*EO, "move", release, "released", "--text", "It answers.")
-        self.assertEqual({self.plane.state(n) for n in (1, 2, 3, 4)}, {"Released"})
-
-    def test_the_same_text_in_another_style(self):
-        """Plane gives a table back its own way, so an approved text written so again has not changed."""
+    def test_a_question_somebody_writes_by_hand(self):
         rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
-        text = ready_tad(Decisions="| A | B |\n|---|---|\n| 1 | 2 |")
-        tad = self.make(*EO, "tad", "One", text, "--parent", rd, "--stage", "in_review")
-        self.done(*PE, "approve", tad, "--version", self.version(tad))
-        self.refused("nothing to change", *EO, "revise", tad, "--why", "x", "--file", "-", text=text.replace("|---|---|", "| --- | :--- |"))
-        self.assertEqual(self.plane.state(2), "Approved")
-
-    def test_a_tad_closes_and_opens_with_its_rd(self):
-        rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
-        tad = self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
-        self.done(*PO, "move", rd, "rejected")
-        self.assertEqual([self.plane.state(n) for n in (1, 2)], ["Cancelled", "Cancelled"])
-        self.assertEqual(self.done("sam", "", "list"), "nothing found")
-        self.done(*PO, "move", rd, "ready")
-        self.assertEqual([self.plane.state(n) for n in (1, 2)], ["Ready", "Draft"])  # what it's worth has to be looked at again
-        self.done(*EO, "move", tad, "in_review")
-        self.done(*PE, "approve", tad, "--version", self.version(tad))
-        self.done(*PO, "move", rd, "on_hold")
-        self.assertEqual(self.plane.state(2), "Approved")
-        self.done(*PO, "move", rd, "rejected")
-        self.assertEqual(self.plane.state(2), "Done")  # it was approved, and that's still to be seen
-        self.done(*PO, "move", rd, "ready")
-        self.assertEqual(self.plane.state(2), "Approved")
-        self.plane.by_hand(2, state="Backlog")  # which is no place for a TAD
-        self.done(*PO, "move", rd, "rejected")
-        self.assertEqual(self.plane.state(2), "Cancelled")
-        self.plane.by_hand(2, state="Released")  # nor is that
-        self.done(*PO, "move", rd, "ready")
-        self.assertEqual(self.plane.state(2), "Draft")
+        self.plane.say(1, "nina", "<p><strong>Engineering owner to Product owner:</strong> How long is a link good for?</p>")
+        self.assertRegex(self.done(*PO, "waiting"), r"RD SHOP-1 “One”: answer the Engineering owner: .*How long")
+        self.done(*PO, "note", rd, "--text", "An hour.")
+        self.assertNotIn("How long", self.done(*PO, "waiting"))
 
     def test_whose_word_counts(self):
         rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
@@ -233,39 +84,6 @@ class Process(PlaneCase):
         self.plane.say(2, "lee", mark)  # who was a member as they wrote it, and has left since
         self.assertIn("approval: approved", self.done("nina", "", "show", tad))
 
-    def test_waiting_reads_the_whole_board(self):
-        rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
-        self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
-        self.assertIn("RD SHOP-1 “One” [ready]: TAD SHOP-2 is with the Principal engineer", self.done(*EO, "waiting", "1"))
-        self.plane.say(1, "nina", "<p><strong>Engineering owner to Product owner:</strong> How long is a link good for?</p>")
-        said = self.done(*PO, "waiting")
-        self.assertRegex(said, r"For the Product owner: 1\n.*RD SHOP-1 “One”: answer the Engineering owner: .*How long")
-        self.done(*PO, "note", rd, "--text", "An hour.")
-        self.assertIn("For the Product owner: nothing", self.done(*PO, "waiting"))
-
-    def test_what_a_ticket_depends_on_by_its_number(self):
-        self.plane.db["labels"]["l-x"] = "Someone else's"
-        for title in ("First", "Second"):
-            self.make(*PO, "bug", title, ready_bug(), "--stage", "todo")
-        tool = self.tool()
-        items = {i.id: i for i in tool.find()}
-        for needs, wanted in (("SHOP-1", ["SHOP-1"]), ("- shop-1, for its table", ["SHOP-1"]), ("- [ ] #1", ["SHOP-1"]), ("- 1 and 2", ["SHOP-1"]),
-                              ("- [ ] 1", ["SHOP-1"]), ("- [x] 1", []), ("The 1 page we have", []), ("- [ ] 1 key from the client", []), ("OPS-1", []),
-                                  ("PR #1", []), ("PR #7, then ticket 1", ["SHOP-1"]), ("Ticket 1 first", ["SHOP-1"]), ("after tickets 7 and 1", ["SHOP-1"]),
-                                  ("ticket 12", []), ("ticket 1.5", [])):
-            items["SHOP-2"].body = ready_bug() + f"\n\n## Depends on\n\n{needs}"
-            board = turns.Board.__new__(turns.Board)
-            board.items, board.open = list(items.values()), items
-            self.assertEqual(board.first(items["SHOP-2"]), wanted, needs)
-
-    def test_a_sprint_and_a_meeting_have_their_place(self):
-        id = self.make(*PO, "meeting", "Call", ready_meeting("2026-12-01", **{"To do": "- [ ] Product owner: ask for the logo, by 2027-01-08"}))
-        self.assertEqual((self.plane.state(1), self.plane.labels(1)), ("In Progress", ["Meeting"]))
-        self.assertIn('data-checked="false"', self.plane.item(1)["description_html"])
-        self.done(*PO, "got", id, "--what", "logo")
-        self.assertEqual(self.plane.state(1), "Done")
-        self.assertIn('data-checked="true"', self.plane.item(1)["description_html"])
-        self.assertRegex(self.done("sam", "", "show", id), r"- \[x\] Product owner: ask for the logo, by 2027-01-08 \(done \d{4}-\d\d-\d\d\)")
 
 
 class Items(PlaneCase):
@@ -275,14 +93,14 @@ class Items(PlaneCase):
         module = self.tool() and self.module
         for kind in tickets.KINDS:
             self.assertIn(kind, module.LABELS)
-            self.assertEqual(list(module.STATES[kind]), list(tickets.STAGES[kind]))
-            self.assertEqual(len(set(module.STATES[kind].values())), len(tickets.STAGES[kind]), kind)  # no two in one
-            for stage, state in module.STATES[kind].items():
-                self.assertEqual(module.BOARD[state][0] in ("completed", "cancelled"), stage in tickets.DONE, (kind, stage))
-        self.assertEqual({s for states in module.STATES.values() for s in states.values()}, set(module.BOARD))
+            self.assertEqual(list(module.board.STAGES[kind]), list(tickets.STAGES[kind]))
+            self.assertEqual(len(set(module.board.STAGES[kind].values())), len(tickets.STAGES[kind]), kind)  # no two in one
+            for stage, state in module.board.STAGES[kind].items():
+                self.assertEqual(module.GROUPS[state][0] in ("completed", "cancelled"), stage in tickets.DONE, (kind, stage))
+        self.assertEqual({s for states in module.board.STAGES.values() for s in states.values()}, set(module.GROUPS))
         for kind in tickets.KINDS:
             n = self.plane.add(kind, labels=[module.LABELS[kind][0]])
-            for stage, state in module.STATES[kind].items():
+            for stage, state in module.board.STAGES[kind].items():
                 self.plane.by_hand(n, state=state)
                 item = self.tool().get(n)
                 self.assertEqual((item.kind, item.stage, item.open), (kind, stage, stage not in tickets.DONE))
@@ -316,16 +134,6 @@ class Items(PlaneCase):
         self.assertIsNone(self.tool().get(other).parent)
         self.assertEqual([i.title for i in self.tool().children(rd)], ["Two"])
 
-    def test_how_its_number_can_be_said(self):
-        self.make(*PO, "bug", "Broken", ready_bug())
-        for said in ("SHOP-1", "shop-1", "#1", "1", "#SHOP-1", f"{self.plane.url}/acme/browse/SHOP-1/"):
-            self.assertIn("SHOP-1  bug", self.done("sam", "", "show", said))
-        for said, why in (("OPS-1", "isn't the number of an item in this project: those look like SHOP-14"), ("abc", "isn't the number"),
-                          ("SHOP-9", "there's no SHOP-9 in Plane")):
-            self.refused(why, "sam", "", "show", said)
-        self.configure(keys=["OLD"])  # the project had another short name
-        self.assertIn("SHOP-1  bug", self.done("sam", "", "show", "OLD-1"))
-
     def test_whose_it_is(self):
         self.make(*PO, "bug", "Broken", ready_bug())
         self.assertEqual(self.done("sam", "", "people"), "nina  Nina Shah\nsam  Sam Reed")  # no guest, and nobody who left
@@ -337,23 +145,6 @@ class Items(PlaneCase):
             self.assertRaises(tickets.Refused, self.tool().assign, "SHOP-1", who)
         self.done(*EO, "assign", "SHOP-1", "nobody")
         self.assertEqual(self.plane.item(1)["assignees"], [])
-
-    def test_its_number_in_a_list(self):
-        """In what a release or a sprint holds, however somebody writes it, also by hand in the app."""
-        for n in range(3):
-            self.make(*PO, "bug", f"Bug {n}", ready_bug(), "--stage", "todo")
-            self.plane.by_hand(n + 1, state="Ready for Release")
-        release = self.make(*EO, "release", "v1.0.0", ready_release("1", "#2", "shop-3"), "--stage", "in_review")
-        self.assertIn("- SHOP-1: a thing\n- SHOP-2: a thing\n- SHOP-3: a thing", self.done("sam", "", "show", release))
-        self.assertIn("SHOP-3: a thing", self.plane.item(4)["description_html"])
-        self.done(*PO, "approve", release, "--version", self.version(release))
-        self.plane.by_hand(4, html=self.plane.item(4)["description_html"].replace("SHOP-2", "2"))
-        self.assertIn("- SHOP-2: a thing", self.done("sam", "", "show", release))
-        self.assertIn("waiting (Engineering owner)", self.done("sam", "", "show", release))  # it says the same, so the approval stands
-        said = self.done(*EO, "revise", release, "--why", "Without the third.", "--file", "-", text=ready_release("#1", "2"))
-        self.assertIn("- - SHOP-3: a thing", said)
-        self.assertNotIn("SHOP-1", said.split("as it was:")[1])  # it says what changed, and that line didn't
-        self.refused("there's no SHOP-9", *EO, "create", "release", "--title", "v1.1.0", "--stage", "in_review", "--file", "-", text=ready_release("1", "9"))
 
     def test_a_picture_stays_as_it_was_drawn(self):
         drawn = '<image-component src="abc" width="612px" alignment="center" id="7" status="uploaded"></image-component>'
@@ -408,9 +199,6 @@ class Items(PlaneCase):
         self.refused("is too long to read there", *PO, "create", "rd", "--title", "x", "--file", "-", text="x" * 200_001)
         self.make(*PO, "bug", "x" * 255, ready_bug())
 
-    def test_only_a_tad_is_closed_where_it_is(self):
-        self.make(*PO, "bug", "Broken", ready_bug())
-        self.assertRaisesRegex(tickets.Refused, "can't be closed by itself in Plane", self.tool().update, "1", open=False)
 
 
 class Calls(PlaneCase):
@@ -520,8 +308,8 @@ class Calls(PlaneCase):
             now[0] += 6  # as long as each answer takes
             answered.append(now[0])
             return real(found, query)
-        clock = unittest.mock.Mock(time=lambda: now[0], sleep=lambda s: self.fail("it waits"))
-        with unittest.mock.patch.object(self.module, "time", clock), unittest.mock.patch.object(FakePlane, "page", staticmethod(page)):
+        self.clock(unittest.mock.Mock(time=lambda: now[0], sleep=lambda s: self.fail("it waits")))
+        with unittest.mock.patch.object(FakePlane, "page", staticmethod(page)):
             self.assertRaisesRegex(tickets.Unreachable, "didn't answer in time", tool.find)
         self.assertLessEqual(len(answered), 5)
 
@@ -603,7 +391,7 @@ class Calls(PlaneCase):
         self.refused("was sent back", "sam", "engineering_owner", *page, text=ready_ticket())
         self.assertEqual(len(self.tool().notes(tad)), 2)
         later = self.tool()
-        with unittest.mock.patch.object(self.module, "LAG", 0):  # a minute later its own answer is all there is
+        with unittest.mock.patch.object(self.module.webapi, "LAG", 0):  # a minute later its own answer is all there is
             self.assertEqual(len(later.notes(tad)), 0)
             later.note(rd, "x")
             self.assertEqual([n.text for n in later.notes(rd)], ["x"])  # but for a run's own words, however long it takes
@@ -735,7 +523,7 @@ class Calls(PlaneCase):
         self.plane.count()
         said = self.done("sam", "", "search", "decided", "blue")
         self.assertIn("We decided on blue", said)
-        self.assertIn("the comments of 18 finished ones weren't read yet", said)
+        self.assertIn("18 finished ones weren't read in full yet", said)
         self.assertEqual(self.plane.count("comments/"), 42)
         self.assertNotIn("weren't read", self.done("sam", "", "search", "decided", "blue"))
 
@@ -765,7 +553,7 @@ class Calls(PlaneCase):
 
 class Settings(PlaneCase):
     def test_setting_it_up(self):
-        self.assertEqual({s["name"] for s in self.plane.db["states"].values()}, set((self.tool() and self.module).BOARD))
+        self.assertEqual({s["name"] for s in self.plane.db["states"].values()}, set((self.tool() and self.module).GROUPS))
         said = self.done(*PO, "setup")
         self.assertTrue(said.startswith("“Shop app” (SHOP) is ready: 0 states and 0 labels made, 24 were there. Plane's own workflows, and"), said)
         self.plane.project["archive_in"] = 1
@@ -858,7 +646,7 @@ class Settings(PlaneCase):
             return key
         for key, said in (("key-of-sam", r"signed in to Plane as Sam Reed, an admin of “Shop app”\. The key is in the drawer\. Remind them.* downloads\)$"),
                           ("key-of-nina", r"signed in to Plane as Nina Shah, a member of “Shop app”\. The key is in the drawer\. Remind them.*\)$")):
-            with unittest.mock.patch.multiple(module.signin, ask=lambda *a: ask(*a, key), keep=unittest.mock.DEFAULT) as kept:
+            with unittest.mock.patch.multiple(module.webapi.signin, ask=lambda *a: ask(*a, key), keep=unittest.mock.DEFAULT) as kept:
                 kept["keep"].return_value = "the drawer"
                 self.assertRegex(module.sign_in(self.tracker), said)
                 kept["keep"].assert_called_once_with(f"{self.plane.url.split('://')[1]}/acme", key)
@@ -866,23 +654,23 @@ class Settings(PlaneCase):
         for key, why in (("other-key", "Plane doesn't know the key they pasted, so nothing has changed"),
                          (None, "no key was given, so nothing has changed"), ("key-of-omar", "but a guest or a commenter"),
                          ("ключ-от-плана", "isn't a key"), ("two words of it", "isn't a key")):
-            with unittest.mock.patch.multiple(module.signin, ask=lambda *a: ask(*a, key), keep=unittest.mock.DEFAULT) as kept:
+            with unittest.mock.patch.multiple(module.webapi.signin, ask=lambda *a: ask(*a, key), keep=unittest.mock.DEFAULT) as kept:
                 self.assertRaisesRegex(tickets.Refused, why, module.sign_in, self.tracker)
                 kept["keep"].assert_not_called()
-        with unittest.mock.patch.multiple(module.signin, ask=lambda *a: "key-of-nina", keep=lambda *a: "the drawer"):
+        with unittest.mock.patch.multiple(module.webapi.signin, ask=lambda *a: "key-of-nina", keep=lambda *a: "the drawer"):
             with unittest.mock.patch.dict(os.environ, {"RELAY_PLANE_KEY": "key-of-sam"}):
                 self.assertRegex(module.sign_in(self.tracker), r"Nina Shah.* in the drawer\..* But RELAY_PLANE_KEY is set here, and goes before it")
             with unittest.mock.patch.dict(os.environ, {"RELAY_PLANE_KEY": "key-of-nina"}):
                 self.assertNotIn("RELAY_PLANE_KEY", module.sign_in(self.tracker))
-        with unittest.mock.patch.object(module.signin, "ask", side_effect=module.signin.NoWindow("no screen")):
+        with unittest.mock.patch.object(module.webapi.signin, "ask", side_effect=module.webapi.signin.NoWindow("no screen")):
             self.assertRaisesRegex(tickets.Refused, "in a terminal of their own", module.sign_in, self.tracker)
         self.plane.db["labels"].clear()
-        with unittest.mock.patch.multiple(module.signin, ask=lambda *a: "key-of-nina", keep=lambda *a: "the drawer"):
+        with unittest.mock.patch.multiple(module.webapi.signin, ask=lambda *a: "key-of-nina", keep=lambda *a: "the drawer"):
             self.assertIn("isn't set up for relay yet (10 states and labels are missing): an admin of it in Plane runs", module.sign_in(self.tracker))
 
     def test_whose_key_it_uses(self):
         tool, account = self.tool(), f"{self.plane.url.split('://')[1]}/acme"
-        kept = unittest.mock.patch.object(self.module.signin, "kept", lambda a: {account: "key-of-sam"}.get(a))
+        kept = unittest.mock.patch.object(self.module.webapi.signin, "kept", lambda a: {account: "key-of-sam"}.get(a))
         with unittest.mock.patch.dict(os.environ, {"RELAY_PLANE_KEY": "key-of-nina", "PLANE_API_KEY": "for another Plane"}), kept:
             tool.key = None
             self.assertEqual(tool.key, "key-of-nina")  # a session that was started with one, on a computer somebody else signed in on
@@ -890,7 +678,7 @@ class Settings(PlaneCase):
             tool.key = None
             self.assertEqual(tool.key, "key-of-sam")
         with unittest.mock.patch.dict(os.environ, {"RELAY_PLANE_KEY": "", "PLANE_API_KEY": "for another Plane"}), \
-                unittest.mock.patch.object(self.module.signin, "kept", return_value=None):
+                unittest.mock.patch.object(self.module.webapi.signin, "kept", return_value=None):
             tool.key = None
             with self.assertRaisesRegex(tickets.Unreachable, "isn't signed in .*its key in RELAY_PLANE_KEY"):  # nothing is known, which is no no
                 tool.find()

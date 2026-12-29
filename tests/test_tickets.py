@@ -491,6 +491,23 @@ class Process(unittest.TestCase):
         self.approve(out, PO + EO)
         self.assertEqual(self.act(EO).approval(out), ("approved", "Product owner and Engineering owner"))
 
+    def test_two_owners_who_approve_at_once(self):
+        """Neither sees the other's yet, so its stage stays as it was. What they said counts, and not where its card is."""
+        out = self.release(self.passed())
+        self.approve(out, PO + EO)
+        self.tool.update(out.id, stage="in_review")
+        self.act(EO).move(out.id, "released", "x")
+        self.assertEqual(self.tool.get(out.id).stage, "released")
+
+    def test_a_tag_goes_by_the_release_as_it_is_now(self):
+        """A list may give a text that was read before."""
+        out = self.release(self.passed())
+        self.approve(out, PO + EO)
+        before = self.tool.find()
+        self.tool.update(out.id, body=ready_release("1", commit="f" * 40))
+        self.tool.find = lambda kind=None: [i for i in before if kind in (None, i.kind)]
+        self.refused("changed after it was approved", self.act(EO).need_released, "v0.1.0", COMMIT)
+
     def test_changing_a_release_ends_its_approvals(self):
         one, two = self.passed(), self.passed("Broken button")
         out = self.release(one)
@@ -1337,10 +1354,11 @@ class Connectors(unittest.TestCase):
             kind = os.path.basename(path)[:-3]
             self.assertIn(kind, relay_config.TRACKERS)
             self.assertIn(kind, relay_config.ITEM_IDS)  # without it, nothing holds a ticket's code to its plan (plans.py)
-            module = tickets.connector(relay_config.Project({"tracker": {"kind": kind}}, "/x", "code"))
+            sample = {"repo": "someone/sample", "workspace": "acme", "project": "SHOP", "url": "https://plane.example.com",
+                      "page": "https://www.notion.so/acme/Shop-app-1f0ab3c45d6e4f708192a3b4c5d6e7f8"}
+            module = tickets.connector(relay_config.Project({"tracker": {"kind": kind, **sample}}, "/x", "code"))
             self.assertEqual(module.NAME, relay_config.TRACKER_NAMES[kind])  # what its menu says of it (menus.py)
             self.assertTrue(module.ABOUT)
-            sample = {"repo": "someone/sample", "workspace": "acme", "project": "SHOP", "url": "https://plane.example.com"}
             given = {"kind": kind, **{k: sample[k] for k in module.NEEDS}}  # what the menu says it needs is what it needs
             self.assertEqual(relay_config.validate({"tracker": given}), [])
             tool = module.connect(given)
