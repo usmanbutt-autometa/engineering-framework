@@ -364,6 +364,23 @@ class Rules(unittest.TestCase):
         self.act(EO).start("2", "x")
         self.waits(eo=["2 go on building it", "3 fix it", "1 make the change"])
 
+    def test_what_is_urgent_goes_first(self):
+        """Of what a role has to do of one sort. A ticket goes by its RD's priority while nobody has given it one."""
+        rds = [self.rd(title) for title in ("One", "Two", "Three")]
+        self.act(PO).rank(rds[2].id, "high")
+        self.assertEqual([x.split(" ")[0] for x in self.turns(EO)], [rds[2].id, rds[0].id, rds[1].id])
+        mine = []
+        for rd in rds:
+            tad = self.tad(rd, "R1")
+            self.approve(tad)
+            mine.append(self.act(EO).create("ticket", f"Page of {rd.title}", ready_ticket("R1"), parent=rd.id, stage="todo").id)
+        self.assertEqual([x.split(" ")[0] for x in self.turns(EO)], [mine[2], mine[0], mine[1]])
+        self.act(PO).rank(mine[1], "urgent")
+        self.act(PO).rank(mine[2], "low")
+        self.assertEqual([x.split(" ")[0] for x in self.turns(EO)], [mine[1], mine[0], mine[2]])
+        self.act(EO).start(mine[2], "x")  # what's begun goes on, whatever is urgent
+        self.assertEqual(self.turns(EO)[0], f"{mine[2]} go on building it")
+
     def test_an_earlier_question_on_what_is_to_be_tested(self):
         bug = self.act(PO).create("bug", "Broken", ready_bug())
         self.act(EO).note(bug.id, "On which phone?", to="product_owner")

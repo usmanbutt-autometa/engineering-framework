@@ -106,6 +106,12 @@ class ALife(Case):
         rd = self.designed()
         page, mail, bug, late = self.ticket(rd), self.ticket(rd, "Mail", size="medium"), self.bug(), self.bug("Too small")
         self.assertEqual([x.split(" ")[1] for x in self.under("Can be planned:")], [bug.id, late.id, page.id, mail.id])
+        self.act(PO).rank(mail.id, "urgent")
+        self.act(PO).rank(late.id, "low")
+        self.assertEqual([x.split(" ")[1] for x in self.under("Can be planned:")], [mail.id, bug.id, page.id, late.id])
+        self.assertIn(f"{mail.id} “{mail.title}” [backlog], urgent", self.under("Can be planned:")[0])
+        for item in (mail, late):
+            self.act(PO).rank(item.id, "none")
         sprint = self.act(PO).create("sprint", "Sprint 1", "The list.", stage="planning")
         self.assertIn("it waits for what its meeting decided", self.says())
         self.refused("isn't complete yet: “Goal” is missing", self.act(PO).move, sprint.id, "active")
@@ -266,6 +272,65 @@ class ALife(Case):
         self.assertEqual(self.begin(second)[:3], ["Sprint 1 is closed.", "Finished, 0 of 1: nothing", f"- bug {old.id} “Old” [todo]: back to the backlog"])
         self.assertEqual(self.stage(first, second, old, new), ["closed", "active", "backlog", "todo"])
 
+    def test_a_sprint_somebody_moved_to_closed(self):
+        """On a board that's a drag. relay closes it all the same, and once."""
+        old = self.bug("Old")
+        first = self.plan(old)
+        self.begin(first)
+        self.tool.update(first.id, stage="closed")
+        self.assertIn(f"sprint {first.id} “Sprint 1”: somebody only moved it to where it's closed, and nothing says what was finished: `move {first.id} closed` does",
+                      self.says())
+        act = self.act(PO)
+        act.move(first.id, "closed")
+        self.assertEqual(act.also[:2], ["Finished, 0 of 1: nothing", f"- bug {old.id} “Old” [todo]: back to the backlog"])
+        self.assertNotIn("only moved it", self.says())
+        self.refused("is already at closed", self.act(PO).move, first.id, "closed")
+
+    def test_one_that_was_moved_there_and_the_next_one_runs(self):
+        """Closing it then says what was finished in it, and leaves the running one as it is."""
+        old, new = self.bug("Old"), self.bug("New")
+        first = self.plan(old)
+        self.begin(first)
+        self.tool.update(first.id, stage="closed")
+        second = self.plan(new, title="Sprint 2", first="2027-01-18", last="2027-01-29")
+        self.begin(second)
+        self.tool.update(new.id, stage="backlog")  # somebody has put it off since
+        act = self.act(PO)
+        act.move(first.id, "closed")
+        self.assertFalse([x for x in act.also if "has begun" in x or "todo now" in x], act.also)
+        self.assertEqual(self.stage(first, second, old, new), ["closed", "active", "backlog", "backlog"])
+
+    def test_one_that_was_moved_to_cancelled(self):
+        """What was promised in its planning isn't lost then either."""
+        sprint = self.plan(self.bug("Old"), **{"Decided in the meeting": "- [ ] Product owner: ask for the logo"})
+        self.tool.update(sprint.id, stage="cancelled")
+        self.assertIn(f"somebody only moved it to where it's called off, and what was promised in its planning is nowhere else: `move {sprint.id} cancelled` puts it", self.says())
+        act = self.act(PO)
+        act.move(sprint.id, "cancelled")
+        self.assertIn("has what was promised in its planning", act.also[0])
+        self.assertNotIn("only moved it", self.says())
+        self.refused("is already at cancelled", self.act(PO).move, sprint.id, "cancelled")
+
+    def test_somebody_writes_in_the_retro_while_the_sprint_is_closed(self):
+        """relay adds its lines to what the page says then."""
+        self.begin(self.plan(self.bug("Old")))
+        self.today = "2027-01-15"
+        retro = self.act(PO).create("meeting", "Retro of Sprint 1", ready_meeting("2027-01-15", **{"To do": "- [ ] Product owner: ask for the logo"}))
+        real, wrote = self.tool.update, []
+
+        def update(id, body=None, **more):
+            if id == retro.id and body and len(wrote) < 2:  # as a connector does that finds another text there than it gave out
+                wrote.append(1)
+                self.tool.items[id].body += f"\n\nWord {len(wrote)}."
+                raise tickets.Changed("somebody has changed the text")
+            return real(id, body=body, **more)
+        with unittest.mock.patch.object(self.tool, "update", update):
+            self.act(PO).move(next(i.id for i in self.tool.items.values() if i.title == "Sprint 1"), "closed")
+        body = self.tool.get(retro.id).body
+        self.assertEqual([x in body for x in ("Word 1.", "Word 2.", "ask for the logo", tickets.LOOK)], [True] * 4)
+        with unittest.mock.patch.object(self.tool, "update", side_effect=tickets.Changed("somebody has changed the text")):  # who never stops
+            self.assertRaises(tickets.Changed, self.act(PO).got, retro.id, "logo")
+
     def test_nothing_runs_before_a_planned_one_any_more(self):
         first, bug = self.plan(self.bug("Old")), self.bug("New")
         self.begin(first)
@@ -419,7 +484,8 @@ class ALife(Case):
                         self.assertFalse(again)
                     except Refused as e:
                         self.assertTrue(again and re.search("already|goes from there to nowhere", str(e)), e)
-                return [(i.id, i.stage, i.open, tickets.plain(i.body)) for i in self.tool.items.values()], count
+                closed = [len([n for n in self.tool.notes(i.id) if "<!-- relay:closed" in n.text]) for i in found[:2]]  # it's said once
+                return [closed, *((i.id, i.stage, i.open, tickets.plain(i.body)) for i in self.tool.items.values())], count
             whole, writes = run()
             self.assertGreater(writes, 1)
             for drop in range(1, writes + 1):

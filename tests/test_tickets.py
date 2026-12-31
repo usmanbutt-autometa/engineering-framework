@@ -93,6 +93,9 @@ class Shelf:
     def assign(self, id, person):
         self.items[str(id)].person = person or ""
 
+    def rank(self, id, priority):
+        self.items[str(id)].priority = priority
+
     def notes(self, id):
         return list(self.comments.get(str(id), []))
 
@@ -455,6 +458,24 @@ class Process(unittest.TestCase):
         self.assertTrue(self.tool.get(spike.id).open)
         bug = self.act(PO).create("bug", "Broken", ready_bug())
         self.refused("a spike goes under an RD", self.act(EO).create, "spike", "Q", ready_spike(), parent=bug.id)
+        self.refused("a bug goes under an RD, or under nothing", self.act(PO).create, "bug", "Q", ready_bug(), parent=bug.id)
+        self.refused("a chore goes under an RD, or under nothing", self.act(EO).create, "chore", "Q", ready_chore(), parent=bug.id)
+
+    def test_who_says_what_goes_first(self):
+        bug, chore = self.act(PO).create("bug", "Broken", ready_bug()), self.act(EO).create("chore", "Newer library", ready_chore())
+        self.assertEqual(self.act(PO).rank(bug.id, "urgent").priority, "urgent")
+        self.act(EO).rank(chore.id, "low")
+        self.act(PO).rank(self.rd.id, "high")
+        self.assertEqual([self.tool.get(i.id).priority for i in (bug, chore, self.rd)], ["urgent", "low", "high"])
+        self.refused("only the Product owner says how urgent bug", self.act(EO).rank, bug.id, "low")
+        self.refused("only the Engineering owner says how urgent chore", self.act(PO).rank, chore.id, "high")
+        self.act(PO).rank(bug.id, "none")
+        self.assertEqual(self.tool.get(bug.id).priority, "")
+        tad = self.tad()
+        self.refused("has no priority: only what can be planned has one, and an RD", self.act(PO).rank, tad.id, "high")
+        self.act(PO).move(bug.id, "cancelled")
+        self.refused("is cancelled: there's nothing left to do first", self.act(PO).rank, bug.id, "high")
+        self.assertEqual((self.tool.get(tad.id).priority, self.tool.get(bug.id).priority), ("", ""))
 
     def test_a_spike_doesnt_hold_up_a_release(self):
         self.act(EO).create("spike", "Two copies?", ready_spike(), parent=self.rd.id)
@@ -812,6 +833,8 @@ if a[1] == "graphql":
 where, method = a[1].replace("repos/someone/sample/", ""), a[a.index("-X") + 1] if "-X" in a else "GET"
 if method == "GET": sys.exit("read with GraphQL, not REST: " + where)
 data = json.load(sys.stdin)
+if "labels" in data:  # one that differs only in its capitals is the same one, as somebody has written it before
+    data["labels"] = [next((x for x in db["labels"] if x.lower() == n.lower()), n) for n in data["labels"]]
 db["labels"] += [n for n in data.get("labels", []) if n not in db["labels"]]
 if where == "labels":
     db["labels"].append(data["name"]); out(data)
@@ -864,7 +887,7 @@ class OnGitHub(RealCommand):
         self.assertIn("GitHub Issues goes by GitHub's own sign-in: `gh auth status`", said)
 
     def test_an_rd_to_its_first_ticket(self):
-        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 31 labels made, 1 were there"))
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 35 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
         code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
                              text=ready_rd())
@@ -899,6 +922,17 @@ class OnGitHub(RealCommand):
         self.go("product_owner", "move", "1", "ready")
         listed = self.go("", "list", "--parent", "1")[1].splitlines()
         self.assertEqual([l.split("  ")[1:3] for l in listed], [["TAD", "[in_review]"], ["ticket", "[backlog]"]])
+
+    def test_labels_somebody_had_before(self):
+        """Many repos have some by such names, and GitHub takes them for the same whatever their capitals are."""
+        with open(self.db, "w") as f:
+            json.dump({"issues": [], "labels": ["bug", "Priority: High", "Priority: Low"], "comments": {}}, f)
+        self.assertIn("33 labels made, 3 were there", self.go("", "setup")[1])
+        self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug())
+        for priority, labels in (("high", ["Priority: High"]), ("low", ["Priority: Low"]), ("urgent", ["priority: urgent"]), ("none", [])):
+            self.assertEqual(self.go("product_owner", "priority", "1", priority)[0], 0)
+            self.assertEqual(self.github()["issues"][0]["labels"], ["bug", "stage: backlog", *labels])
+            self.assertIn("  bug  [backlog]  " if priority == "none" else f"  bug  [backlog, {priority}]  ", self.go("", "list")[1])
 
     def test_a_call_that_github_drops(self):
         """A read is tried again; a write isn't, since it may have been made. Either way it's no refusal."""

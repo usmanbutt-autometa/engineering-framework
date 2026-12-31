@@ -46,7 +46,7 @@ Show the whole TAD, then the two or three things the approver is likeliest to qu
 ## 5. Save it
 On their yes, exactly the text they saw:
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" create tad --parent <rd> --title "<the RD's title>" --stage <in_review or draft> --file - <<'TAD_ENDS'
+python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" create tad --parent <rd> --title "<the RD's title>: design" --stage <in_review or draft> --file - <<'TAD_ENDS'
 <the TAD>
 TAD_ENDS
 ```

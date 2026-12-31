@@ -170,15 +170,23 @@ class Project:
 
     def item_id(self, said):
         """An item's number as the project's app writes it, from how somebody did: 14 of "#14", SHOP-14 of "shop-14" or "14", also
-        of one from when the project had another short name (tracker.keys). None when that's no item's number."""
-        m = re.fullmatch(r"#?(?:([^\W_]+)-)?(\d+)", said.strip()) if isinstance(said, str) and self.app else None
+        of one from when the project had another short name (tracker.keys), SHOP-RD-3 of "RD-3" where an app numbers each kind by itself
+        (ITEM_MARKS), and SHOPDOC-3 where what people read is in a project of its own (ITEM_DOCS). None when that's no item's number."""
+        m = re.fullmatch(r"#?((?:[^\W_]+-){0,2})(\d+)", said.strip()) if isinstance(said, str) and self.app else None
         if not m or ITEM_IDS[self.app] is None:
             return m.group(2) if m and not m.group(1) else None
-        t = self.cfg["tracker"]
+        t, starts = self.cfg["tracker"], m.group(1).upper().split("-")[:-1]
         short, older = t.get(ITEM_IDS[self.app]), t.get("keys")
-        if not isinstance(short, str) or m.group(1) and m.group(1).upper() not in [short.upper(), *(older if isinstance(older, list) else ())]:
+        if not isinstance(short, str):
             return None
-        return f"{short.upper()}-{m.group(2)}"
+        shorts, docs = [short.upper(), *(older if isinstance(older, list) else ())], ITEM_DOCS.get(self.app)
+        if docs and len(starts) == 1 and starts[0] in [f"{x}{docs}" for x in shorts]:
+            return f"{short.upper()}{docs}-{m.group(2)}"
+        if starts and starts[0] in shorts:
+            starts = starts[1:]
+        if starts and (len(starts) > 1 or starts[0] not in ITEM_MARKS.get(self.app, ())):
+            return None
+        return "-".join([short.upper(), *starts, m.group(2)])
 
     def item_calls(self):
         """Patterns for the project's tickets in their app's own API, where only tickets.py changes them (guard_rules.check_item_call): an
@@ -363,6 +371,11 @@ TRACKERS = ("notion", "plane", "github")
 TRACKER_NAMES = {"notion": "Notion", "plane": "Plane", "github": "GitHub Issues"}
 # The ones tickets.py has a connector for, and the setting in `tracker` that their items' numbers start with (SHOP-14), if any.
 ITEM_IDS = {"github": None, "plane": "project", "notion": "project"}
+# What stands between that and the number, where an app counts some kinds by themselves: a requirement is SHOP-RD-3 there.
+ITEM_MARKS = {"notion": ("RD", "TAD", "SPR", "REL", "MTG")}
+ITEM_DOCS = {"plane": "DOC"}  # and what stands after the project's short name in the numbers of what people read, where that's a project of its own
+_MARKS, _DOCS = "|".join(m for marks in ITEM_MARKS.values() for m in marks), "|".join(ITEM_DOCS.values())
+ITEM_RE = re.compile(rf"([^\W_]+?)({_DOCS})?-(?:({_MARKS})-)?(\d+)", re.I)
 SINCE = {"notion": "page"}  # the setting in `tracker` that a project from before its app had a connector doesn't have
 # Where an app's own API has a project's tickets, given `tracker` (Project.item_calls): the app's hosts, the way there, with {} for whose
 # they are, whose this project's are, what a ticket's own part of an address begins with, which of those is no other app's, any beginning of
@@ -371,21 +384,38 @@ ITEM_CALLS = {
     "github": lambda t: (["api.github.com"], "/repos/{}", t.get("repo"), r"(?:issues|labels)\b", None, r"(?:/repos(?:/[^/\s]+){0,2})?", None),
     "plane": lambda t: (PLANE_CLOUD if _host(t.get("url")) in ("", *PLANE_CLOUD) else [_host(t["url"])],
                         r"/api/(?:v\d+/)?workspaces/{}(?:/projects/[^/\s\"'`]+)?", t.get("workspace"),
-                        r"(?:archived-)?(?:work-items|issues|intake-issues|states|labels)\b", r"(?:archived-)?work-items\b",
+                        r"(?:archived-)?(?:work-items|issues|intake-issues|states|labels|cycles|modules|estimates)\b", r"(?:archived-)?work-items\b",
                         r"(?:/api)?(?:/v\d+)?(?:/workspaces(?:/[^/\s]+)?)?(?:/projects(?:/[^/\s]+)?)?", None),
     # No address of Notion's says whose a page is, so none of them is changed that way here. A query only reads.
     "notion": lambda t: (["api.notion.com"], "(?:/v1)?", None, r"(?:(?:pages|blocks|databases|comments|views)\b|data_sources\b(?!/[^/\s]*/query))", None,
                          r"(?:/v1)?", r"api\.notion\.com|notion-version|(?-i:NOTION)")}  # each has to say Notion-Version
 PLANE_CLOUD = ["api.plane.so", "app.plane.so"]
 # What a connector finds a project's tickets by, in `tracker`: the setting, what it looks like, and what that is.
-_SHORT = ("project", r"[^\W_a-z]{1,12}", 'the project\'s short name in capitals, "SHOP" for SHOP-14')
+_SHORT = ("project", rf"(?!\w*(?:{_DOCS})\Z)[^\W_a-z]{{1,9}}",
+          'the project\'s short name in capitals, up to 9 of them and not with DOC at its end, "SHOP" for SHOP-14')
 FOUND_BY = {"plane": (("workspace", r"[\w.-]+", 'the workspace as in its address, "acme" for app.plane.so/acme'), _SHORT,
                       ("url", r"https?://[^/\s]+/?", 'only the address of the team\'s own Plane, "https://plane.example.com"')),
             "notion": (("page", r"(?:https?://\S+[-/])?[0-9a-fA-F]{8}-?(?:[0-9a-fA-F]{4}-?){3}[0-9a-fA-F]{12}(?:[?#]\S*)?",
-                        'the address of the page the team keeps its tickets on, from "Copy link" in its menu'), _SHORT)}
+                        'the address of the page the team keeps its tickets on, from "Copy link" in its menu'),
+                       ("project", rf"(?!(?:{_MARKS}|\w*(?:{_DOCS}))\Z)[A-Z][A-Z0-9]{{1,5}}",
+                        'the project\'s short name in 2 to 6 capitals or digits, "SHOP" for SHOP-14'))}
 # The variable a session nobody sits at has its key in, for each app that needs one: Claude doesn't read those (guard_rules.KEY_VAR_RE).
 KEY_VARS = ("RELAY_PLANE_KEY", "RELAY_NOTION_KEY")
 SOME = r"(?<![^\s\"'`/])[^\s\"'`/${]*[${][^\s\"'`/]*"  # a part of an address that's only known as a command runs: $BASE, {project}
+
+
+def item_parts(id):
+    """(the project's short name, what its number counts, the number) of an item's number as the app writes it. The second is "" of a ticket and the
+    like, SHOP-14, and says which kind has numbers of its own: "RD" of SHOP-RD-3, "DOC" of SHOPDOC-3. An app that has one row of numbers for every
+    kind and no name before them, 14, gives ("", "", "14")."""
+    m = ITEM_RE.fullmatch(str(id))
+    return (m.group(1).upper(), (m.group(2) or m.group(3) or "").upper(), m.group(4)) if m else ("", "", str(id))
+
+
+def item_key(short):
+    """A pattern for how somebody writes an item's number in a project whose numbers start with `short`, or with nothing: SHOP-14, 14, SHOP-RD-3,
+    RD-3, SHOPDOC-3."""
+    return rf"(?:{re.escape(short)}(?:{_DOCS})?-)?(?:(?:{_MARKS})-)?\d+" if short else r"\d+"
 
 
 def _host(url):

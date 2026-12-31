@@ -18,7 +18,7 @@ Sections: "Shape" · "Fields" · "Tickets on a board" · "In a context repo" · 
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.30.0",
+  "relay_version": "0.31.0",
   "mode": "mvp",
   "tracker": { "kind": "github", "repo": "your-org/sample-app" },
   "repo": {
@@ -50,7 +50,7 @@ Sections: "Shape" · "Fields" · "Tickets on a board" · "In a context repo" · 
 | `project` | The project's name, as session start and the skills show it |
 | `relay_version` | The relay version that last wrote or upgraded this config (`version` in relay's `.claude-plugin/plugin.json`), as N.N.N (`0.15.2`). `/relay:init` writes it. Session start compares it with the relay on this machine: an older project is offered the changes it missed, and a person whose relay is older than the project is told to update it |
 | `mode` | `mvp` or `professional`; see modes.md |
-| `tracker` | Where the tickets live. `kind` names the app, one that has a connector (`connectors/tickets/<kind>.py`), with what that one needs. `github`: issues in the repo that `repo` names (`"owner/name"`). `plane`: the project whose items' numbers start with `project`, in capitals (`"SHOP"` for SHOP-14), in `workspace`, as in its address (`"acme"` for app.plane.so/acme); `url` only when the team runs Plane itself, its address (`"https://plane.example.com"`); and `keys`, the short names the project had before, if any. `notion`: the database on the page at `page` (its address, from "Copy link"), whose items' numbers start with `project`, and `keys` as in Plane. They're read and changed only with the ticket actions (tickets.md), and what has to be right in the app is in "Tickets on a board". For the older ways, see "Projects without a connector" |
+| `tracker` | Where the tickets live. `kind` names the app, one that has a connector (`connectors/tickets/<kind>.py`), with what that one needs. `github`: issues in the repo that `repo` names (`"owner/name"`). `plane`: the project whose items' numbers start with `project`, up to 9 capitals and not ending in DOC (`"SHOP"` for SHOP-14; relay makes a second project beside it, SHOPDOC), in `workspace`, as in its address (`"acme"` for app.plane.so/acme); `url` only when the team runs Plane itself, its address (`"https://plane.example.com"`); and `keys`, the short names the project had before, if any. `notion`: the databases on the page at `page` (its address, from "Copy link"), whose items' numbers start with `project`, 2 to 6 capitals or digits (`"SHOP"` for SHOP-14 and SHOP-RD-3; not `RD`, `TAD`, `SPR`, `REL` or `MTG`, which relay puts after it), and `keys` as in Plane. They're read and changed only with the ticket actions (tickets.md), and what has to be right in the app is in "Tickets on a board". For the older ways, see "Projects without a connector" |
 | `people.dev_champ` | Who approves and merges every PR in `professional` mode, `{"name", "github"}`: relay calls them the Dev Champ. Not needed in `mvp` |
 | `repo.github` | The code repo on GitHub, as `<owner>/<repo>`: what `gh -R`, `gh api repos/…` and the deployments lookups name |
 | `repo.release_model` | `tags` (main only; release tags mark what Staging and Production run) or `branches` (work merges into `staging`, then `main`). Missing means `branches`, so write it. See release-models.md, "Release models" |
@@ -73,27 +73,56 @@ Sections: "Shape" · "Fields" · "Tickets on a board" · "In a context repo" · 
 
 ## Tickets on a board
 
-In Plane and in Notion a project's items share one board, and somebody who may change it runs `tickets.py setup` once. What has to be right in the app itself:
+The work has a board of its own, and what people read is kept apart from it: in Plane in a second project, in Notion in databases of its own. Somebody who may change it there runs `tickets.py setup` once. What has to be right in the app itself:
 
 - **Its columns.** `setup` adds the ones that are missing, and leaves those there as they are. relay goes by their names, so don't rename or delete them. A column of the team's own is fine, but says nothing to relay: it asks where such an item stands.
-- **Dragging a card** says where it stands, and relay goes by that at once. It decides nothing: a plan, a design and a release are approved with relay by the one whose approval it is. A card somebody drags to In Progress has no plan yet, so nothing is built for it before one is approved; one dragged to Ready for Release still waits for the product owner to say what they tried. A ticket belongs in none of the other columns, not in Done either (that's for spikes, sprints and meetings): relay then asks where it stands.
-- **An item somebody makes there by hand** is relay's once it has its kind: one of relay's labels in Plane, "Kind" in Notion. Without one it's the team's own, and relay says nothing of it.
+- **Dragging a card** says where it stands, and relay goes by that at once. It decides nothing: a plan, a design and a release are approved with relay by the one whose approval it is. A card somebody drags to In Progress has no plan yet, so nothing is built for it before one is approved; one dragged to Ready for Release still waits for the product owner to say what they tried. A card in a column of the team's own stands nowhere for relay: it asks where it is.
+- **An item somebody makes there by hand** is relay's once it has its kind: one of relay's labels in Plane, "Type" of a ticket in Notion (in its other databases every item has one kind). Without one it's the team's own, and relay says nothing of it.
+- **What goes first** is the app's "Priority": urgent, high, medium or low. Set there or with `priority`, it's the same one, and relay's lists go by it. Another word of the team's own for it says nothing to relay.
+- **Each thing is in one place.** What the app has a field or a link for isn't in the text there, and relay puts it in the text it reads: a sprint's days, its goal and its tickets, and what a ticket has to wait for. So taking it away there takes it away. After a ticket's number its own title is shown, and not the words it was written with; a line with more set in under it stays in the text as well.
 - **The app is for the project management alone.** What it could do by itself stays off for this project, so there's nothing to choose: whatever moves, closes or archives a card, or refuses a move.
 - **A limit on calls.** relay asks only for what may have changed, so a day's work stays under it. The first look at a long list may take a few minutes, and goes on from where it was when it's asked again.
 
 ### In Plane
 
-- **Who's in it.** An admin of the project runs `setup`. Everybody who writes, tests or approves is a member of it (the paid plans call that a contributor). A guest or a commenter can't use the actions, and what they write counts as no approval.
+- **Two projects.** The team's own has the work. `setup` makes the second one beside it, for what people read, and puts the first one's members in it: run it once more when somebody joins.
+
+  | Project | What's in it | Numbers |
+  |---|---|---|
+  | the team's own | tickets, bugs, UI changes, chores and spikes, on a board | SHOP-14 |
+  | the same name and "docs" | RDs, TADs, releases, sprints and meetings, each with its kind as its label | SHOPDOC-3 |
+
+- **What belongs together** is shown Plane's own way. An RD has a module in the first project, with its tickets and how far they are. A sprint has a cycle there, with its days, its goal, its tickets and its progress. A ticket that has to wait is "blocked by" another. Put a ticket in one or take it out, or change a cycle's days or goal, and relay sees it. The page of an RD and of a sprint begins with the way there.
+- **A ticket's size** is Plane's own estimate in Plane Cloud. `setup` makes the three there, small, medium and large, and what somebody picks in Plane is the ticket's size. On a team's own server, where a program can't make any, and where the team has estimates of another kind already, or has switched them off, the size is in the ticket's text. A size of the team's own beside those three, such as "Huge", stays where somebody has picked it, and relay goes by what the ticket's text says of its size.
+- **A sprint and its cycle.** Plane has a ticket in one cycle at a time, so one that goes on in the next sprint stays in the running one's until that ends. After its last day Plane takes no change to a cycle: what still changes in the sprint is in its own text then. Once it's closed, all it had is written there.
+- **A module or a cycle that somebody deletes** is made again at relay's next change to that RD or sprint, with what was in it. An RD's module that somebody has archived comes back when that RD is worked on again.
+- **Another short name** for the first project (project settings, General): the second one gets it as well, with DOC after it, and both `project` and `keys` say so in the config.
+- **To find something:** in Plane Cloud `setup` makes a view in each project, under Views: "By requirement" has what there is to do for each RD, and "By kind" the RDs, the TADs, the releases, the sprints and the meetings. On a team's own server no program can make one, so somebody does it once: Views, Add view, and in Display group by Modules in the first project and by Labels in the second.
+- **What relay can't do there:** take off a "blocked by" on a team's own server, or delete the cycle of a sprint that's called off when somebody else made it and the user is no admin (it says so, and somebody does it by hand). Say that a ticket waits for one that Plane already has as related to it in another way: that stays in its text.
+- **Who's in it.** An admin of the project runs `setup`. Everybody who writes, tests or approves is a member of both (the paid plans call that a contributor). A guest or a commenter can't use the actions, and what they write counts as no approval.
 - **Each person's key,** from their settings (their picture, Settings, Personal Access Tokens). It has a last day, so let it last a year: when it runs out, relay asks for another. Plane also saves the key in a file in their downloads, `secret-key-….csv`: they delete that one.
 - **What stays off:** its workflows; its GitHub link's moving of items with pull requests; and closing or archiving old items, since relay no longer finds an archived one.
 - **60 calls a minute** for each person, in every plan as far as Plane's documents say.
 - **Empty columns:** Display, "Show empty groups" hides them.
-- **Cycles, modules, pages and estimates** are the team's own. relay neither reads nor changes them.
+- **The team's own cycles, modules and pages** stay the team's: relay goes only by those it has made.
 
 ### In Notion
 
-- **The page.** Somebody makes an empty page that the whole team may edit, and its address ("Copy link") is `tracker.page`. `setup` makes a database there, in two parts: "Tickets", with a board and a few lists, and "Notes". Properties, views and pages of the team's own may be added, and the database may be moved about on that page. Moved to another page, its own address goes into `tracker.page`; and a copy of it on the same page stops relay, which can't know which one is the team's.
-- **The board shows every column,** also an empty one, or nobody could drag a card there. Those that only RDs, TADs and releases use (Draft, Ready, Approved) stay empty on it: "•••" at the top of a column hides it.
+- **The page.** Somebody makes an empty page that the whole team may edit, and its address ("Copy link") is `tracker.page`: one page for each project. `setup` makes the databases there:
+
+  | Database | What's in it | Numbers |
+  |---|---|---|
+  | Tickets | tickets, bugs, UI changes, chores and spikes: a board, each person's own, and lists of the backlog, by requirement and of the bugs | SHOP-14 |
+  | Requirements | the RDs | SHOP-RD-3 |
+  | Designs | the TADs | SHOP-TAD-3 |
+  | Sprints, Releases, Meetings | one of each kind | SHOP-SPR-2, SHOP-REL-1, SHOP-MTG-5 |
+  | Notes | what relay says on any of them | |
+
+  Each has a page of its own, and the project's page has the way to them. "This sprint", at its top, is the tickets of the running sprint: Notion works out by itself which those are. To have only what's going on there, hide Backlog and Cancelled on it once ("•••" at the top of each): Notion lets no program do that.
+- **What the team may change:** where things are on that page, their titles, and views, properties and pages of its own. relay goes by its properties' names and by how the numbers begin, so those stay. All of it moved to another page: that one's address goes into `tracker.page`. A copy of a database on the same page stops relay, which can't know which is the team's.
+- **How the numbers begin** is taken once in a workspace, so each project there needs a `project` of its own.
+- **Fields and links.** What a text says in a line of its own is a field there: a ticket's size and what it covers, a sprint's dates and goal, a release's commit, a meeting's date. What belongs together is linked, and to be seen from both ends: a ticket with its requirement (one: of two, relay goes by the first), its sprint, its release, and what it's blocked by. relay has all of it in the text it reads, so a field somebody changes there is a change to that text, and ends an approval as any other does. What says more than a field can hold, such as a goal of two paragraphs, stays in the text.
+- **The board shows every column,** also an empty one, or nobody could drag a card there. "•••" at the top of a column hides it.
 - **What relay says is in Notes,** not in Notion's comments: an approval, a plan, a question to a role. Each is a row with whose it is and when, and stands on its item under "Notes". Notion doesn't give a comment to other programs any more once somebody has resolved it, and an approval mustn't go with a click. Only what `approve` wrote there is an approval: a row that somebody made by hand, or has changed since, counts for nothing.
 - **Whose it is.** Notion says of what a person's token makes that the token made it ("Created by"). So relay puts the person themselves in "Written by", on every item and every note. Each person is in Notes once as well ("works here with relay"), by which the others' relay knows whose token is whose.
 - **People's own comments,** on an item's page or on some words in its text, are read until they're resolved: that says it's settled. When relay changes a text they stay on their words, or on what stands there instead of them. One whose line is taken out goes with it, since Notion keeps none without its words: relay says which. With more than 60 open items, `waiting` asks for those of 60 at a time, and says when some are older; what's shown of one item is always as it is now.
@@ -110,7 +139,7 @@ The same file, committed at `.claude/relay.json` in the context repo. Repo-speci
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.30.0",
+  "relay_version": "0.31.0",
   "mode": "mvp",
   "tracker": { "kind": "github", "repo": "your-org/sampleapp-context" },
   "context": { "github": "your-org/sampleapp-context" },

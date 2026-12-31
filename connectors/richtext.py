@@ -6,15 +6,17 @@ opening an item and saving it again changes nothing. Its way of writing Markdown
 for what to_text gives, so once it gives another text for the same content, the earlier approvals of that text end.
 
 It covers what the templates and people's notes use: headings, paragraphs with their line breaks, lists, boxes, tables, code,
-quotes, rules, bold, italics, strikethrough, underlining, links and pictures. What only styles a text, such as a colour, goes. It
-keeps to what the editors of such apps allow (TipTap, and others made with ProseMirror), since they put anything else right by
-themselves when somebody opens it: code has no other mark, a picture stands by itself, and a point starts with a paragraph.
+quotes, rules, bold, italics, strikethrough, underlining, links and pictures. What only styles a text, such as a colour, is no part
+of it: `merged` leaves that where nothing else has changed. It keeps to what the editors of such apps allow (TipTap, and others
+made with ProseMirror), since they put anything else right by themselves when somebody opens it: code has no other mark, a picture
+stands by itself, and a point starts with a paragraph.
 
 An app's own tags are named in `keep`: {tag: (INLINE, its attributes that say something)} (a mention), or with BLOCK (a picture),
 leaves one in the text, both ways, so that a text relay writes again loses none. {tag: words} says it in words instead,
 words(its attributes). ANY stands for each other tag that no page has by itself (a file, an embedded map), and ALONE for one that
 stands by itself where it's alone in its paragraph: relay doesn't know what those are, so it leaves them as and where they are.
 """
+import difflib
 import re
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -724,3 +726,55 @@ def _escaped(text, all=False):
     if not any(c in text for c in SPECIAL) or not all and unescape(re.sub(r"</?a\b[^<>]*>", "", _inline(text))) == text:
         return text
     return re.sub(r"([\\`*_\[\]<>~])", r"\\\1", text)
+
+
+# ---------- a text that's written again ----------
+
+class _Cuts(HTMLParser):
+    """Where the blocks of a text begin in its HTML: only those that are in no other."""
+
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True)
+        self.lines, self.deep, self.found = [0, *(m.end() for m in re.finditer("\n", html))], 0, []
+        self.feed(html)
+        self.close()
+
+    def handle_startendtag(self, tag, attrs):
+        if not self.deep:
+            line, column = self.getpos()
+            self.found.append(self.lines[line - 1] + column)
+
+    def handle_starttag(self, tag, attrs):
+        self.handle_startendtag(tag, attrs)
+        self.deep += tag not in VOID
+
+    def handle_endtag(self, tag):
+        self.deep = max(0, self.deep - (tag not in VOID))
+
+
+def _pieces(html, keep):
+    """[(what it says, its HTML), …] of a text's blocks. One that says nothing, such as an empty line, goes with the one before it."""
+    whole = re.fullmatch(r"\s*<div>(.*)</div>\s*", html or "", re.S)
+    if whole and len(_Cuts(html).found) == 1:  # some put all of it in one
+        return _pieces(whole.group(1), keep)
+    cuts, out = _Cuts(html or "").found, []
+    for start, end in zip([0, *cuts], [*cuts, len(html or "")]):
+        piece = html[start:end] if html else ""
+        says = to_text(piece, keep)
+        if says or not out:
+            out.append([says, piece])
+        else:
+            out[-1][1] += piece
+    return out
+
+
+def merged(old, new, keep={}):
+    """A text's new HTML, in which each block that says what it did before (old) is as somebody has made it there: a colour, a callout, an empty line.
+    All of it says what `new` says."""
+    was, now = _pieces(old, keep), _pieces(new, keep)
+    out, at = [], 0
+    for a, b, n in difflib.SequenceMatcher(None, [x for x, _ in was], [x for x, _ in now], autojunk=False).get_matching_blocks():
+        out += [html for _, html in now[at:b] + was[a:a + n]]
+        at = b + n
+    html = "".join(out)
+    return html if to_text(html, keep) == to_text(new, keep) else new

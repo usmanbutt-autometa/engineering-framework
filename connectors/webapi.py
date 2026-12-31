@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
+import relay_config
 import signin
 from tickets import Refused, Unreachable
 
@@ -76,6 +77,7 @@ class App:
     BUSY_CODES = (429,)  # an answer that says: not now, and nothing was done
     AGAIN_CODES = ()  # one that says: nothing was done, since somebody else changed the same just then
     ELSEWHERE = ""  # what to look at when something else answers there
+    WRITTEN = ()  # which parts of what's kept are {an ID: {"wrote": when this machine last wrote it, …}}
 
     def __init__(self, base, account, file=None):
         self.base, self.account, self.file = base, account, file  # its address, what a person's key is kept under, and where what's read is
@@ -83,6 +85,7 @@ class App:
         self.lock, self.resting, self.patience, self.until, self.began = threading.RLock(), threading.Lock(), PATIENCE, 0, None
         self._key = self._opener = self._kept = None
         self.dirty, self.ahead = False, 0  # ahead: how many seconds the app's clock is before this one
+        self.mark = None  # what the file has said of itself as this run read or wrote it last: each run that keeps something puts another there
 
     # ---------- the key ----------
 
@@ -205,29 +208,49 @@ class App:
         """What was read, in this run or an earlier one with the same key: what blank() says, and "of", what it was read of."""
         with self.lock:
             if self._kept is None:
-                blank = self.blank()
-                try:
-                    with open(self.file or "", encoding="utf-8") as f:
-                        self._kept = json.load(f)
-                except (OSError, ValueError):
-                    pass
-                if not isinstance(self._kept, dict) or self._kept.get("of") != blank["of"]:
-                    self._kept = blank
+                self._kept = self.on_disk() or self.blank()
             return self._kept
+
+    def on_disk(self):
+        """What the file has that's of the same project and key, or None."""
+        try:
+            with open(self.file or "", encoding="utf-8") as f:
+                there = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(there, dict) or there.get("of") != self.blank()["of"]:
+            return None
+        self.mark = there.get("mark")
+        return there
+
+    def catch_up(self, theirs):
+        """Take over what another run on this machine has written a moment ago, which no list of the app's may have yet: a TAD it has sent back isn't
+        approved again because this run began before that."""
+        for part in self.WRITTEN:
+            ours = self.kept[part]
+            ours.update({id: x for id, x in (theirs.get(part) or {}).items() if self.lately(x) and (id not in ours or ours[id]["wrote"] < x["wrote"])})
 
     def save(self):
         """Keep it for the next run. Where that can't be, relay only asks the app for more."""
         with self.lock:
             if not self.file or not self.dirty:
                 return
-            fresh = f"{self.file}.{os.getpid()}"
+            before, held = self.mark, relay_config._lock(os.path.dirname(self.file))  # another run may be doing the same right now
             try:
+                theirs = self.on_disk()
+                if theirs and self.mark != before:
+                    self.catch_up(theirs)
+                self.mark = self.kept["mark"] = os.urandom(8).hex()
+                fresh = f"{self.file}.{os.getpid()}"
                 with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
                     json.dump(self.kept, f, ensure_ascii=False)
                 os.replace(fresh, self.file)
                 self.dirty = False
             except OSError:
                 pass
+            finally:
+                if held is not None:
+                    os.close(held)
 
     @staticmethod
     def lately(entry):

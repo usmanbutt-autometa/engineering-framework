@@ -165,7 +165,8 @@ class TrackerHook(unittest.TestCase):
         code, err = self.hook(full, "mcp__plane__workitem", {"action": "update", "state": "Done"})
         self.assertEqual(code, 2)
         self.assertIn("changed only with relay's ticket actions", err)
-        self.assertEqual(self.hook(full, "mcp__plane__cycle", {"action": "create", "name": "Week 1"})[0], 0)
+        self.assertEqual(self.hook(full, "mcp__plane__cycle", {"action": "create", "name": "Sprint 1"})[0], 2)  # a sprint has one
+        self.assertEqual(self.hook(full, "mcp__plane__page", {"action": "create", "name": "Notes"})[0], 0)
         developer = make_repo("professional")
         add_config(developer, "professional", CLIENT)  # its tracker is Plane, so Notion isn't its tickets
         self.assertEqual(self.hook(developer, "mcp__notion__notion-update-page", {"page_id": "x"})[0], 0)

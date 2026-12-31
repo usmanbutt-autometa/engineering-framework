@@ -11,7 +11,7 @@ import re
 import subprocess
 import time
 
-from tickets import DONE, KINDS, STAGES, Item, Note, Refused, Unreachable
+from tickets import DONE, KINDS, PRIORITIES, STAGES, Item, Note, Refused, Unreachable
 
 NAME = "GitHub Issues"  # what the menu says as a project is set up (menus.py), and what it needs in tracker
 ABOUT = "Issues on GitHub, beside the code. Nothing else to buy or set up"
@@ -20,7 +20,8 @@ KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui":
                "spike": "spike", "release": "release", "sprint": "sprint", "meeting": "meeting"}
 KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04", "chore": "bfd4f2",
                 "spike": "c5def5", "release": "0052cc", "sprint": "d876e3", "meeting": "fef2c0"}
-STAGE = "stage: "
+STAGE, PRIORITY = "stage: ", "priority: "
+PRIORITY_COLOURS = {"urgent": "b60205", "high": "d93f0b", "medium": "fbca04", "low": "c2e0c6"}
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count
 ISSUE = ("number title body state url createdAt author { login } assignees(first: 5) { nodes { login } } "
          "labels(first: 100) { nodes { name } } parent { number url }")
@@ -115,7 +116,8 @@ class GitHub:
         return Item(d["number"], kind, d["title"], d["body"], stage, d["url"],
                     d["parent"]["number"] if self.ours(d["parent"]) else None, d["state"] == "OPEN", d["createdAt"],
                     author=(d.get("author") or {}).get("login", ""),
-                    person=", ".join(a["login"] for a in (d.get("assignees") or {}).get("nodes") or []))
+                    person=", ".join(a["login"] for a in (d.get("assignees") or {}).get("nodes") or []),
+                    priority=next((p for p in PRIORITIES if PRIORITY + p in [name.lower() for name in names]), ""))
 
     def get(self, id):
         item = self.item(self.read(ISSUE, self.number(id)))
@@ -167,12 +169,20 @@ class GitHub:
             self.fits(body)
             change["body"] = body
         if stage is not None:
-            now = [label["name"] for label in self.read("labels(first: 100) { nodes { name } }", n)["labels"]["nodes"]]
-            change["labels"] = [name for name in now if not name.startswith(STAGE)] + [stage_label(stage)]
+            change["labels"] = self.but(n, STAGE) + [stage_label(stage)]
             change["state"] = "closed" if stage in DONE else "open"
             if stage in DONE:
                 change["state_reason"] = "completed" if stage in ("released", "answered", "closed") else "not_planned"
         self.send(f"issues/{n}", change, "PATCH")
+
+    def but(self, n, sort):
+        """An issue's labels, but for those of one sort."""
+        now = self.read("labels(first: 100) { nodes { name } }", n)["labels"]["nodes"]
+        return [label["name"] for label in now if not label["name"].lower().startswith(sort)]
+
+    def rank(self, id, priority):
+        n = self.number(id)
+        self.send(f"issues/{n}", {"labels": self.but(n, PRIORITY) + ([PRIORITY + priority] if priority else [])}, "PATCH")
 
     def people(self):
         return [(p["login"], p["name"] or "") for p in self.read("assignableUsers()", each="login name")]
@@ -196,6 +206,7 @@ class GitHub:
         have = {label["name"].lower() for label in self.read("labels()", each="name")}
         want = [(KIND_LABELS[k], KIND_COLOURS[k], f"relay: {KINDS[k]}") for k in KINDS]
         want += [(stage_label(s), "ededed", "relay: stage") for s in dict.fromkeys(s for v in STAGES.values() for s in v)]
+        want += [(PRIORITY + p, colour, "relay: what goes first") for p, colour in PRIORITY_COLOURS.items()]
         made = [w for w in want if w[0].lower() not in have]
         for name, colour, text in made:
             self.send("labels", {"name": name, "color": colour, "description": text})

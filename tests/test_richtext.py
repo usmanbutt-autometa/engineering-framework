@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "connectors"), os.path.join(ROOT, "hooks-handlers")]
 import richtext  # noqa: E402
-from richtext import to_html, to_text  # noqa: E402
+from richtext import merged, to_html, to_text  # noqa: E402
 
 KEEP = {"image-component": (richtext.BLOCK, "src"), "mention-component": (richtext.INLINE, "entity_identifier")}
 
@@ -290,6 +290,33 @@ class RoundTrip(unittest.TestCase):
             self.assertNotRegex(to_text(to_html(text)), counts, text)
 
 
+class Again(unittest.TestCase):
+    """A text that's written again: what says the same as before looks the same as before."""
+    CALLOUT = '<div data-block-type="callout-component" data-icon-name="Info"><p>Careful: <span data-text-color="peach">no release on Friday</span></p></div>'
+
+    def test_what_nobody_changed_looks_as_it_did(self):
+        old = f'<div><h2 class="big">Why</h2><p>Nothing.</p><p></p>{self.CALLOUT}<ul class="wide"><li><p>one</p></li></ul><p>End.</p></div>'
+        text = to_text(old)
+        new = merged(old, to_html(text.replace("Nothing.", "Nothing yet.\n\nOr so.") + "\n\nMore."))
+        self.assertEqual(new, f'<h2 class="big">Why</h2><p>Nothing yet.</p><p>Or so.</p>{self.CALLOUT}<ul class="wide"><li><p>one</p></li></ul><p>End.</p><p>More.</p>')
+        self.assertEqual(merged(old, to_html(text)), old[5:-6])
+        self.assertEqual(merged(old, to_html(text.replace("no release", "nothing goes out"))).count("callout"), 0)  # it says something else, so it's relay's own
+
+    def test_from_nothing_and_to_nothing(self):
+        for old, new in (("", "<p>x</p>"), (None, "<p>x</p>"), ("<p>x</p>", ""), ("<p>x</p>", "<p></p>"), ("x <b>y</b>", "<p>x <strong>y</strong></p>")):
+            self.assertEqual(to_text(merged(old, new)), to_text(new))
+
+    def test_html_that_isnt_whole(self):
+        """What was left open there would take in what comes after it."""
+        self.assertEqual(merged("<p>a</p><blockquote>", "<p>a</p><p>c</p>"), "<p>a</p><p>c</p>")
+
+    def test_an_apps_own_tags_stay(self):
+        keep = {**KEEP, richtext.ANY: (richtext.ALONE,)}
+        old = '<p>a</p><image-component src="1" width="612px"></image-component><x-file src="2" data-size="9"></x-file><p>b</p>'
+        new = to_html(to_text(old, keep).replace("\n\nb", "\n\nc"), {**KEEP, "x-file": (richtext.ALONE,)})
+        self.assertEqual(merged(old, new, keep), old.replace("b</p>", "c</p>"))
+
+
 class AnyText(unittest.TestCase):
     WORDS = ("one", "two", "R1", "SHOP-14", "a*b", "2 * 3", "snake_case", "_x", "x_", "**", "*", "`", "[", "]", "(", ")", "<b>", "&amp;", "&", "<", ">",
              "|", "\\", "#", "~", "~~", "!", "http://a.test/c_d", "https://x.test/z?q=1&w=2.", "1.", "-", "+", "é", "it's", "a|b", ":", "...", "-->",
@@ -327,6 +354,18 @@ class AnyText(unittest.TestCase):
             again = to_html(text)
             self.assertEqual(to_text(again), text, seed)
             self.assertEqual(plain(again), plain(html), seed)
+
+    def test_written_again_it_says_what_it_should(self):
+        """Whatever was there before. And a block that's in both looks as it did."""
+        for seed in range(700):
+            g = random.Random(seed)
+            blocks = [re.sub(r"^<(\w+)", r'<\1 data-mine="1"', html) for html in map(to_html, (self.text(g).split("\n\n")[0] for _ in range(4))) if html]
+            old, more = "".join(blocks), to_html(self.text(g))
+            at = g.randint(0, len(blocks))
+            new = "".join([*blocks[:at], more, *blocks[at + g.randint(0, 1):]]).replace(' data-mine="1"', "")
+            self.assertEqual(to_text(merged(old, new)), to_text(new), seed)
+            if blocks and to_text(old) == to_text(old.replace(' data-mine="1"', "")):
+                self.assertEqual(merged(old, old.replace(' data-mine="1"', "")), old, seed)
 
     def test_no_text_takes_long(self):
         for bit in ("*a ", "_a ", "**a", "`a ``b ", "[a", "[a](", "*a **b _c ~~d `e [f ", "**a *b ", "- a\n", "> ", "| a ", "\\", "<", "http://a", "~~a", "1. ",

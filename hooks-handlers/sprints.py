@@ -8,6 +8,7 @@ as they are, so nobody keeps count, and nothing is dropped without a word.
 A sprint's text names what's in it (templates/sprint.md); a ticket doesn't know its sprint. tickets.py prints `report` (its
 `sprint` action), and calls the rest when a sprint begins, changes or closes.
 """
+import collections
 import concurrent.futures
 import datetime
 import os
@@ -25,6 +26,7 @@ PASSED = ("ready_for_release", "released")
 DROPPED = ("cancelled", "rejected")
 # How a closed sprint's last comment ends: what was finished then, and what wasn't. The items move on; this doesn't.
 CLOSED_RE = re.compile(r"<!-- relay:closed finished=([\w,-]*) left=([\w,-]*) -->")
+OFF = "<!-- relay:closed finished= left= -->"  # and the one of a sprint that was called off
 BEFORE = 3  # how many earlier sprints say how much gets finished
 MOST = 20  # how many of a kind are listed, besides what's left over
 
@@ -88,13 +90,22 @@ def obstacle(board, item, among, every):
     return why and f"not until {why}"
 
 
+def not_there(tool, id):
+    """What to say of something that a sprint names, and isn't among relay's items: it may be a card of the team's own."""
+    try:
+        tool.get(id)
+    except Refused as e:
+        return str(e) if "one of relay's" in str(e) else f"there's no {id}"
+    return f"there's no {id}"
+
+
 def need_plannable(board, every, ids, among):
     """Refuse a sprint that holds what can't be planned yet: nothing goes in before everything it needs is there."""
     wrong = []
     for id in ids:
         why = obstacle(board, board.open.get(id, every[id]), among, every) if id in every else None
         if why or id not in every:
-            wrong.append(f"{every[id]}: {why}" if why else f"there's no {id}")
+            wrong.append(f"{every[id]}: {why}" if why else not_there(board.tool, id))
     if wrong:
         raise Refused("some of it can't be planned yet. " + "; ".join(wrong) + ". Get it ready first, or name it under "
                       "\u201cWhat was left out\u201d with what it waits for")
@@ -149,7 +160,7 @@ def finish(t, sprint, text=""):
     so."""
     after = next((i for i in t.tool.find("sprint") if i.id != sprint.id and i.open and i.stage in ("planned", "active")), None)
     said = close(t, sprint, text, after)
-    if after is None:
+    if after is None or after.stage == "active" and sprint.stage != "active":  # that runs already, since somebody moved this one by hand
         return said
     board, every = read(t.tool, t.today)
     ids = [i for i in listed(after.body) if i in every]
@@ -185,9 +196,10 @@ def close(t, sprint, text="", after=None):
             t.tool.update(item.id, stage="backlog")
     said += [f"- {every[i]}: {every[i].stage}, so not counted" if i in every else f"- {i}: it isn't in the app any more" for i in ids
              if i not in every or every[i].stage in DROPPED]
-    head = t.says(f"closed {t.today}" + (f": {text.strip()}" if text.strip() else ""))
-    t.comment(sprint.id, f"{head}\n\n" + "\n".join(said), "<!-- relay:closed finished={} left={} -->".format(
-        *(",".join(i.id for i in some) for some in (done, left))))
+    if record(t.tool, sprint) is None:  # else closing it was cut short, and is done once more
+        head = t.says(f"closed {t.today}" + (f": {text.strip()}" if text.strip() else ""))
+        t.comment(sprint.id, f"{head}\n\n" + "\n".join(said), "<!-- relay:closed finished={} left={} -->".format(
+            *(",".join(i.id for i in some) for some in (done, left))))
     span = dates(sprint.body)
     return said + look_back(t, sprint, every, said[0], span and str(span[0]) <= t.today)
 
@@ -216,7 +228,7 @@ def look_back(t, sprint, every, how, ran):
         there = promised("meeting", own.body)  # what's ticked there was for the sprint before
         more = [need for need in todo if need not in there]
         if more:
-            t.tool.update(own.id, body=tickets.signed(tickets.with_more(own.body, more), t.roles), **({} if own.stage == "expected" else {"stage": "open"}))
+            t.amend(own, lambda body: tickets.signed(tickets.with_more(body, more), t.roles), lambda body: None if own.stage == "expected" else "open")
         said = f"{own} has what's left to look at and to do"
     else:
         own = t.tool.create("meeting", title, tickets.signed(
@@ -224,18 +236,20 @@ def look_back(t, sprint, every, how, ran):
             + "\n".join(f"- [ ] {need}" for need in todo), t.roles), "expected" if ran else "open")
         said = f"{own} waits for its notes" if ran else f"{own} has what was promised in its planning"
     for old in missed + looks:
-        body = old.body
-        for need in promised("meeting", body) if old in missed else [LOOK]:
-            body = tickets.ticked(body, need, f"goes on in {own.title}")
+        def gone_on(body):
+            for need in promised("meeting", body) if old in missed else [LOOK]:
+                body = tickets.ticked(body, need, f"goes on in {own.title}")
+            return body
         if old in missed:
             t.comment(old.id, t.says(f"nobody wrote it down, and what it left goes on in {own}"))
-        t.tool.update(old.id, body=body, stage="expected" if old in looks and old.stage == "expected" else "open" if promised("meeting", body) else
-                      "closed")
+        t.amend(old, gone_on, lambda body: "expected" if old in looks and old.stage == "expected" else "open" if promised("meeting", body) else "closed")
     return [said + (f", and takes over from {' and '.join(i.title for i in missed + looks)}" if missed or looks else "")]
 
 
 def call_off(t, sprint):
     """What goes with calling off a sprint that hasn't begun: what somebody took on in its planning is still to be done."""
+    if record(t.tool, sprint) is None:
+        t.comment(sprint.id, t.says(f"called off {t.today}"), OFF)
     return look_back(t, sprint, everything(t.tool), "Called off", False)
 
 
@@ -281,7 +295,7 @@ def days(n):
 
 
 def one(item, more=""):
-    marks = [size(item.body), item.person and f"for {item.person}", shut(item) and "closed by hand in the app", more]
+    marks = [item.priority, size(item.body), item.person and f"for {item.person}", shut(item) and "closed by hand in the app", more]
     return f"  - {item} [{item.stage or 'no stage'}]" + "".join(f", {m}" for m in marks if m)
 
 
@@ -289,6 +303,11 @@ def record(tool, sprint):
     """(what was finished when a sprint closed, what wasn't), by id, or None when nothing says."""
     found = next((m for n in reversed(tool.notes(sprint.id)) if n.trusted for m in [CLOSED_RE.search(n.text)] if m), None)
     return tuple([i for i in part.split(",") if i] for part in found.groups()) if found else None
+
+
+def only_moved(tool, sprint):
+    """Whether somebody has moved a sprint by hand to where it's closed or called off, so that nothing says what was finished and nothing went on."""
+    return sprint.stage in DONE and record(tool, sprint) is None
 
 
 def sizes(ids, every):
@@ -367,6 +386,11 @@ def report(tool, today):
                                                                         f"nothing runs before it any more: `move {planned.id} active` begins it"),
                 f"  {planned.url}"]
     closed = [(s, record(tool, s)) for s in [s for s in sprints if s.stage == "closed"][:BEFORE]]
+    out += [f"{s}: somebody only moved it to where it's closed, and nothing says what was finished: `move {s.id} closed` does" for s, r in closed if not r]
+    off = max((i for i in every.values() if i.kind == "sprint" and i.stage == "cancelled"), key=lambda s: s.at, default=None)
+    if off and promised("sprint", off.body) and only_moved(tool, off):
+        out.append(f"{off}: somebody only moved it to where it's called off, and what was promised in its planning is nowhere else: `move {off.id} cancelled` "
+                   "puts it where it's seen")
     out += [f"Before {'it' if now else 'now'}: {s.title} finished {len(r[0])}{sizes(r[0], every)} and left {len(r[1])}" for s, r in closed if r]
     after = following(sprints, today)
     if not planned:
@@ -407,6 +431,7 @@ def choices(board, every, waits, before, ahead):
         elif not covered(rd, every):
             can.append((rd, f"no ticket yet for {'; '.join(tickets.uncovered(rd, made(rd, every))) or 'any of it'}: the "
                             f"{ROLES['engineering_owner']} makes those first"))
+    can.sort(key=lambda x: tickets.urgency(x[0], board.open))
     out, going = ["", "What the next one could take"], [(i, "") for i in board.items if i.stage in UNDER_WAY and (is_work(i) or i.kind == "spike")]
     for head, more, found in (("Goes on by itself, being built or tested", " (name it in the next one too, since it's finished there)", going),
                               ("Can be planned", "", can), ("Can't be planned yet", "", cannot)):
@@ -418,8 +443,10 @@ def cut(found, left):
     """A list's lines, for [(item, what to say of it)]: what's left over from the last sprint first, all of it, and then no more
     than MOST of each kind, so that many bugs don't hide the one RD."""
     out, rest = [one(i, more) for i, more in found if i.id in left], [(i, more) for i, more in found if i.id not in left]
-    for kind in dict.fromkeys(i.kind for i, _ in rest):
-        some = [one(i, more) for i, more in rest if i.kind == kind]
-        n = len(some) - MOST
-        out += some[:MOST] + ([f"  - and {n} more {KINDS[kind]}{'s' if n > 1 else ''}: `list --kind {kind}` has them all"] if n > 0 else [])
+    many, seen = collections.Counter(i.kind for i, _ in rest), collections.Counter()
+    for item, more in rest:
+        kind, n = item.kind, many[item.kind] - MOST
+        seen[kind] += 1
+        out += [one(item, more)] if seen[kind] <= MOST else []
+        out += [f"  - and {n} more {KINDS[kind]}{'s' if n > 1 else ''}: `list --kind {kind}` has them all"] if seen[kind] == MOST and n > 0 else []
     return out

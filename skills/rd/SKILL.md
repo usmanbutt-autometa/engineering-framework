@@ -60,6 +60,8 @@ RD_ENDS
 ```
 If it's refused, fix what it names with the user; never drop a requirement or an open question to get it through. A draft that's finished later is handed over with `move <id> ready`, on their yes.
 
+When they've said how soon it's needed (a promise to a client, "before anything else", "some day"), that's its priority: `priority <id> <urgent, high, medium or low>`, on the same yes. Its tickets go by it too.
+
 Finish with its link and one line on what's next: the engineering owner writes the TAD, and their questions come back here, through `/relay:rd <id>`. For a draft, say what it still needs.
 
 ## 6. Answer engineering's questions

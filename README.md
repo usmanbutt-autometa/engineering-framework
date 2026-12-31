@@ -425,8 +425,9 @@ reference/                   shared knowledge the skills read, split by topic so
   context-repo.md            the context repo of a product with several code repos: layout, making one, formats
 connectors/tickets/<app>.py  what the ticket actions need from each app: github.py, plane.py, notion.py
 connectors/webapi.py         what they share that call an app's web API with a person's own key: waiting, trying again, what's kept
-connectors/board.py          relay's stages as the columns of one board, for an app that has one for all of a project's items
+connectors/board.py          relay's stages as the columns of a board, for an app that has them
 connectors/signin.py         a person's own key for an app: the window that asks for it, and where the computer keeps it
+connectors/parts.py          what relay's texts say in a line or a list, as fields and links, and back into the text
 connectors/richtext.py       relay's texts as the HTML some apps keep, and back
 connectors/notiontext.py     and as the Markdown Notion takes and gives
 templates/rd.md, tad.md, ticket.md, bug.md, ui.md, chore.md, spike.md, release.md, sprint.md, meeting.md  what each says; their headings are what one needs before it's handed on
@@ -459,10 +460,11 @@ tests/test_messages.py       the roster and the message check
 tests/test_stop.py           the turn-end note
 tests/test_sound.py          the sounds and banners when a session needs you, is done or stops on an error
 tests/test_tickets.py        the ticket actions and their connectors, and that no skill names an app
-tests/on_a_board.py          the whole process, as every app with one board has to hold it: run for Plane and for Notion
-tests/test_plane.py          the same on Plane, against a stand-in for its API (fake_plane.py): calls, limits, time zones, whose word counts
-tests/test_notion.py         and on Notion (fake_notion.py): its notes, resolved comments, whole minutes, setting it up
+tests/on_a_board.py          the whole process, as every app with a board has to hold it: run for Plane and for Notion
+tests/test_plane.py          the same on Plane, against a stand-in for its API (fake_plane.py): its two projects, cycles and modules, calls, limits, time zones, whose word counts
+tests/test_notion.py         and on Notion (fake_notion.py): its fields and links, its notes, resolved comments, whole minutes, setting it up
 tests/test_notiontext.py     relay's texts there and back, held against what Notion itself gave (notion_gave.json), and what a change to one leaves as it is
+tests/test_parts.py          fields and links go out of a text and come back into it, whatever somebody has written
 tests/test_richtext.py       a text is the same after an app and its editor have had it (editor_sample.*: what a real one saved)
 tests/test_signin.py         a person's key: asked for in a window, kept by the computer, shown to nobody
 tests/test_turns.py          whose turn it is, at every step from an idea to a release

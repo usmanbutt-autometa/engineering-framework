@@ -14,7 +14,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import acting  # noqa: E402
-import plans  # noqa: E402
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 from tickets import BUILDABLE, KINDS, MARK_RE, PLAN, ROLES, STAGES, WORK, WRITERS, Refused  # noqa: E402
@@ -25,10 +24,6 @@ KEEPS = {"meeting": "product_owner", **WRITERS}  # whose an item is, when nothin
 BUILDING = ("backlog", "todo", "in_progress", "in_review")  # not merged yet: what depends on it waits
 REVISED_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?revised \d{4}-\d{2}-\d{2}:")  # how the note `revise` leaves opens
 HEADING_RE = re.compile(r"\s*\*\*([^*\n]+):\*\*\s*")
-# "tickets 14 and #15", and what isn't one: "PR #20".
-ITEMS_RE = re.compile(rf"(\b(?:PRs?|pull requests?)\W{{0,3}})?((?:(?<![\w.-])#|\b{plans.CALLED}\W{{1,4}})\d+(?:\s*(?:,|and|or|&)+\s*#?\d+)*)"
-                      r"(?![\w-]|\.\d)", re.I)
-BOX_RE = re.compile(r"\s*[-*] \[([ xX])\]\s*(.*)")  # something from outside the team, which may have any number in it
 CAME_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?(?:came|done) \d{4}-\d{2}-\d{2}:")  # how the note `got` leaves opens
 NAMED = 5  # how many of another role's turns are named
 ASKED = 12  # the rank of what somebody asked
@@ -136,7 +131,7 @@ class Board:
                 self.add(KEEPS.get(item.kind, EO), 24, item, f"say where it is: somebody put it in \u201c{item.where}\u201d, which is none of its stages "
                          f"(`move {item.id} <stage>`)")
         self.comments()
-        self.turns.sort(key=lambda t: (t.rank, t.since, t.item.id))
+        self.turns.sort(key=lambda t: (t.rank, tickets.urgency(t.item, self.open), t.since, t.item.id))
 
     def add(self, role, rank, item, what, run="", since=None, apart=False):
         self.turns.append(Turn(role, rank, item, what, run, since or last(item) or item.at, apart))
@@ -338,11 +333,8 @@ class Board:
 
     def first(self, item):
         """The items an item's "Depends on" names that aren't merged yet."""
-        boxes = [(x, BOX_RE.match(x)) for x in tickets.sections(item.body).get("Depends on", "").split("\n")]
-        needs = [box.group(2) if box else re.sub(r"^\s*[-*+]\s+", "", x) for x, box in boxes
-                 if not box or box.group(1) == " " and tickets.names_item(box.group(2), item.id)]
-        words, numbers = (set().union(*some) for some in zip(*map(names, needs))) if needs else (set(), set())
-        named = {id for id in self.open if id != item.id and (id.upper() in words or id.rsplit("-", 1)[-1] in numbers)}
+        words, numbers = tickets.first(item.body, item.id)
+        named = {id for id in self.open if id != item.id and tickets.is_named(id, words, numbers)}
         return [i.id for i in self.items if i.id in named and STAGES.get(i.kind) == WORK and (i.stage or "backlog") in BUILDING]
 
     def not_until(self, item, among=()):
@@ -402,16 +394,8 @@ class Board:
         return self
 
 
-def names(text):
-    """What a text may name items by: (its words, the numbers that are items'). Where numbers start with the project's name (SHOP-14),
-    "#14" and "ticket 14" mean the same, and so does 14 in a line of its own."""
-    said = text if tickets.ONLY_ITEMS_RE.fullmatch(text) else " ".join(said for pr, said in ITEMS_RE.findall(text) if not pr)
-    return {w.upper() for w in re.findall(r"(?<![\w.-])[\w-]+", text)}, set(re.findall(r"(?<![\w-])\d+", said))
-
-
 def mentions(text, id):
-    words, numbers = names(text)
-    return id.upper() in words or id.rsplit("-", 1)[-1] in numbers
+    return tickets.is_named(id, *tickets.names(text))
 
 
 # ---------- saying it ----------

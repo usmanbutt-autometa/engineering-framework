@@ -81,7 +81,9 @@ def app_ids(project):
     try:
         with open(os.path.join(found["common"], SEEN_FILE), encoding="utf-8") as f:
             seen = json.load(f)
-        ids = [*seen.get("items", ()), *seen.get("rows", ()), *((seen.get("frame") or {}).get(k) for k in ("db", "items", "notes"))]
+        frame = seen.get("frame") or {}
+        ids = [*seen.get("items", ()), *seen.get("rows", ()), *(frame.get("boards") or ()),
+               *(x.get(k) for x in (frame.get("parts") or {}).values() for k in ("db", "source"))]
         return {id.replace("-", "") for id in ids if id}
     except (OSError, ValueError, TypeError, AttributeError):
         return set()
@@ -243,10 +245,10 @@ _MAYBE = (r"(?:go|start|build|continue|proceed|great|good|fine|perfect|nice|work
 
 @functools.lru_cache(maxsize=None)
 def _patterns(short=None):
-    """(what a clear yes opens with, a decision in so many words, an answer that's only a yes and what it's for, how an item is named),
+    """(what a clear yes opens with, a decision in so many words, an answer that's only a yes and what it's for),
     in a project whose items' numbers start with `short` (SHOP-14), or with nothing. Only its own name counts: "step-2 looks good" is
     about a step of something."""
-    id = rf"#?(?:{re.escape(short)}-)?\d+" if short else r"#?\d+"
+    id = rf"#?{_key(short)}"
     # A clear yes opens with one of these, in English or in Roman Urdu. What isn't one of them is no refusal: the user is asked.
     yes = re.compile(rf"(?:👍\S?|✅)|\W*(?:(?:i|it|that|this|they|both|all|everything|the plan|{id})(?:['’]m| am| is| are)?\s+)?"
                      rf"(?:(?:looks?|sounds?|seems?)\s+(?:good|right|fine|great|ok|okay|perfect|correct)\b|(?:all\s+)?(?:(?:{_SURE})\b|{_MAYBE}))", re.I)
@@ -254,14 +256,19 @@ def _patterns(short=None):
     decided = re.compile(r"\W*(?:(?:and|so|then|please|now|i)\s+)*(?:approved?|pass(?:ed)?|go ahead|build)"
                          rf"(?=\W*$|\s+(?:it|this|that|both|them|all|with|the plan|{id})|\s*,)", re.I)
     # And one that's only a yes and the numbers it's for: "yes to 14 and 15", "only 14".
-    only = re.compile(r"\W*(?:(?:yes|yep|ok|okay|sure|go|go ahead|approve|pass|build|start|do|only|just|to|for|with|and|both|the|tickets?|bugs?|items?|"
-                      rf"plans?|numbers?)\W+)*({id}(?:\W+(?:(?:and|or)\W+)?{id})*)(?:\W+(?:only|please|too|as well))?\W*", re.I)
-    return yes, decided, only, re.compile(id, re.I)
+    only = re.compile(rf"\W*(?:(?:yes|yep|ok|okay|sure|go|go ahead|approve|pass|build|start|do|only|just|to|for|with|and|both|the|{CALLED}|plans?)\W+)*?"
+                      rf"((?:{CALLED}\W+)?{id}(?:\W+(?:(?:and|or)\W+)?(?:{CALLED}\W+)?{id})*)(?:\W+(?:only|please|too|as well))?\W*", re.I)
+    return yes, decided, only
 
 
 def _short(id):
-    """What an item's number starts with, SHOP of SHOP-14, or None."""
-    return str(id).rpartition("-")[0] or None
+    """What an item's number starts with, SHOP of SHOP-14 and of SHOP-RD-3, or None."""
+    return relay_config.item_parts(id)[0] or None
+
+
+def _key(short):
+    """A pattern for how somebody says an item's number: as relay_config.item_key has it, and DOC-14 for SHOPDOC-14."""
+    return rf"(?:{relay_config.item_key(short)}|(?:{'|'.join(relay_config.ITEM_DOCS.values())})-\d+)" if short else relay_config.item_key(short)
 
 
 # What takes a yes back, or leaves it open: in its own sentence, and in any other.
@@ -271,6 +278,8 @@ _STOP = re.compile(r"\?|\b(?:wait|hold (?:on|off)|stop|not yet|until|unless|but 
                    r"\b(?:do not|don['’]?t) (?:start|build|begin|do|go|write|code|touch|approve|release|pass)\b", re.I)
 _LISTED = re.compile(r"(?:^|(?<=\s))\d+\s*[.)]\s+")  # "1. yes 2. no": a list's own numbers name nothing
 CALLED = r"(?:tickets?|bugs?|tads?|rds?|ui changes?|chores?|releases?|spikes?|items?|numbers?|no\.)"
+COUNTS = {"rd": "RD", "tad": "TAD", "release": "REL"}  # those of them that an app may number by themselves, and what it calls that then
+_ANY_KIND = ("item", "number", "no.")  # and those that say nothing of a kind
 _REFUSED = "The user doesn't want to proceed with this tool use"  # how Claude Code tells Claude of a prompt they declined
 _PLAN_YES = "User has approved your plan"  # and of a plan they approved in plan mode
 _NOT_WORDS = ("<local-command", "<bash-", "<system-reminder")  # what it records in their name
@@ -343,7 +352,7 @@ def is_yes(text, short=None):
 def _yes(text, short=None):
     """The line of a reply that's a clear yes, or None: it opens like one, or its last line says so in as many words, and nothing
     in it takes that back or leaves it open. One in the middle of several lines may be from somebody's notes."""
-    opens, decided, _, _ = _patterns(short)
+    opens, decided, _ = _patterns(short)
     lines = [t for t in text.split("\n") if t.strip()] if len(text) <= LONG else []
     if not lines:
         return None
@@ -355,13 +364,37 @@ def _yes(text, short=None):
     return lines[0] if first and not _DOUBT.search(first) and not _STOP.search(text) else None
 
 
+def said_of(text, short=None):
+    """The items that somebody names in their own words: [(what's counted, as in relay_config.item_parts, or None of a number alone, the number)].
+    "Ticket 1" is no release, though that may be number 1 too."""
+    id, out, called = rf"(?<![\w.-])#?{_key(short)}(?![\w-]|\.\d)", [], rf"{CALLED}|docs?" if short else CALLED
+    for m in re.finditer(rf"(\b(?:PRs?|pull requests?)\W{{0,3}})?(?:\b({called})\W{{1,4}})?({id}(?:\s*(?:,|and|or|&|\+)+\s*{id})*)", text, re.I):
+        for key in re.findall(id, m.group(3), re.I) if not m.group(1) else ():
+            key, word = key.lstrip("#").upper(), (m.group(2) or "").lower().rstrip("s")
+            if "-" not in key:
+                out.append((None if not word or word in _ANY_KIND else "DOC" if word == "doc" else COUNTS.get(word, ""), key))
+            elif short and re.match(rf"{re.escape(short)}\w*-", key, re.I):
+                out.append(relay_config.item_parts(key)[1:])
+            else:
+                out.append(tuple(key.split("-")))  # RD-3
+    return out
+
+
+def is_it(id, counts, number):
+    """Whether what somebody names (said_of) can be the item with this id. A number alone is a ticket's, where others have theirs apart."""
+    short, mine, n = relay_config.item_parts(id)
+    return n == number and (not short or (counts or "") == mine or mine == "DOC" and counts in COUNTS.values())
+
+
 def names(id, text, theirs=False):
     """Whether a text names an item as one: "ticket 14", "TAD 13", "#14", and in the user's own words 14 too. Never a number
     that only happens to be there, or a pull request's (PR #14). A key with letters in it (VA-14) is enough by itself, and in
-    the user's own words so is its number."""
-    key, number = re.escape(str(id)), str(id).rsplit("-", 1)[-1]
-    if theirs or not str(id).isdigit():
-        return re.search(rf"(?<![\w.-])#?{f'(?:{key}|{number})' if theirs else key}(?![\w-]|\.\d)", text, re.I) is not None
+    the user's own words so is its number, with its kind where another kind has that number too (release 1)."""
+    key = re.escape(str(id))
+    if re.search(rf"(?<![\w.-])#?{key}(?![\w-]|\.\d)", text, re.I) and (theirs or not str(id).isdigit()):
+        return True
+    if not str(id).isdigit():
+        return theirs and any(is_it(id, *x) for x in said_of(text, _short(id)))
     several = r"(?:#?\d+\s*(?:,|and|or|&)+\s*)*"
     found = re.finditer(rf"(\b(?:PRs?|pull requests?)\W{{0,3}})?(?:\b{CALLED}\W{{1,4}}{several}|#){key}(?![\w-]|\.\d)", text, re.I)
     return any(not m.group(1) for m in found)
@@ -406,15 +439,25 @@ def unsaid(transcript, id, plan=None, asked=None):
         yes = _yes(_picked(reply, before), short)
     if not yes:
         return "the last thing you said isn't a clear yes"
-    _, _, numbers, named = _patterns(short)
+    _, _, numbers = _patterns(short)
     only = numbers.fullmatch(_LISTED.sub(" ", reply)) if picks is None and not re.fullmatch(r"\W*\d\W*", reply) else None
-    chosen = [x.lstrip("#").upper() for x in named.findall(only.group(1))] if only else []
-    if chosen and not {str(id).upper(), str(id).rsplit("-", 1)[-1]} & set(chosen):
-        return f"your yes was to {' and '.join(chosen)}"
+    asked_of = {x for x in re.findall(rf"(?<![\w.-])#?({relay_config.item_key(short)})(?![\w-]|\.\d)", before, re.I) if "-" in x} if short else ()
+
+    def means(counts, n):
+        """Whether that's this item. A number alone is that of what Claude had just named, when that's one with this number."""
+        there = {x.upper() for x in asked_of if x.endswith(f"-{n}")} if counts is None else ()
+        return is_it(id, counts, n) if not there else there == {str(id).upper()}
+    chosen = said_of(only.group(1), short) if only else []
+    if chosen and not any(means(*x) for x in chosen):
+        words = re.findall(rf"(?:\b{CALLED}\W{{1,4}})?#?{_key(short)}", only.group(1), re.I)
+        return f"your yes was to {' and '.join(w if ' ' in w else w.lstrip('#').upper() for w in words)}"
+    others = [x for x in said_of(reply, short) if x[0] is not None and x[1] == relay_config.item_parts(id)[2]] if picks is None and short else []
+    if others and not any(is_it(id, *x) for x in others):  # that number, of another kind
+        return f"your yes was to something else that's number {others[0][1]}, and not to {id}"
     if plan is not None and _shown(plan, before):
         return None
     reply = yes if picks is None else reply  # in several lines, what the others name may be from somebody's notes
-    if not (names(id, reply, theirs=picks is None) or names(id, before)):
+    if not (names(id, reply, theirs=picks is None) or names(id, before) or any(means(*x) for x in chosen)):
         return f"your yes wasn't to {id} by name"
     if asked and not re.search(rf"\b{asked[:6]}", f"{reply}\n{before}", re.I):
         return f"nobody had asked you to {asked} it"

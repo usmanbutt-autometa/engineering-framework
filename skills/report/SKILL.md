@@ -37,4 +37,6 @@ Leave `--parent` out when it traces back to none. A picture helps, and can't be 
 
 If they said "just file it", file it without another question, and show them what you filed.
 
+**How urgent it is** the product owner says. In their session, suggest it with the report, by how much it matters, and on the same yes `priority <id> <urgent, high, medium or low>`. In another role's session, leave it to them.
+
 Finish with the link. When it stops people, or loses or shows data it shouldn't, say so plainly and suggest `move <id> todo`, so it's next.

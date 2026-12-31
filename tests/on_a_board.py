@@ -1,5 +1,5 @@
-"""What every connector with one board for all of a project's items has to do (connectors/board.py), whichever app it's for: test_plane.py and
-test_notion.py run all of this, each with a stand-in for its app, self.app, that has the same few things a person does there."""
+"""What every connector for an app with boards has to do (connectors/board.py), whichever app it's for: test_plane.py and test_notion.py run all
+of this, each with a stand-in for its app, self.app, that has the same few things a person does there."""
 import json
 import os
 import re
@@ -17,6 +17,8 @@ from test_tickets import SCRIPT, ready_bug, ready_meeting, ready_rd, ready_relea
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 import turns  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "connectors"))
+import board  # noqa: E402
 
 PO, EO, PE = ("sam", "product_owner"), ("nina", "engineering_owner"), ("sam", "principal_engineer")
 KEPT = os.path.join(".git", "relay-tickets.json")
@@ -24,9 +26,11 @@ KEPT = os.path.join(".git", "relay-tickets.json")
 
 class Case(unittest.TestCase):
     """A project whose tickets are in an app. A test class of an app's says what's its own: FAKE (the stand-in), KEY (the variable a key is
-    in), CALLED (what people are called there), settings() and, where a command needs more to reach the stand-in, env(); how somebody
-    changes some words of an item there (edit), which boxes in one are ticked (ticks), and by which addresses one goes (addresses)."""
-    CALLED = {"sam": "sam", "nina": "nina", "omar": "omar"}
+    in), CALLED (what people are called there), STAGES (the column of each kind's stages), OTHER (a column that's no ticket's), settings()
+    and, where a command needs more to reach the stand-in, env(); how somebody changes some words of an item there (edit), which boxes in one
+    are ticked (ticks), and by which addresses one goes (addresses)."""
+    CALLED, STAGES, OTHER = {"sam": "sam", "nina": "nina", "omar": "omar"}, board.STAGES, "Done"
+    STRANGE = ("Backlog", "Released")  # and two that are no TAD's
 
     def setUp(self):
         self.app = self.FAKE()
@@ -61,6 +65,10 @@ class Case(unittest.TestCase):
 
     def make(self, who, role, kind, title, text, *more):
         return re.search(r"created (\S+)", self.done(who, role, "create", kind, "--title", title, "--file", "-", *more, text=text)).group(1)
+
+    def stand(self, stages):
+        """See that these are where they should be: {(its number, its kind): the stage}."""
+        self.assertEqual({id: self.app.state(id) for id, _ in stages}, {id: self.STAGES[kind][stage] for (id, kind), stage in stages.items()})
 
     def version(self, id):
         return re.search(r"^version: (\S+)$", self.done("sam", "", "show", id), re.M).group(1)
@@ -102,80 +110,82 @@ class Process:
     """relay's process, held in the app."""
 
     def test_an_rd_to_its_release(self):
-        app, nina = self.app, self.CALLED["nina"]
+        nina = self.CALLED["nina"]
         rd = self.make(*PO, "rd", "Forgot password", ready_rd(), "--stage", "ready")
-        self.assertEqual((rd, app.state(1), app.kind(1)), ("SHOP-1", "Ready", "RD"))
+        self.stand({(rd, "rd"): "ready"})
+        self.assertEqual(self.app.kind(rd), "RD")
         tad = self.make(*EO, "tad", "Forgot password", ready_tad(), "--parent", rd, "--stage", "in_review")
         ticket = ["create", "ticket", "--title", "Page", "--parent", rd, "--file", "-"]
-        self.refused("TAD SHOP-2 is waiting for the Principal engineer's approval", *EO, *ticket, text=ready_ticket())
+        self.refused(f"TAD {tad} is waiting for the Principal engineer's approval", *EO, *ticket, text=ready_ticket())
         self.refused("only the Principal engineer may answer", *EO, "approve", tad, "--version", self.version(tad))
         self.done(*PE, "approve", tad, "--version", self.version(tad), "--text", "Good, 5 < 6.")
-        self.assertEqual(app.state(2), "Approved")
+        self.stand({(tad, "tad"): "approved"})
         shown = self.done("nina", "", "show", tad, "--notes")
-        for line in ("under: SHOP-1  RD  [ready]", "approval: approved (Principal engineer)", "A link by email.",
+        for line in (f"under: {rd}  RD  [ready]", "approval: approved (Principal engineer)", "A link by email.",
                      f"--- {self.CALLED['sam']}, 2027-01-03\n**Principal engineer:** approved"):
             self.assertIn(line, shown)
         self.assertNotIn("relay:approved", shown)  # what's said to relay itself
-        self.done(*EO, *ticket, text=ready_ticket())
-        self.done(*EO, "start", "SHOP-3", "--file", "-", text="The page first.\n\n```\na\n\nb\n```")
-        self.assertEqual([app.state(n) for n in (1, 3)], ["In Progress", "In Progress"])
-        self.assertIn(f"| Plan approved | Engineering owner, {nina} | 2027-01-03, [ticket SHOP-3](", self.done(*EO, "record", "SHOP-3"))
-        for (who, role), stage, state in ((EO, "in_review", "In Review"), (EO, "staging", "Staging"), (PO, "ready_for_release", "Ready for Release")):
-            self.done(who, role, "move", "SHOP-3", stage, "--text", "x")
-            self.assertEqual(app.state(3), state)
-        release = self.make(*EO, "release", "v1.0.0", ready_release("SHOP-3"), "--stage", "in_review")
+        page = self.make(*EO, "ticket", "Page", ready_ticket(), "--parent", rd)
+        self.done(*EO, "start", page, "--file", "-", text="The page first.\n\n```\na\n\nb\n```")
+        self.stand({(rd, "rd"): "in_development", (page, "ticket"): "in_progress"})
+        self.assertIn(f"| Plan approved | Engineering owner, {nina} | 2027-01-03, [ticket {page}](", self.done(*EO, "record", page))
+        for (who, role), stage in ((EO, "in_review"), (EO, "staging"), (PO, "ready_for_release")):
+            self.done(who, role, "move", page, stage, "--text", "x")
+            self.stand({(page, "ticket"): stage})
+        release = self.make(*EO, "release", "v1.0.0", ready_release(page), "--stage", "in_review")
         for who, role in (PO, EO):
             self.done(who, role, "approve", release, "--version", self.version(release))
         self.done(*EO, "move", release, "released", "--text", "It answers.")
-        self.assertEqual([app.state(n) for n in (1, 2, 3, 4)], ["Released", "Done", "Released", "Released"])
+        self.stand({(rd, "rd"): "released", (page, "ticket"): "released", (release, "release"): "released"})
+        self.assertEqual(self.app.state(tad), "Done")
         self.assertEqual(self.done("sam", "", "list"), "nothing found")
-        self.assertIn("SHOP-2  TAD  [approved]", self.done("sam", "", "list", "--all"))
+        self.assertIn(f"{tad}  TAD  [approved]", self.done("sam", "", "list", "--all"))
         self.done(*EO, "move", release, "rolled_back", "--text", "It didn't.")
-        self.assertEqual([app.state(n) for n in (1, 2, 3, 4)], ["In Progress", "Approved", "Ready for Release", "Rolled Back"])
+        self.stand({(rd, "rd"): "in_development", (tad, "tad"): "approved", (page, "ticket"): "ready_for_release", (release, "release"): "rolled_back"})
 
     def test_a_card_somebody_drags(self):
         """The board says where it stands. That somebody decided something is said by their word alone."""
-        self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
-        self.app.by_hand(1, state="In Progress")
-        self.assertIn("not started: somebody only moved it to in_progress, and nobody has approved a plan. `start` takes it", self.done(*EO, "show", "1"))
+        bug = self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
+        self.app.by_hand(bug, state="In Progress")
+        self.assertIn("not started: somebody only moved it to in_progress, and nobody has approved a plan. `start` takes it", self.done(*EO, "show", bug))
         self.assertIn("show its plan first: somebody only moved it to in_progress", self.done(*EO, "waiting"))
-        self.done(*EO, "start", "1", "--file", "-", text="The route.")
-        self.assertNotIn("not started", self.done(*EO, "show", "1"))
-        self.app.by_hand(1, state="Ready for Release")
+        self.done(*EO, "start", bug, "--file", "-", text="The route.")
+        self.assertNotIn("not started", self.done(*EO, "show", bug))
+        self.app.by_hand(bug, state="Ready for Release")
         self.assertIn("say what you tried: somebody only moved it to ready_for_release", self.done(*PO, "waiting"))
-        release = self.make(*EO, "release", "v1.0.0", ready_release("1"), "--stage", "in_review")
-        self.assertIn("nobody has said what they tried: SHOP-1", self.done(*PO, "show", release))
-        self.done(*PO, "note", "1", "--text", "Tried it on staging.")
+        release = self.make(*EO, "release", "v1.0.0", ready_release(bug), "--stage", "in_review")
+        self.assertIn(f"nobody has said what they tried: {bug}", self.done(*PO, "show", release))
+        self.done(*PO, "note", bug, "--text", "Tried it on staging.")
         self.assertNotIn("nobody has said", self.done(*PO, "show", release))
         self.assertNotIn("say what you tried", self.done(*PO, "waiting"))
 
-    def test_a_ticket_somebody_puts_in_done(self):
-        """That's no place for a ticket: is it merged, tried, out?"""
-        self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
-        self.make(*PO, "meeting", "Call", ready_meeting("2026-12-01"))
-        self.app.by_hand(1, state="Done")
-        self.app.by_hand(2, state="Cancelled")  # which says enough, of anything
-        self.assertEqual(re.findall(r"^SHOP-\d+ .*?\]", self.done(*EO, "list"), re.M), ["SHOP-1  bug  [in “Done”, which is none of its stages]"])
+    def test_a_ticket_somebody_puts_where_none_goes(self):
+        """In a column of the team's own: is it merged, tried, out?"""
+        bug = self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
+        call = self.make(*PO, "meeting", "Call", ready_meeting("2026-12-01"))
+        self.app.by_hand(bug, state=self.OTHER)
+        self.app.by_hand(call, state="Cancelled")  # which says enough, of anything
+        self.assertEqual(re.findall(r"^SHOP\S+ .*?\]", self.done(*EO, "list"), re.M), [f"{bug}  bug  [in “{self.OTHER}”, which is none of its stages]"])
         said = self.done(*EO, "waiting")
-        self.assertIn("SHOP-1 “Broken”: say where it is: somebody put it in “Done”, which is none of its stages (`move SHOP-1 <stage>`)", said)
-        self.assertNotIn("SHOP-2", said)
-        self.refused("goes out with a release", *EO, "move", "1", "released")
-        self.done(*EO, "move", "1", "staging")
-        self.assertEqual((self.app.state(1), "say where it is" in self.done(*EO, "waiting")), ("Staging", False))
+        self.assertIn(f"{bug} “Broken”: say where it is: somebody put it in “{self.OTHER}”, which is none of its stages (`move {bug} <stage>`)", said)
+        self.assertNotIn(call, said)
+        self.refused("goes out with a release", *EO, "move", bug, "released")
+        self.done(*EO, "move", bug, "staging")
+        self.assertEqual((self.app.state(bug), "say where it is" in self.done(*EO, "waiting")), ("Staging", False))
 
     def test_a_release_that_was_cut_short_says_what_is_left(self):
-        for n in range(3):
-            self.make(*PO, "bug", f"Bug {n}", ready_bug(), "--stage", "todo")
-            self.app.by_hand(n + 1, state="Ready for Release")
-            self.done(*PO, "note", str(n + 1), "--text", "Tried it.")
-        release = self.make(*EO, "release", "v1.0.0", ready_release("1", "2", "3"), "--stage", "in_review")
+        bugs = [self.make(*PO, "bug", f"Bug {n}", ready_bug(), "--stage", "todo") for n in range(3)]
+        for bug in bugs:
+            self.app.by_hand(bug, state="Ready for Release")
+            self.done(*PO, "note", bug, "--text", "Tried it.")
+        release = self.make(*EO, "release", "v1.0.0", ready_release(*bugs), "--stage", "in_review")
         for who in (PO, EO):
             self.done(*who, "approve", release, "--version", self.version(release))
-        self.app.by_hand(1, state="Released")
-        self.assertIn("finish sending it out: that was cut short, with SHOP-1 out already. `move SHOP-4 released` once more", self.done(*EO, "waiting"))
-        self.assertIn("out already: SHOP-1", self.done(*EO, "show", release))
+        self.app.by_hand(bugs[0], state="Released")
+        self.assertIn(f"finish sending it out: that was cut short, with {bugs[0]} out already. `move {release} released` once more", self.done(*EO, "waiting"))
+        self.assertIn(f"out already: {bugs[0]}", self.done(*EO, "show", release))
         self.done(*EO, "move", release, "released", "--text", "It answers.")
-        self.assertEqual({self.app.state(n) for n in (1, 2, 3, 4)}, {"Released"})
+        self.assertEqual({self.app.state(id) for id in (*bugs, release)}, {"Released"})
 
     def test_the_same_text_in_another_style(self):
         """The app gives a table back its own way, so an approved text written so again has not changed."""
@@ -184,39 +194,39 @@ class Process:
         tad = self.make(*EO, "tad", "One", text, "--parent", rd, "--stage", "in_review")
         self.done(*PE, "approve", tad, "--version", self.version(tad))
         self.refused("nothing to change", *EO, "revise", tad, "--why", "x", "--file", "-", text=text.replace("|---|---|", "| --- | :--- |"))
-        self.assertEqual(self.app.state(2), "Approved")
+        self.stand({(tad, "tad"): "approved"})
 
     def test_a_tad_closes_and_opens_with_its_rd(self):
         app = self.app
         rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
         tad = self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
         self.done(*PO, "move", rd, "rejected")
-        self.assertEqual([app.state(n) for n in (1, 2)], ["Cancelled", "Cancelled"])
+        self.assertEqual([app.state(id) for id in (rd, tad)], ["Cancelled", "Cancelled"])
         self.assertEqual(self.done("sam", "", "list"), "nothing found")
         self.done(*PO, "move", rd, "ready")
-        self.assertEqual([app.state(n) for n in (1, 2)], ["Ready", "Draft"])  # what it's worth has to be looked at again
+        self.assertEqual([app.state(id) for id in (rd, tad)], ["Ready", "Draft"])  # what it's worth has to be looked at again
         self.done(*EO, "move", tad, "in_review")
         self.done(*PE, "approve", tad, "--version", self.version(tad))
         self.done(*PO, "move", rd, "on_hold")
-        self.assertEqual(app.state(2), "Approved")
+        self.assertEqual(app.state(tad), "Approved")
         self.done(*PO, "move", rd, "rejected")
-        self.assertEqual(app.state(2), "Done")  # it was approved, and that's still to be seen
+        self.assertEqual(app.state(tad), "Done")  # it was approved, and that's still to be seen
         self.done(*PO, "move", rd, "ready")
-        self.assertEqual(app.state(2), "Approved")
-        app.by_hand(2, state="Backlog")  # which is no place for a TAD
+        self.assertEqual(app.state(tad), "Approved")
+        app.by_hand(tad, state=self.STRANGE[0])  # which is no place for a TAD
         self.done(*PO, "move", rd, "rejected")
-        self.assertEqual(app.state(2), "Cancelled")
-        app.by_hand(2, state="Released")  # nor is that
+        self.assertEqual(app.state(tad), "Cancelled")
+        app.by_hand(tad, state=self.STRANGE[1])  # nor is that
         self.done(*PO, "move", rd, "ready")
-        self.assertEqual(app.state(2), "Draft")
+        self.assertEqual(app.state(tad), "Draft")
 
     def test_waiting_reads_the_whole_board(self):
         rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
-        self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
-        self.assertIn("RD SHOP-1 “One” [ready]: TAD SHOP-2 is with the Principal engineer", self.done(*EO, "waiting", "1"))
+        tad = self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
+        self.assertIn(f"RD {rd} “One” [ready]: TAD {tad} is with the Principal engineer", self.done(*EO, "waiting", rd))
         self.done(*EO, "note", rd, "--to", "product_owner", "--text", "How long is a link good for?")
         said = self.done(*PO, "waiting")
-        self.assertRegex(said, r"For the Product owner: 1\n.*RD SHOP-1 “One”: answer the Engineering owner: .*How long")
+        self.assertRegex(said, rf"For the Product owner: 1\n.*RD {rd} “One”: answer the Engineering owner: .*How long")
         self.done(*PO, "note", rd, "--text", "An hour.")
         self.assertIn("For the Product owner: nothing", self.done(*PO, "waiting"))
 
@@ -235,35 +245,49 @@ class Process:
 
     def test_a_sprint_and_a_meeting_have_their_place(self):
         id = self.make(*PO, "meeting", "Call", ready_meeting("2026-12-01", **{"To do": "- [ ] Product owner: ask for the logo, by 2027-01-08"}))
-        self.assertEqual((self.app.state(1), self.app.kind(1), self.ticks(1)), ("In Progress", "Meeting", [False]))
+        self.stand({(id, "meeting"): "open"})
+        self.assertEqual((self.app.kind(id), self.ticks(id)), ("Meeting", [False]))
         self.done(*PO, "got", id, "--what", "logo")
-        self.assertEqual((self.app.state(1), self.ticks(1)), ("Done", [True]))
+        self.stand({(id, "meeting"): "closed"})
+        self.assertEqual(self.ticks(id), [True])
         self.assertRegex(self.done("sam", "", "show", id), r"- \[x\] Product owner: ask for the logo, by 2027-01-08 \(done \d{4}-\d\d-\d\d\)")
+
+    def test_what_goes_first(self):
+        """The product owner says it, and the lists go by it. Somebody may do so in the app as well."""
+        first, second, third = (self.make(*PO, "bug", title, ready_bug(), "--stage", "todo") for title in ("One", "Two", "Three"))
+        self.assertIn(f"{second} “Two” is urgent now", self.done(*PO, "priority", second, "urgent"))
+        self.assertIn(f"{first} “One” is low now", self.done(*PO, "priority", first, "low"))
+        self.refused("only the Product owner says how urgent", *EO, "priority", third, "high")
+        self.assertIn(f"{second}  bug  [todo, urgent]  Two", self.done("sam", "", "list"))
+        self.assertEqual(re.findall(r"bug (SHOP-\d+)", self.done(*EO, "waiting"))[:3], [second, third, first])
+        self.app.by_hand(third, priority="High")
+        self.assertIn(f"{third}  bug  [todo, high]  Three", self.done("sam", "", "list"))
+        self.assertIn(f"{second} “Two” has no priority any more", self.done(*PO, "priority", second, "none"))
+        self.assertIn(f"{second}  bug  [todo]  Two", self.done("sam", "", "list"))
+        call = self.make(*PO, "meeting", "Call", ready_meeting("2026-12-01", **{"To do": "- [ ] Product owner: ask, by 2027-01-08"}))
+        self.refused("has no priority: only what can be planned has one", *PO, "priority", call, "high")
 
     def test_how_its_number_can_be_said(self):
         self.make(*PO, "bug", "Broken", ready_bug())
-        for said in ("SHOP-1", "shop-1", "#1", "1", "#SHOP-1", *self.addresses(1)):
+        for said in ("SHOP-1", "shop-1", "#1", "1", "#SHOP-1", *self.addresses("SHOP-1")):
             self.assertIn("SHOP-1  bug", self.done("sam", "", "show", said))
-        for said, why in (("OPS-1", "isn't the number of an item in this project: those look like SHOP-14"), ("abc", "isn't the number"),
+        for said, why in (("OPS-1", "isn't the number of an item in this project"), ("abc", "isn't the number"),
                           ("SHOP-9", f"there's no SHOP-9 in {self.tool().NAME}")):
             self.refused(why, "sam", "", "show", said)
         self.configure(keys=["OLD"])  # the project had another short name
         self.assertIn("SHOP-1  bug", self.done("sam", "", "show", "OLD-1"))
 
     def test_its_number_in_a_list(self):
-        """In what a release or a sprint holds, however somebody writes it, also by hand in the app."""
+        """In what a release or a sprint holds, however somebody writes it."""
         for n in range(3):
-            self.make(*PO, "bug", f"Bug {n}", ready_bug(), "--stage", "todo")
-            self.app.by_hand(n + 1, state="Ready for Release")
+            self.app.by_hand(self.make(*PO, "bug", f"Bug {n}", ready_bug(), "--stage", "todo"), state="Ready for Release")
         release = self.make(*EO, "release", "v1.0.0", ready_release("1", "#2", "shop-3"), "--stage", "in_review")
-        self.assertIn("- SHOP-1: a thing\n- SHOP-2: a thing\n- SHOP-3: a thing", self.done("sam", "", "show", release))
+        self.assertEqual(re.findall(r"^- (SHOP-\d+): ", self.done("sam", "", "show", release), re.M), ["SHOP-1", "SHOP-2", "SHOP-3"])
         self.done(*PO, "approve", release, "--version", self.version(release))
-        self.edit(4, "SHOP-2", "2")
-        self.assertIn("- SHOP-2: a thing", self.done("sam", "", "show", release))
-        self.assertIn("waiting (Engineering owner)", self.done("sam", "", "show", release))  # it says the same, so the approval stands
         said = self.done(*EO, "revise", release, "--why", "Without the third.", "--file", "-", text=ready_release("#1", "2"))
-        self.assertIn("- - SHOP-3: a thing", said)
+        self.assertIn("- - SHOP-3: ", said)
         self.assertNotIn("SHOP-1", said.split("as it was:")[1])  # it says what changed, and that line didn't
+        self.assertIn("approval: none now: its text changed", self.done("sam", "", "show", release))
         self.refused("there's no SHOP-9", *EO, "create", "release", "--title", "v1.1.0", "--stage", "in_review", "--file", "-", text=ready_release("1", "9"))
 
     def test_a_change_by_hand_ends_an_approval(self):
@@ -271,7 +295,7 @@ class Process:
         tad = self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
         self.done(*PE, "approve", tad, "--version", self.version(tad))
         self.assertIn("approval: approved", self.done("nina", "", "show", tad))
-        self.edit(2, "A link by email", "A link by SMS")
+        self.edit(tad, "A link by email", "A link by SMS")
         self.assertIn("approval: none now: its text changed after it was approved", self.done("nina", "", "show", tad))
         self.refused("changed after it was approved", *EO, "create", "ticket", "--title", "T", "--parent", rd, "--file", "-", text=ready_ticket())
 

@@ -2396,7 +2396,7 @@ STRING_RE = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
 PATH_RE = re.compile(r"[\"'`}](/[^\s\"'`{}$]*)")  # what a string in a script says of an address: "/work-items/", f"{base}/work-items/{id}/"
 NAMED_ADDRESS_RE = re.compile(r"\b([A-Za-z_]\w*)\s*=\s*f?[\"'`](https?://[^\s\"'`]*)")
 CONNECTOR_RE = re.compile(r"\b(?:tickets\s*\.\s*|from\s+tickets\s+import\b[^\n;]{0,200})(?:tool_of|connector)\b")
-CONNECTOR_CHANGE_RE = re.compile(r"\.\s*(?:create|update|note|assign|call)\s*\(")
+CONNECTOR_CHANGE_RE = re.compile(r"\.\s*(?:create|update|note|assign|rank|call)\s*\(")
 
 
 def item_calls(session):

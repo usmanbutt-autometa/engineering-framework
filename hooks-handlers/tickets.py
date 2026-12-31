@@ -47,6 +47,7 @@ engineering owner's (WRITERS). Each is handed on only when it's complete (missin
 import argparse
 import datetime
 import difflib
+import functools
 import hashlib
 import importlib.util
 import os
@@ -74,6 +75,8 @@ STAGES = {
     "sprint": ("planning", "planned", "active", "closed", "cancelled"),
     "meeting": ("expected", "open", "closed"),  # still to come or to be written down; something promised in it is left; nothing is
 }
+PRIORITIES = ("urgent", "high", "medium", "low")  # what goes first; what nobody has given one comes with "medium"
+RANKED = ("rd", "ticket", "bug", "ui", "chore", "spike")  # the kinds that have one
 DONE = ("released", "answered", "cancelled", "rejected", "rolled_back", "closed")  # an item in one of these is closed
 KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change", "chore": "chore", "spike": "spike",
          "release": "release", "sprint": "sprint", "meeting": "meeting"}
@@ -124,6 +127,10 @@ EVER = "2000-01-01"  # before anything was written down here
 # A box that names an item instead, "#14, for its table" or "14 and 15": a ticket that comes first, like one without a box.
 ONLY_ITEMS_RE = re.compile(r"#?(?:[A-Za-z]\w*-)?\d+(?:\s*(?:,|and|&)\s*#?(?:[A-Za-z]\w*-)?\d+)*\W*")
 NAMES_ITEM_RE = re.compile(rf"#(?:[A-Za-z]\w*-)?\d|{ONLY_ITEMS_RE.pattern}$")
+# "tickets 14 and #15", and what isn't one: "PR #20".
+ITEMS_RE = re.compile(rf"(\b(?:PRs?|pull requests?)\W{{0,3}})?(?:(?<![\w.-])(?=#)|\b({plans.CALLED})\W{{1,4}})(#?\d+(?:\s*(?:,|and|or|&)+\s*#?\d+)*)"
+                      r"(?![\w-]|\.\d)", re.I)
+NEED_RE = re.compile(r"\s*[-*] \[([ xX])\]\s*(.*)")  # something from outside the team, which may have any number in it
 RETURNED = "<!-- relay:returned -->"  # how the note ends with which a test sends work back
 BUILDABLE = ("ready", "in_development")  # an RD's stages while a TAD and tickets may be made for it
 TEMPLATES = os.path.join(HERE, "..", "templates")  # <kind>.md: its ## headings are what one needs
@@ -147,15 +154,20 @@ class Unreachable(Refused):
     """The app didn't answer, so nothing is known: not the same as a no."""
 
 
+class Changed(Refused):
+    """Somebody has changed an item's text in the app since this run read it, so nothing was written over it."""
+
+
 class Item:
     """One RD, TAD or ticket, as a connector returns it. id is what the tool calls it, always as text; at is when it was
     made, and author the account that made it; notes are its comments, only where the connector was asked for them
     (open_items); person is the account of whoever takes it, when somebody does. where is the column somebody put it in by hand, when
-    that's none of its kind's stages."""
+    that's none of its kind's stages. priority is one of PRIORITIES, or "" while nobody has said."""
 
     def __init__(self, id, kind, title, body="", stage=None, url="", parent=None, open=True, at="", notes=None, author="",
-                 person="", where=""):
+                 person="", where="", priority=""):
         self.id, self.kind, self.title, self.body = str(id), kind, title, body or ""
+        self.priority = priority if priority in PRIORITIES else ""  # a team may have words of its own for it
         self.stage, self.url, self.parent, self.open = stage, url, parent and str(parent), open
         self.at, self.notes, self.author, self.person, self.where = at, notes, author or "", person or "", where
 
@@ -219,6 +231,13 @@ def requirements(rd_body):
 def named(text):
     """The requirement numbers a text names."""
     return set(re.findall(r"\bR\d+\b", text or ""))
+
+
+@functools.lru_cache(maxsize=None)
+def headings(kind):
+    """The headings that a text of this kind is asked for: its template's."""
+    path = os.path.join(TEMPLATES, f"{kind}.md")
+    return tuple(sections(read_text(path))) if os.path.isfile(path) else ()
 
 
 def missing(kind, body, rd_body=None):
@@ -328,8 +347,38 @@ def boxes(body, *headings):
 def names_item(need, id):
     """Whether what the item with this id waits for is another item: "#14, for its table", "14", "ticket 14", and, where numbers start
     with the project's name, "SHOP-14, for its table"."""
-    own = rf"{re.escape(str(id).rpartition('-')[0])}-" if "-" in str(id) else "#"
-    return bool(NAMES_ITEM_RE.match(need) or re.match(rf"(?:{plans.CALLED}\W{{1,4}})?#?{own}\d+\b|{plans.CALLED}\W{{1,4}}#?\d+(?=\W*$|[,.;:(])", need, re.I))
+    short = relay_config.item_parts(id)[0]
+    own = rf"(?=[^\W\d]){relay_config.item_key(short)}" if short else r"#\d+"
+    return bool(NAMES_ITEM_RE.match(need) or re.match(rf"(?:{plans.CALLED}\W{{1,4}})?#?{own}\b|{plans.CALLED}\W{{1,4}}#?\d+(?=\W*$|[,.;:(])", need, re.I))
+
+
+def urgency(item, items):
+    """By which items are sorted, those that go first first. One that has no priority goes by its RD's. items: {an id: the item}."""
+    above = items.get(item.parent)
+    return PRIORITIES.index(item.priority or above and above.priority or "medium")
+
+
+def names(text):
+    """What a text may name items by: (its words, the numbers that are items', each as (what it counts, the number)). Where numbers start with the
+    project's name (SHOP-14), "#14" and "ticket 14" mean the same, and so does 14 in a line of its own; "RD 14" doesn't where an app numbers those by
+    themselves (plans.COUNTS)."""
+    said = [("", text)] if ONLY_ITEMS_RE.fullmatch(text) else [
+        (plans.COUNTS.get(word.lower().rstrip("s"), ""), some) for pr, word, some in ITEMS_RE.findall(text) if not pr]
+    return {w.upper() for w in re.findall(r"(?<![\w.-])[\w-]+", text)}, {(counts, n) for counts, some in said for n in re.findall(r"(?<![\w-])\d+", some)}
+
+
+def is_named(id, words, numbers):
+    """Whether what a text names (names) is the item with this id."""
+    _, counts, n = relay_config.item_parts(id)
+    return str(id).upper() in words or bool(counts) and f"{counts}-{n}" in words or any(plans.is_it(id, *x) for x in numbers)
+
+
+def first(body, id):
+    """What the text of the item with this id names, under "Depends on", that has to be done before it (names)."""
+    boxes = [(x, NEED_RE.match(x)) for x in sections(body).get("Depends on", "").split("\n")]
+    needs = [box.group(2) if box else re.sub(r"^\s*[-*+]\s+", "", x) for x, box in boxes
+             if not box or box.group(1) == " " and names_item(box.group(2), id)]
+    return tuple(set().union(*some) for some in zip(*map(names, needs or [""])))
 
 
 def outside(item):
@@ -537,8 +586,8 @@ class Tickets:
         above = self.tool.get(parent) if parent else None
         if kind in ("rd", "sprint", "meeting") and above:
             raise Refused(f"{'an' if kind == 'rd' else 'a'} {KINDS[kind]} has nothing above it")
-        if kind == "spike" and above and above.kind != "rd":
-            raise Refused(f"a spike goes under an RD, or under nothing, and {above} isn't one")
+        if kind in ("bug", "ui", "chore", "spike") and above and above.kind != "rd":
+            raise Refused(f"a {KINDS[kind]} goes under an RD, or under nothing, and {above} isn't one")
         if kind in ("tad", "ticket"):
             if above is None:
                 raise Refused(f"a {KINDS[kind]} comes from an RD: name it with --parent")
@@ -737,7 +786,8 @@ class Tickets:
         self.stage(item.kind, stage)
         if item.kind == "meeting":
             return self.close_meeting(item, stage, text)
-        if stage == item.stage:
+        same = stage == item.stage
+        if same and not (item.kind == "sprint" and stage in DONE and sprints().only_moved(self.tool, item)):
             raise Refused(f"{item} is already at {stage}")
         if item.kind in APPROVERS and stage == "approved":
             raise Refused(f"{item} becomes approved with `approve`, by the "
@@ -749,7 +799,7 @@ class Tickets:
                           f"{item} is already at {stage}")
         if (STAGES[item.kind] == WORK or item.kind == "spike") and stage == "in_progress" and item.stage in ("backlog", "todo", None):
             raise Refused(f"{item} is started with `start` and the plan that was approved")
-        if steps and item.stage:
+        if steps and item.stage and not same:
             if stage not in steps[item.stage]:
                 raise Refused(f"{item} is at {item.stage}, and goes from there to {' or '.join(steps[item.stage]) or 'nowhere'}")
             if (item.stage == "staging" or item.stage == "ready_for_release" and stage == "todo") and not text.strip():
@@ -797,11 +847,13 @@ class Tickets:
         if stage == "released":
             self.need_approved_release(release, out=True)
         there, to = {i.id: i for i in self.tool.find()}, "released" if stage == "released" else "ready_for_release"
-        moved = [there[n] for n in listed(release.body) if n in there and there[n].stage != to]
-        for item in moved:
-            self.comment(item.id, self.says(f"{stage.replace('_', ' ')} {self.today} with {release.title}"))
-            self.tool.update(item.id, stage=to)
-        for id in dict.fromkeys(i.parent for i in moved if i.parent):
+        within = [there[n] for n in listed(release.body) if n in there]
+        for item in within:
+            if item.stage != to:
+                self.comment(item.id, self.says(f"{stage.replace('_', ' ')} {self.today} with {release.title}"))
+                self.tool.update(item.id, stage=to)
+        # Of all of them, so that one which was cut short can be done again. A list may not know the RD of one that was finished long ago.
+        for id in dict.fromkeys(filter(None, (i.parent or self.tool.get(i.id).parent for i in within))):
             rd, under = there.get(id), [i for i in self.tool.children(id) if STAGES[i.kind] == WORK]
             done = all(i.stage in ("released", "cancelled") for i in under)
             if rd and rd.kind == "rd" and done != (rd.stage == "released"):
@@ -844,6 +896,20 @@ class Tickets:
         self.comment(item.id, self.says(f"revised {self.today}: {why.strip()}", to))
         return item, again
 
+    def amend(self, item, change, stage=lambda body: None):
+        """Give an item the text that change(its text) makes of it, and the stage that goes with that. relay works both out by itself: so when somebody
+        writes in it at the same moment, it does so once more, from what it says then."""
+        for left in range(9, -1, -1):
+            body = change(item.body)
+            to = stage(body)
+            try:
+                self.tool.update(item.id, body=body, **({"stage": to} if to and to != item.stage else {}))
+                return body
+            except Changed:
+                if not left:
+                    raise
+                item = self.tool.get(item.id)
+
     def got(self, id, what):
         """Tick off something an item waited for from outside the team, or something that was promised in a meeting."""
         item = self.tool.get(id)
@@ -856,9 +922,8 @@ class Tickets:
         if item.kind == "sprint" and item.stage in DONE:
             now = next((i for i in self.tool.find("meeting") if hits[0] in promised("meeting", i.body)), None)
             raise Refused(f"{item} is {item.stage}" + (f", and what was left of it is in {now}: `got {now.id}`" if now else ""))
-        body = ticked(item.body, hits[0], f"{word} {self.today}")
-        stage = self.fitting(body, item.stage) if item.kind == "meeting" and item.stage != "expected" else item.stage
-        self.tool.update(item.id, body=body, **({"stage": stage} if stage != item.stage else {}))
+        self.amend(item, lambda body: ticked(body, hits[0], f"{word} {self.today}"),
+                   lambda body: self.fitting(body, item.stage) if item.kind == "meeting" and item.stage != "expected" else None)
         self.comment(item.id, self.says(f"{word} {self.today}: {hits[0]}"))
         return item, hits[0]
 
@@ -874,6 +939,18 @@ class Tickets:
             raise Refused(f"there's no \u201c{person}\u201d who can be given work here: `people` lists who can")
         self.tool.assign(item.id, account)
         return item, account
+
+    def rank(self, id, priority):
+        """Say what goes first: give an item a priority, or take it off (none)."""
+        item = self.tool.get(id)
+        self.need_role(("engineering_owner",) if item.kind == "chore" else ("product_owner",), f"says how urgent {item} is")
+        if item.kind not in RANKED:
+            raise Refused(f"{item} has no priority: only what can be planned has one, and an RD")
+        if item.stage in DONE:
+            raise Refused(f"{item} is {item.stage.replace('_', ' ')}: there's nothing left to do first")
+        item.priority = priority if priority in PRIORITIES else ""
+        self.tool.rank(item.id, item.priority)
+        return item
 
     def note(self, id, text, to=None, own=""):
         item = self.tool.get(id)
@@ -1127,6 +1204,9 @@ def parser():
     c = sub.add_parser("assign")
     c.add_argument("id")
     c.add_argument("person")
+    c = sub.add_parser("priority")
+    c.add_argument("id")
+    c.add_argument("priority", choices=[*PRIORITIES, "none"])
     c = sub.add_parser("send-back")
     c.add_argument("id")
     c.add_argument("--text", required=True)
@@ -1135,7 +1215,7 @@ def parser():
 
 def line(item):
     stage = item.stage or (f"in \u201c{item.where}\u201d, which is none of its stages" if item.where else "no stage")
-    return (f"{item.id}  {KINDS.get(item.kind, '?')}  [{stage}]  {item.title}"
+    return (f"{item.id}  {KINDS.get(item.kind, '?')}  [{stage}{', ' + item.priority if item.priority else ''}]  {item.title}"
             f"{f'  for {item.person}' if item.person else ''}  {item.url}")
 
 
@@ -1279,6 +1359,9 @@ def run(args, tickets, out=print):
     elif act == "assign":
         item, account = tickets.assign(args.id, args.person)
         out(f"{item} is for {account or 'whoever starts it'}")
+    elif act == "priority":
+        item = tickets.rank(args.id, args.priority)
+        out(f"{item} is {item.priority} now" if item.priority else f"{item} has no priority any more")
     elif act == "note":
         text = args.text if args.text is not None else read_text(args.file)
         no_secrets(text)

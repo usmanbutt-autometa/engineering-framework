@@ -539,8 +539,9 @@ PLANE_CREATES = {("workitem", "create"), ("page", "create"), ("page", "attach_to
 CREATE_FIELDS = ("assignees", "labels", "state", "priority", "type_id", "estimate_point", "start_date", "target_date")
 
 
-# A tool of a tracker's that changes tickets, or what they go by: its states and labels. Not one that puts them in its cycles or pages.
-TICKET_TOOL_RE = re.compile(r"(?!.*(?:^|_)(?:cycles?|modules?|pages?)(?:_|$))(?:.*_)?(?:work_?items?|issues?|intake|epics?|comments?|states?|labels?)(?:_|$)")
+# A tool of a tracker's that changes tickets, or what they go by: its states and labels, and the cycles and modules that a sprint and an RD
+# have there. Not one that puts them in its pages.
+TICKET_TOOL_RE = re.compile(r"(?!.*(?:^|_)pages?(?:_|$))(?:.*_)?(?:work_?items?|issues?|intake|epics?|comments?|states?|labels?|cycles?|modules?)(?:_|$)")
 
 
 def snake(name):

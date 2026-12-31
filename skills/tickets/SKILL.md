@@ -24,7 +24,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/templates/ticket.md`, with its headings as they ar
 - **Done when:** the RD's own checks for what it covers, sharpened by the TAD, never invented.
 - **How:** where the change goes, what to reuse, the shape of the data, new dependencies and settings by name, and what not to touch. Check names in the code: it may have moved since the TAD.
 - **Tests:** the ones to write, and what to try by hand.
-- **Depends on:** the tickets that come first, and what has to come from outside the team, a box each, saying from whom: `- [ ] a test key for the payments, from the client`. It can't be planned in a sprint until that has come, and the product owner sees what they have to get. Start it with "Engineering owner:" when it's yours to get.
+- **Depends on:** the tickets that come first, by their numbers alone, a line each (why goes under "How": the app may show only the number), and what has to come from outside the team, a box each, saying from whom: `- [ ] a test key for the payments, from the client`. It can't be planned in a sprint until that has come, and the product owner sees what they have to get. Start it with "Engineering owner:" when it's yours to get.
 
 Show the table and the first ticket in full, and offer the others. One yes covers them all.
 
@@ -42,6 +42,6 @@ Then `show <rd>`. It says "no ticket covers" for a requirement that was missed: 
 ## One ticket on its own
 The same, under the RD it belongs to. If no requirement asks for it, it isn't a ticket yet: something broken, or that should only look different, is filed with `/relay:report`, and a new need goes to the product owner as an RD.
 
-**An upgrade, a clean-up or a move,** which nobody will see in the product, is a chore: write it by `${CLAUDE_PLUGIN_ROOT}/templates/chore.md`, with what goes wrong while it isn't done, and `create chore --title "<title>" --file -`, under an RD only when it belongs to one. What people would notice is no chore.
+**An upgrade, a clean-up or a move,** which nobody will see in the product, is a chore: write it by `${CLAUDE_PLUGIN_ROOT}/templates/chore.md`, with what goes wrong while it isn't done, and `create chore --title "<title>" --file -`, under an RD only when it belongs to one. How urgent it is, the user says (`priority <id> <urgent, high, medium or low>`). What people would notice is no chore.
 
 To change one, show old and new, then `revise <id> --why "<why>" --file -`, and check that the lines it prints are the ones the user agreed to.

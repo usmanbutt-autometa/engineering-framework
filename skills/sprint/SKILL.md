@@ -24,7 +24,7 @@ Run `sprint`. It says how the running sprint is doing, whether one is being plan
 ## 2. Before the meeting: the list
 Give them what they need to choose, in this order, each thing in a line that says what people get from it, with its number:
 1. **Left over:** what the running sprint hasn't finished. What's being built or tested goes on by itself, so it's in the next one too: it's finished there. For the rest, they choose again.
-2. **Ready to choose from:** what matters most first, by what you know of it: something broken that stops people, a promise to a client, what other work waits for. Say why the first few are first. With its size, when it has one.
+2. **Ready to choose from:** what matters most first, by the priority it has, and else by what you know of it: something broken that stops people, a promise to a client, what other work waits for. Say why the first few are first. With its size, when it has one.
 3. **Not ready yet:** each with what it waits for and from whom, and what they could do about it before the meeting. A question the client hasn't answered, or a key that hasn't come, is theirs to chase; a design or tickets that aren't there are the engineering owner's.
 4. **How much fits:** how much the last sprints finished, as they were. None yet: say so, and that the engineering owner's word counts in the meeting.
 
@@ -61,7 +61,7 @@ Ask if this is what was decided. Only on their yes, and exactly as they saw it:
 1. `revise <sprint> --why "what the planning meeting decided" --file -` with the text of `${CLAUDE_PLUGIN_ROOT}/templates/sprint.md`, its headings as they are. Each line of "What's in it" starts with the item's number: `- 14: <what people can do then>. Medium, for Sam.`
 2. `move <sprint> active --to engineering_owner --text "<the goal and what's in it, in two lines>. Say so here if something's wrong."` When the sprint before it is over, that one closes, and the chosen work is next in line. When it still runs, this one waits as `planned` and begins when that's closed. When it's refused, it names what can't be planned: tell the user, and leave that out or get it ready first.
 3. **Names:** `people` lists who can be given work in the app. `assign <item> <account>` for each item the meeting gave to somebody whose account is clear. For anyone else, the sprint's own line says it; tell the user which. An item without a name is taken by whoever starts it.
-4. What was cleared up about an item goes on that item: `note <item> --to engineering_owner --text "From the planning meeting: …"`.
+4. What was cleared up about an item goes on that item: `note <item> --to engineering_owner --text "From the planning meeting: …"`. What the meeting put before the rest gets it as its priority: `priority <item> <urgent or high>`.
 
 Tell them in a few lines: what's in the sprint and until when, how the one before it ended and what went back to the backlog, and that the engineering owner sees it the next time they open relay. Then offer to write up what came up new.
 
