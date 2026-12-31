@@ -187,6 +187,9 @@ class GitHub:
     def people(self):
         return [(p["login"], p["name"] or "") for p in self.read("assignableUsers()", each="login name")]
 
+    def mine(self):
+        return self.gh(["user"], again=AGAIN)["login"]
+
     def assign(self, id, person):
         self.send(f"issues/{self.number(id)}", {"assignees": [person] if person else []}, "PATCH")
 

@@ -43,6 +43,7 @@ Both images are generated: after changing relay's flow, run `python3 docs/workfl
 
 - **`gh`,** signed in as yourself (`gh auth status`): it opens the PRs, wherever the tickets are.
 - **The app that keeps the tickets,** signed in as yourself. GitHub Issues goes by `gh`. For Plane and Notion, relay asks for a key of your own the first time, in a window on your screen: Claude never sees it, and your computer keeps it (`reference/tickets.md`, "Signing in"). `weekly-report` still needs the Notion MCP connected (`/mcp`).
+- **The team's chat,** if you want one: relay writes in a Slack channel when it's somebody's turn. Each person presses Allow once, on a page of Slack's (`reference/config.md`, "The team's chat").
 - **`git`** 2.28 or newer (`/relay:context create` runs `git init -b main`) and **`python3`** 3.9 or newer (standard library only) for the hooks.
 - **Searching code:** Claude Code's own `rg` and `grep` are enough. A search that would print a real `.env` asks first, and from a context repo's root `grep` sees no code unless you name the folder (`rg` does).
 - **Optional:** `uv` and `npm` for the dependency checks; the Supabase CLI for a local database copy.
@@ -448,8 +449,9 @@ hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash;
                              acting.py, whose role a session has, and menus.py, the menus for that and for setting up;
                              tickets.py, the ticket actions, whatever app keeps the tickets, turns.py, whose turn each
                              thing is (`waiting`, and what a session is told in the background when it opens), and
-                             sprints.py, what can be planned and how far a sprint got (`sprint`), and lessons.py, what
-                             went wrong lately, as it's written down (`lessons`)
+                             sprints.py, what can be planned and how far a sprint got (`sprint`), lessons.py, what
+                             went wrong lately, as it's written down (`lessons`), and telling.py, what's said in the
+                             team's chat and to whom, once an action has made it somebody else's turn
 tests/test_guard.py          guard tests
 tests/test_menus.py          the menus, and that only the user sets their role
 tests/test_session_start.py  session-start tests
@@ -467,6 +469,7 @@ tests/test_notiontext.py     relay's texts there and back, held against what Not
 tests/test_parts.py          fields and links go out of a text and come back into it, whatever somebody has written
 tests/test_richtext.py       a text is the same after an app and its editor have had it (editor_sample.*: what a real one saved)
 tests/test_signin.py         a person's key: asked for in a window, kept by the computer, shown to nobody
+tests/test_chat.py           what's said in the team's chat, and to whom; signing in to Slack, against a stand-in (fake_slack.py)
 tests/test_turns.py          whose turn it is, at every step from an idea to a release
 tests/test_sprints.py        what can be planned, what a sprint held and how far it got, and what still has to come
 tests/test_meetings.py       a meeting's record, what somebody promised in it, the search, and what a sprint leaves to look back on

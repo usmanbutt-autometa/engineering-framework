@@ -24,7 +24,7 @@ PATTERNS = (
     ("a Cloudflare API token", re.compile(r"\bcfut_[0-9A-Za-z_\-]{20,}")),
     # Resend's keys mix case and digits after re_; a snake_case name in code (re_render_the_whole_list) doesn't.
     ("a Resend API key", re.compile(r"\bre_(?=[0-9A-Za-z_]*[0-9])(?=[0-9A-Za-z_]*[A-Z])[0-9A-Za-z_]{20,}\b")),
-    ("a Slack token", re.compile(r"\bxox[abprs]-[0-9A-Za-z\-]{10,}")),
+    ("a Slack token", re.compile(r"\bxox[abeprs]-[0-9A-Za-z\-]{10,}")),
     ("a Slack webhook URL", re.compile(r"https://hooks\.slack\.com/services/T[0-9A-Z]+/B[0-9A-Z]+/[0-9A-Za-z]+")),
     ("a SendGrid API key", re.compile(r"\bSG\.[0-9A-Za-z_\-]{22}\.[0-9A-Za-z_\-]{43}")),
     ("a Supabase secret key", re.compile(r"\bsb_secret_[0-9A-Za-z_\-]{20,}")),
@@ -44,7 +44,7 @@ PATTERNS = (
 )
 # A quick pass first: text without any of these can't hold a secret this module recognises.
 MAYBE = re.compile(
-    r"AIza|sk-|gh[pousr]_|github_pat_|AKIA|ASIA|_live_|_test_|vcp_|cfut_|re_|xox[abprs]-|hooks\.slack\.com|SG\.|"
+    r"AIza|sk-|gh[pousr]_|github_pat_|AKIA|ASIA|_live_|_test_|vcp_|cfut_|re_|xox[abeprs]-|hooks\.slack\.com|SG\.|"
     r"sb_secret_|sbp_|npm_|plane_api_|ntn_|secret_[0-9A-Za-z]{43}|"
     r"_authToken|GOCSPX-|whsec_|pypi-|hf_|glpat-|sk_|\bSK[0-9a-f]{32}|PRIVATE KEY|eyJ|://"
 )

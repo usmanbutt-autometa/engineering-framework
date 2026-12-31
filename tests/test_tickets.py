@@ -90,6 +90,9 @@ class Shelf:
     def people(self):
         return [("sam-k", "Sam Kay"), ("ali", "")]
 
+    def mine(self):
+        return "sam"
+
     def assign(self, id, person):
         self.items[str(id)].person = person or ""
 
@@ -805,6 +808,8 @@ def shown(i):
             "labels": {"nodes": [{"name": n} for n in i["labels"]]}, "parent": i["parent"], "createdAt": "2027-01-03T10:00:00Z", "author": {"login": "owner"},
             "assignees": {"nodes": [{"login": p} for p in i.get("assignees", [])]},
             "comments": {"totalCount": len(db["comments"].get(str(i["number"]), [])), "nodes": db["comments"].get(str(i["number"]), [])[-2:]}}
+if a[1:] == ["user"]:
+    out({"login": os.environ.get("FAKE_LOGIN", "someone")})
 if a[1] == "graphql":
     given = dict(v.split("=", 1) for f, v in zip(a, a[1:]) if f in ("-f", "-F"))
     q = given["query"]
@@ -1343,7 +1348,7 @@ TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|A
 NOT_YET = {"weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
 MOVED = ("hooks-handlers/acting.py", "hooks-handlers/menus.py", "hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py",
-         "hooks-handlers/lessons.py", "agents/briefer.md", "agents/reviewer.md", *(
+         "hooks-handlers/lessons.py", "hooks-handlers/telling.py", "agents/briefer.md", "agents/reviewer.md", *(
     f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "modes", "conventions", "lanes", "twelve-factor",
                                         "release-models", "release-steps", "meetings", "notes", "init-steps", "context-check", "context-repo")), *sorted(
     os.path.relpath(os.path.join(d, f), ROOT) for d, _, files in os.walk(os.path.join(ROOT, "templates")) for f in files))

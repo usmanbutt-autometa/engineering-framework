@@ -7,6 +7,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 
@@ -118,7 +120,21 @@ class Kept(Case):
     def test_only_a_key(self):
         for wrong in ("", "two words here", "short", "a" * 501, "with\nnewline"):
             self.assertRaises(ValueError, signin.keep, ACCOUNT, wrong)
+        self.assertRaises(ValueError, signin.keep, 'acme"\ndelete-keychain', KEY)  # an account's name comes from a project's settings
         self.assertFalse(os.path.exists(self.db))
+
+    def test_several_at_once(self):
+        """In the file, too, each run keeps its own key and none of another's gets lost."""
+        signin.SECURITY = os.path.join(self.dir, "nothing")
+        real, accounts = json.dump, [f"app.example.com/{n}" for n in range(6)]
+        with unittest.mock.patch.object(json, "dump", lambda *a: (time.sleep(0.02), real(*a))):  # long enough for the others to come in between
+            runs = [threading.Thread(target=signin.keep, args=(a, f"key-of-{a}")) for a in accounts]
+            for r in runs:
+                r.start()
+            for r in runs:
+                r.join()
+        self.assertEqual([signin.kept(a) for a in accounts], [f"key-of-{a}" for a in accounts])
+        self.assertEqual(os.listdir(os.path.dirname(signin.keys_file())), ["credentials.json"])
 
 
 FAKE_KEYRING = """#!%s
@@ -133,6 +149,22 @@ elif a[0] == "clear": kept.pop(where, None); json.dump(kept, open(db, "w"))
 elif where in kept: print(kept[where], end="")
 else: sys.exit(1)
 """ % sys.executable
+
+
+class Opened(Case):
+    def test_a_browser_that_stays(self):
+        """On Linux the command, or a browser it has started, may run for as long as the page is open: it isn't waited for."""
+        env = {"PATH": self.dir + os.pathsep + os.environ["PATH"], "DISPLAY": ":0"}
+        with unittest.mock.patch.object(sys, "platform", "linux"), unittest.mock.patch.dict(os.environ, env):
+            for does, opened in (("sleep 9 &", True), ("exit 3", False)):
+                self.script("xdg-open", f'#!/bin/sh\n[ -p /dev/fd/2 ] && touch "{self.dir}/a pipe"\necho seen\n{does}\n')
+                at = time.monotonic()
+                self.assertEqual(signin.browse("https://example.com"), opened)
+                self.assertLess(time.monotonic() - at, 4)
+                self.assertFalse(os.path.exists(f"{self.dir}/a pipe"))  # which would break under it once relay is done
+            self.script("xdg-open", "#!/bin/sh\nexec sleep 9\n")
+            with unittest.mock.patch.object(subprocess.Popen, "wait", side_effect=subprocess.TimeoutExpired("xdg-open", 5)):
+                self.assertTrue(signin.browse("https://example.com"))
 
 
 class Asked(Case):

@@ -708,6 +708,9 @@ class Notion(webapi.App, parts.Parts):
     def who(self, id):
         return self.handle(id) or ("somebody" if id else "")
 
+    def mine(self):
+        return self.handle(self.frame()["me"]["id"]) or ""
+
     def people(self):
         self.both(self.all, self.rows)
         return sorted((self.handle(id), "") for id in self.known() if self.handle(id))

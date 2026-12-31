@@ -81,7 +81,8 @@ class TheMenus(unittest.TestCase):
         code = subprocess.run([sys.executable, "-I", SCRIPT, "menu"], cwd=tempfile.mkdtemp(), capture_output=True, encoding="utf-8")
         self.assertEqual(code.returncode, 0, code.stderr)  # it's asked before there is a project
         calls = shown(code.stdout)
-        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Merging", "Releases", "Online"]])
+        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Online"]])
+        self.assertEqual([o["label"] for o in calls[0]["questions"][1]["options"]], ["Slack", "Nowhere yet"])
         for call in calls:
             self.fits(call)
         labels = [o["label"] for c in calls for q in c["questions"] for o in q["options"]]
@@ -100,7 +101,8 @@ class TheMenus(unittest.TestCase):
     def test_an_app_joins_by_having_a_connector(self):
         folder = os.path.join(tempfile.mkdtemp(), "connectors")
         self.addCleanup(setattr, tickets, "CONNECTORS", tickets.CONNECTORS)
-        shutil.copytree(tickets.CONNECTORS, folder)
+        shutil.copytree(tickets.CONNECTORS, folder, ignore=shutil.ignore_patterns("chat"))
+        os.makedirs(os.path.join(folder, "chat"))
         tickets.CONNECTORS = folder
 
         def ask():

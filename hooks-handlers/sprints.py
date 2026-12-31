@@ -166,6 +166,7 @@ def finish(t, sprint, text=""):
     ids = [i for i in listed(after.body) if i in every]
     said += [f"{after.title} has begun."] + next_up(t, every, ids)
     t.tool.update(after.id, stage="active")
+    after.stage, sprint.then = "active", after  # for whoever is told of it
     late = [f"- {every[i]}: {why}" for i in ids if not finished(every[i], every)
             for why in [obstacle(board, board.open.get(i, every[i]), ids, every)] if why]
     return said + (["Something in it isn't ready, though it was planned:"] + late if late else [])

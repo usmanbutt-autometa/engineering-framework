@@ -1374,6 +1374,10 @@ class Plane(webapi.App, parts.Parts):
     def people(self):
         return sorted((account, name) for account, name, role, here in self.frame()["projects"][WORK]["people"].values() if role >= MEMBER and here)
 
+    def mine(self):
+        f = self.frame()
+        return f["projects"][WORK]["people"].get(f["me"], ("",))[0]
+
     def state_id(self, which, name):
         return self.one(which, "states", name, lambda s: s[0])
 

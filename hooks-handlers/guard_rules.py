@@ -2520,6 +2520,9 @@ ALL_VARS_RE = re.compile(r"(?:^|[;&|(`]\s*)(?:env|printenv|set|(?:export|declare
 KEYCHAIN_IN_RE = re.compile(r"(?:\$\(|`)\s*(?:/\S*/)?(security|secret-tool)\s+([^)`|;&\n]*)")  # inside "$(…)", which isn't looked at otherwise
 KEY_SCRIPT_RE = re.compile(r"\b(?:signin\s*\.\s*|from\s+signin\s+import\b[^\n;]{0,200})(?:kept|_from_keychain|_in_file)\b|"
                            r"\brelay\b\W{1,6}credentials\.json|\bget_password\W{1,4}relay\b")
+# Where a script gets one of relay's connectors with the key in it, and how the key comes out.
+APP_OF_RE = re.compile(r"\btool_of\b|\btelling\b|\bload\s*\(\s*[\"'](?:chat|tickets)\b")
+KEY_OF_RE = re.compile(r"\.\s*_?key\b|\.\s*headers\s*\(|\bvars\s*\(|\bgetattr\s*\(|__dict__")
 # What relay's own entry in a keychain has (connectors/signin.py).
 KEPT_AS = {"service": "relay", "label": "relay", "account": ".+/.+", "xdg:schema": r"org\.freedesktop\.Secret\.Generic"}
 
@@ -2561,7 +2564,7 @@ def check_hidden_key(command, session):
 
 
 def check_key_script(code):
-    if KEY_SCRIPT_RE.search(code) or KEY_VAR_RE.search(code) or "tool_of" in code and re.search(r"\.\s*_?key\b|\bvars\s*\(|__dict__", code) or \
+    if KEY_SCRIPT_RE.search(code) or KEY_VAR_RE.search(code) or APP_OF_RE.search(code) and KEY_OF_RE.search(code) or \
             re.search("find-generic-password|secret-tool", code) and re.search(r"\brelay\b", code):
         raise Block(KEPT_KEY)
 

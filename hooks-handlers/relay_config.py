@@ -200,6 +200,12 @@ class Project:
         return [re.compile(x, re.I) for x in (rf"(?:{host}|{SOME}){own}/{item}{by_itself}", rf"(?:{host}){anybodys}/{item}", host, f"/{item}", begins, says or "")]
 
     @property
+    def chat(self):
+        """Where relay tells the team whose turn it is (`chat`, telling.py), or None when nobody has said."""
+        found = self.cfg.get("chat")
+        return found if isinstance(found, dict) and found.get("kind") in tuple(CHATS) and self.connected else None
+
+    @property
     def tracker_name(self):
         return TRACKER_NAMES[self.tracker]
 
@@ -400,7 +406,11 @@ FOUND_BY = {"plane": (("workspace", r"[\w.-]+", 'the workspace as in its address
                        ("project", rf"(?!(?:{_MARKS}|\w*(?:{_DOCS}))\Z)[A-Z][A-Z0-9]{{1,5}}",
                         'the project\'s short name in 2 to 6 capitals or digits, "SHOP" for SHOP-14'))}
 # The variable a session nobody sits at has its key in, for each app that needs one: Claude doesn't read those (guard_rules.KEY_VAR_RE).
-KEY_VARS = ("RELAY_PLANE_KEY", "RELAY_NOTION_KEY")
+KEY_VARS = ("RELAY_PLANE_KEY", "RELAY_NOTION_KEY", "RELAY_SLACK_KEY")
+# The apps for a team's chat that have a connector (connectors/chat/), and what each needs in `chat`: the setting, what it looks like, what that is.
+CHATS = {"slack": (("app", r"\d+\.\d+", 'the Client ID of the team\'s app there, two numbers with a dot between them, "1234567890.1234567890"'),
+                   ("channel", r"(?:https?://[^/\s]+/(?:\S+/)?archives/)?[CG][A-Z0-9]{6,}(?:[/?#]\S*)?",
+                    'the channel, by its link, "https://acme.slack.com/archives/C0123456789"'))}
 SOME = r"(?<![^\s\"'`/])[^\s\"'`/${]*[${][^\s\"'`/]*"  # a part of an address that's only known as a command runs: $BASE, {project}
 
 
@@ -601,6 +611,17 @@ def validate(cfg):
                 out.append(f"{label}: must be a ticket key's prefix in capitals, such as \"APP\", not {_shown(item)}")
 
         _list_of(out, t, "keys", "tracker.", key_prefix)
+    if _typed(out, cfg, "chat", dict):
+        chat = cfg["chat"]
+        if chat.get("kind") is None:
+            out.append("chat.kind: missing; it needs the app: " + " or ".join(f'"{k}"' for k in CHATS))
+        _choice(out, chat, "kind", tuple(CHATS), "chat.")
+        for key, like, what in CHATS.get(chat.get("kind"), ()) if isinstance(chat.get("kind"), str) else ():
+            value = chat.get(key)
+            if value is None:
+                out.append(f"chat.{key}: missing; it needs {what}")
+            elif not isinstance(value, str) or not re.fullmatch(like, value.strip()):
+                out.append(f"chat.{key}: must be {what}, not {_shown(value)}")
     if _typed(out, cfg, "handoff", dict):
         for key in ("channel", "to"):
             _typed(out, cfg["handoff"], key, str, "handoff.")

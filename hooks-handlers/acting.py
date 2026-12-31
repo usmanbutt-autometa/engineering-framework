@@ -45,6 +45,13 @@ def roles(project=None, environ=os.environ):
     return [r for r in named(environ) or picked(project) or [] if r in ROLES]
 
 
+def chosen(project):
+    """The roles somebody picked in a project for good, whatever this one session acts for, or None when they never have."""
+    path = kept_in(project)
+    mine = _read(path)["roles"] if path else None
+    return None if mine is None else [r for r in ROLES if r in mine]
+
+
 def said(mine):
     """Roles as a sentence has them: "Product owner and Engineering owner"."""
     return " and ".join(", ".join(ROLES[r] for r in mine).rsplit(", ", 1))

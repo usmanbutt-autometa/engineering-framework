@@ -11,7 +11,7 @@ The hooks read it to decide whether a repo is a relay project, which rules apply
 
 If it can't be read or doesn't fit the shape below, the git guard asks before every push, merge, tag and deploy until it's fixed.
 
-Sections: "Shape" · "Fields" · "Tickets on a board" · "In a context repo" · "Projects without a connector".
+Sections: "Shape" · "Fields" · "Tickets on a board" · "The team's chat" · "In a context repo" · "Projects without a connector".
 
 ## Shape
 
@@ -51,6 +51,7 @@ Sections: "Shape" · "Fields" · "Tickets on a board" · "In a context repo" · 
 | `relay_version` | The relay version that last wrote or upgraded this config (`version` in relay's `.claude-plugin/plugin.json`), as N.N.N (`0.15.2`). `/relay:init` writes it. Session start compares it with the relay on this machine: an older project is offered the changes it missed, and a person whose relay is older than the project is told to update it |
 | `mode` | `mvp` or `professional`; see modes.md |
 | `tracker` | Where the tickets live. `kind` names the app, one that has a connector (`connectors/tickets/<kind>.py`), with what that one needs. `github`: issues in the repo that `repo` names (`"owner/name"`). `plane`: the project whose items' numbers start with `project`, up to 9 capitals and not ending in DOC (`"SHOP"` for SHOP-14; relay makes a second project beside it, SHOPDOC), in `workspace`, as in its address (`"acme"` for app.plane.so/acme); `url` only when the team runs Plane itself, its address (`"https://plane.example.com"`); and `keys`, the short names the project had before, if any. `notion`: the databases on the page at `page` (its address, from "Copy link"), whose items' numbers start with `project`, 2 to 6 capitals or digits (`"SHOP"` for SHOP-14 and SHOP-RD-3; not `RD`, `TAD`, `SPR`, `REL` or `MTG`, which relay puts after it), and `keys` as in Plane. They're read and changed only with the ticket actions (tickets.md), and what has to be right in the app is in "Tickets on a board". For the older ways, see "Projects without a connector" |
+| `chat` | Where relay tells the others when it's their turn. `kind` names the app, one that has a connector (`connectors/chat/<kind>.py`), with what that one needs. `slack`: the team's own app there by its Client ID, `app` (`"1234567890.1234567890"`), and the `channel`, by its link (`"https://acme.slack.com/archives/C0123456789"`). None of it is secret. How both are got is in "The team's chat". Missing means relay writes in no chat |
 | `people.dev_champ` | Who approves and merges every PR in `professional` mode, `{"name", "github"}`: relay calls them the Dev Champ. Not needed in `mvp` |
 | `repo.github` | The code repo on GitHub, as `<owner>/<repo>`: what `gh -R`, `gh api repos/…` and the deployments lookups name |
 | `repo.release_model` | `tags` (main only; release tags mark what Staging and Production run) or `branches` (work merges into `staging`, then `main`). Missing means `branches`, so write it. See release-models.md, "Release models" |
@@ -131,6 +132,25 @@ The work has a board of its own, and what people read is kept apart from it: in 
 - **Each person's token,** a personal access token, from the page that opens when they sign in. It lasts a year at most: when it runs out, relay asks for another. Who may make one goes by the plan: on Free only the workspace's owners; on Plus every member; on Business and Enterprise its owners, until one of them allows all members (Settings, Connections). A guest never can.
 - **Names.** Notion gives a program no list of the people in a workspace. relay knows those who have signed in, those who have written something there by hand, and those somebody has put in "For": only they can be given work.
 - **180 calls a minute** for each person, 600 on Business and Enterprise.
+
+## The team's chat
+
+When a step makes something somebody else's turn, relay says so in the project's channel, mentions them, and gives the command to go on with it (tickets.md, "Telling the others"). It's in the name of the person whose step it was, so each person signs in once.
+
+### In Slack
+
+1. **The channel:** one for each project. Whoever is to be told is in it. A private one is fine.
+2. **The app relay writes through** is the team's own, and one person makes it, once: `tickets.py chat-app` opens Slack's page with everything filled in. They pick the workspace the team uses (somebody in several looks twice), then Next, and Create and Install. When Slack says that the app is ready, they go on to its App Settings: under Basic Information, App Credentials, is the Client ID, which is `chat.app`. The secrets below it, and the tokens and steps Slack shows on the way, are needed nowhere. Where a workspace lets only its admins add apps, one of them makes it, or allows it.
+3. **The channel's link:** right-click its name in Slack, Copy, Copy link. That's `chat.channel`.
+4. **Each person signs in,** on their own computer: `tickets.py sign-in chat` opens a page of Slack's, where they press Allow. It's for the workspace shown at the top right of that page.
+
+- **It lasts** as long as relay writes something for them at least once a month. After a month without, Slack wants them to press Allow again, and relay says so.
+- **What it may do:** write as them, and see and change what's pinned, in the channels they're in. It can't read messages. Whoever has signed in can take that back in Slack, where it lists its apps.
+- **Who does what** is pinned in the channel: each person's own message, "I'm the Engineering owner here". relay writes it when they sign in or change their role, and by it knows whom to mention. Whoever deletes theirs is mentioned no more, until relay next writes something for them. A role that nobody has there yet is only named in the message.
+- **Several people with one role** are all mentioned, but for work that has somebody's name on it: then it's them alone.
+- **Slack's free plan** will do. The app is one of the ten a workspace may have there.
+- **Whoever changes `chat` in the settings** decides where everybody's messages go from then on, in their names, and nobody is asked again. So look at that line when a pull request changes it.
+- **Another workspace** needs an app of its own. One app will do for several projects in the same workspace, each with its own channel.
 
 ## In a context repo
 

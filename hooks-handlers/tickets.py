@@ -9,6 +9,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       good or --here for this session alone, and say what it means and what waits for them
   menu                               what a project is set up with, as menus: where its tickets live, and the rest of its settings
   sign-in                            where each person needs a key of their own: a window on their screen asks for it (connectors/signin.py)
+  sign-in chat                       the same for the team's chat, where relay tells the others when it's their turn (telling.py)
+  chat-app [<app>]                   open the page where somebody makes the app that relay writes in that chat through, once for a team
   setup                              get the tool ready (once per project; safe to run again)
   create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]
       kinds: rd, tad (one under its RD), ticket (under an RD whose TAD is approved), bug, ui and spike (a question to
@@ -163,6 +165,7 @@ class Item:
     made, and author the account that made it; notes are its comments, only where the connector was asked for them
     (open_items); person is the account of whoever takes it, when somebody does. where is the column somebody put it in by hand, when
     that's none of its kind's stages. priority is one of PRIORITIES, or "" while nobody has said."""
+    was = then = None  # of one that was moved, for whoever is told: its stage before, and the sprint that began as this one closed
 
     def __init__(self, id, kind, title, body="", stage=None, url="", parent=None, open=True, at="", notes=None, author="",
                  person="", where="", priority=""):
@@ -782,6 +785,7 @@ class Tickets:
     def move(self, id, stage, text="", to=None):
         self.honest(text)  # before anything has changed
         item = self.tool.get(id)
+        item.was = item.stage
         self.keep(item)
         self.stage(item.kind, stage)
         if item.kind == "meeting":
@@ -997,6 +1001,13 @@ def sprints():
     return module
 
 
+def telling():
+    """The telling module, which says in the team's chat what an action has done. It goes by this one too."""
+    sys.modules.setdefault("tickets", sys.modules[__name__])
+    import telling as module
+    return module
+
+
 FOUND = 15  # how many items a search names
 
 
@@ -1121,6 +1132,8 @@ def role(args, project, out=print):
         waits = f"What waits for them can't be read yet: {e}." if mine else None
     if waits:
         out(waits)
+    if not args.here:
+        telling().after_role(project, out)
 
 
 def read_text(path):
@@ -1147,7 +1160,10 @@ def parser():
     c.add_argument("roles", nargs="*")
     c.add_argument("--here", action="store_true")
     sub.add_parser("menu")
-    sub.add_parser("sign-in")
+    c = sub.add_parser("sign-in")
+    c.add_argument("to", nargs="?", choices=["tickets", "chat"], default="tickets")
+    c = sub.add_parser("chat-app")
+    c.add_argument("app", nargs="?")
     sub.add_parser("setup")
     c = sub.add_parser("create")
     c.add_argument("kind", choices=list(KINDS))
@@ -1220,7 +1236,8 @@ def line(item):
 
 
 def run(args, tickets, out=print):
-    tool, act = tickets.tool, args.action
+    """Do what the command says, and print what it did. (the item it did something to, what else is to be known of that), or None when it changed none."""
+    tool, act, done = tickets.tool, args.action, None
     if act == "setup":
         out(tool.setup())
     elif act == "create":
@@ -1228,6 +1245,7 @@ def run(args, tickets, out=print):
         no_secrets(args.title, body)
         item = tickets.create(args.kind, args.title, body, args.parent, args.stage)
         tickets.keep(item)
+        done = item, None
         out("created " + line(item))
         for said in tickets.also:
             out(said)
@@ -1297,6 +1315,8 @@ def run(args, tickets, out=print):
         body = read_text(args.file)
         no_secrets(body, args.why, args.title)
         item, again = tickets.revise(args.id, body, args.why, args.to, args.title)
+        done = item, body if (tickets.held(body) if item.kind == "meeting" else item.stage == "active") else ""  # what was taken on in it holds from then on
+        item.title = " ".join((args.title or item.title).split())  # as it's called now
         out(f"revised {item}" + (f"; the approval of {again} no longer counts, so it needs approving again" if again else ""))
         out("what changed, line by line; every other line is as it was:")
         for changed in difflib.ndiff(plain(item.body).split("\n"), plain(tickets.as_kept(item, body)).split("\n")):
@@ -1327,6 +1347,7 @@ def run(args, tickets, out=print):
     elif act == "move":
         no_secrets(args.text)
         item = tickets.move(args.id, args.stage, args.text, args.to)
+        done = item, tool
         tickets.keep(item)
         out(f"moved {item} to {item.stage}")
         for said in tickets.also:
@@ -1345,7 +1366,7 @@ def run(args, tickets, out=print):
         for said in lessons.report(tool, tickets.project, args.since, tickets.today):
             out(said)
     elif act == "got":
-        item, what = tickets.got(args.id, args.what)
+        item, what = done = tickets.got(args.id, args.what)
         met = item.kind in ("meeting", "sprint")
         now = tool.get(item.id)
         left = promised(item.kind, now.body) if met else outside(now)
@@ -1357,7 +1378,7 @@ def run(args, tickets, out=print):
         if getattr(tool, "OTHERS", ""):  # for an app that doesn't say who there is
             out(tool.OTHERS)
     elif act == "assign":
-        item, account = tickets.assign(args.id, args.person)
+        item, account = done = tickets.assign(args.id, args.person)
         out(f"{item} is for {account or 'whoever starts it'}")
     elif act == "priority":
         item = tickets.rank(args.id, args.priority)
@@ -1366,6 +1387,7 @@ def run(args, tickets, out=print):
         text = args.text if args.text is not None else read_text(args.file)
         no_secrets(text)
         item = tickets.note(args.id, text, args.to)
+        done = item, text
         out(f"noted on {item}")
         if args.to and not item.open:
             out(f"it's finished, so the {ROLES[args.to]} isn't told of this: if something has to be done, write it up, or put it in a meeting's record as "
@@ -1374,7 +1396,9 @@ def run(args, tickets, out=print):
         no_secrets(args.text)
         item = tickets.answer(args.id, act == "approve", args.text, getattr(args, "version", None))
         state, who = tickets.approval(item)
+        done = item, state
         out(f"{'approved' if act == 'approve' else 'sent back'} {item}" + (f"; it still waits for the {who}" if state == "waiting" else ""))
+    return done
 
 
 def main(argv=None):
@@ -1384,23 +1408,32 @@ def main(argv=None):
             menu()
             return 0
         project = relay_config.find_project(os.getcwd())
+        if args.action == "chat-app":  # also while a project is being set up
+            print(telling().make_app(project, args.app))
+            return 0
         if project is None:
             raise Refused(f"this folder isn't in a relay project (no {relay_config.CONFIG_PATH})")
         if args.action == "role":
             role(args, project)
+            return 0
+        if args.action == "sign-in" and args.to == "chat":
+            print(telling().sign_in(project))
             return 0
         if args.action == "sign-in":
             app = connector(project)
             if not hasattr(app, "sign_in"):
                 raise Refused(f"{app.NAME} has a sign-in of its own, and relay goes by that: nothing to do here")
             print(app.sign_in(project.cfg.get("tracker") or {}))
+            telling().after_role(project)  # who they are on the tickets
             return 0
         if args.action not in ("show", "list", "waiting", "record", "sprint", "people", "search", "lessons") and project.tracker_writes == "none":
             raise Refused("this project keeps its tickets read-only (tracker.writes: none)")
         tool = tool_of(project)
-        run(args, Tickets(tool, session_roles(project), project=project))
+        actions = Tickets(tool, session_roles(project), project=project)
+        done = run(args, actions)
         for said in getattr(tool, "lost", ()):  # what somebody has said there, and a new text has dropped
             print(said)
+        telling().after(project, actions, args, done)
     except Refused as e:
         print(f"relay tickets: {e}", file=sys.stderr)
         return 1

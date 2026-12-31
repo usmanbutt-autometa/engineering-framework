@@ -18,11 +18,11 @@ DOES = {"product_owner": "You say what's needed, plan the sprints, and try finis
 NO_ROLE = "None of these"
 HOW_LONG, ONLY_HERE = "For how long?", "Only this session"
 # What a team chooses an app for: the folder its connectors are in, and where the choice goes in the settings. The last option of
-# each is for a team whose app isn't in the list.
+# each is for a team whose app isn't in the list, with what that means for the settings where it means something.
 APPS = {"tickets": ("tracker", "Tickets", "Where should your team's tickets live?",
                     ("Another app", "relay can't use it yet. Pick this to say which one you have")),
         "chat": ("chat", "Chat", "Where does your team talk?",
-                 ("Nowhere yet", "relay sends no messages"))}
+                 ("Nowhere yet", "relay sends no messages", "no chat in them"))}
 # The rest of what a project is set up with: (heading, question, ((label, what it is, what it means for relay.json), …)).
 TEAM = (
     ("Merging", "Who lets finished code in?", (
@@ -65,10 +65,11 @@ def setup(found):
         apps = found.get(use) or []
         if apps:
             more = [name for _, name, _, _ in apps[LIMIT - 1:]]  # there's room for three, and the last one names the rest
-            last = (other[0], f"{', '.join(more)}, or one relay can't use yet. Pick this to say which") if more else other
+            last = (other[0], f"{', '.join(more)}, or one relay can't use yet. Pick this to say which") if more else other[:2]
             asks.append(ask(question, heading, [(name, about) for _, name, about, _ in apps[:LIMIT - 1]] + [last]))
         for kind, name, _, needs in apps:
             means.append(f'{name}: {key}.kind "{kind}"' + "".join(f"; {key}.{k}, {what}" for k, what in needs.items()))
+        means += [f"{other[0]}: {what}" for what in other[2:] if apps]
     for heading, question, options in TEAM:
         asks.append(ask(question, heading, [(label, about) for label, about, _ in options]))
         means += [f"{label}: {mean}" for label, _, mean in options]
