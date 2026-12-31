@@ -70,8 +70,8 @@ def asking(note):
 
 
 def team(item):
-    """What the team said on an item; a stranger's comment is nobody's turn."""
-    return [n for n in item.notes or [] if n.trusted]
+    """What the team said on an item; a stranger's comment is nobody's turn, and neither is where the chat has it."""
+    return tickets.ours(item.notes)
 
 
 def last(item, by=None, like=None):
@@ -83,9 +83,9 @@ def last(item, by=None, like=None):
 def tried(notes):
     """Whether the product owner, or somebody who writes by hand in the app, has said something on an item since it was planned or
     sent back last: what they tried, when it's passed."""
-    ours = [n for n in notes or [] if n.trusted]
-    since = max((n.at for n in ours if PLAN in n.text[:120] or tickets.RETURNED_RE.search(n.text)), default="")
-    return any(n.at > since and (PO in heading(n.text)[0] or by_hand(n)) for n in ours)
+    notes = tickets.ours(notes)
+    since = max((n.at for n in notes if PLAN in n.text[:120] or tickets.RETURNED_RE.search(n.text)), default="")
+    return any(n.at > since and (PO in heading(n.text)[0] or by_hand(n)) for n in notes)
 
 
 def unanswered(item):

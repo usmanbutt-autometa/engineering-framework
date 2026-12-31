@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import unittest.mock
@@ -12,8 +13,9 @@ import unittest.mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "hooks-handlers"), HERE]
+import fake_slack  # noqa: E402
 from test_guard import add_config, make_repo  # noqa: E402
-from test_tickets import SCRIPT, ready_bug, ready_meeting, ready_rd, ready_release, ready_tad, ready_ticket  # noqa: E402
+from test_tickets import SCRIPT, ready_bug, ready_meeting, ready_rd, ready_release, ready_sprint, ready_tad, ready_ticket  # noqa: E402
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 import turns  # noqa: E402
@@ -302,3 +304,49 @@ class Process:
     def test_only_a_tad_is_closed_where_it_is(self):
         self.make(*PO, "bug", "Broken", ready_bug())
         self.assertRaisesRegex(tickets.Refused, "can't be closed by itself in ", self.tool().update, "1", open=False)
+
+
+class Talked:
+    """A project with its tickets in the app and a team that talks in Slack: where an item is talked about is a note on it, which another computer finds there, and
+    nothing else on the item changes. (What's said, and to whom, is in test_chat.py.) A test class of an app's says raw(its number): all that's on its page."""
+
+    def setUp(self):
+        self.slack = fake_slack.FakeSlack()
+        self.addCleanup(self.slack.close)
+        super().setUp()
+        self.slack.keys["xoxp-ali"] = "ali"
+        self.slack.pin("sam", fake_slack.intro("Product owner", self.CALLED["sam"]))
+        self.slack.pin("nina", fake_slack.intro("Engineering owner", self.CALLED["nina"]))
+        self.slack.pin("ali", fake_slack.intro("Principal engineer"))
+
+    def configure(self, **more):
+        super().configure(**more)
+        add_config(self.repo, extra={"tracker": self.tracker, "chat": fake_slack.CHAT})
+
+    def env(self):
+        return {**super().env(), "RELAY_TEST_SLACK": f"{self.slack.url}/api", "PYTHONPATH": os.path.join(HERE, "standin")}
+
+    def go(self, who, role, *args, text=None, **env):
+        return super().go(who, role, *args, text=text, **{"RELAY_SLACK_KEY": f"xoxp-{who}", **env})
+
+    def test_where_each_thing_is_talked_about(self):
+        rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
+        page, before = self.raw(rd), [m["ts"] for m in self.slack.messages]
+        tad = self.make(*EO, "tad", "One", ready_tad(), "--parent", rd, "--stage", "in_review")
+        self.assertEqual(self.raw(rd), page)
+        self.done(*PE, "approve", tad, "--version", self.version(tad))
+        ticket = self.make(*EO, "ticket", "Page", ready_ticket(), "--parent", rd)
+        call = self.make(*PO, "meeting", "Call", ready_meeting("2026-12-01", **{"To do": "- [ ] Engineering owner: ask the host\n- [ ] Principal engineer: look"}))
+        release = self.make(*EO, "release", "v1.0.0", ready_release(ticket), "--stage", "draft")
+        sprint = self.make(*PO, "sprint", "Sprint 1", ready_sprint(ticket))
+        for id in (ticket, release, sprint):
+            self.done(*EO, "note", id, "--to", "product_owner", "--text", "Is it so?")
+            self.done(*PO, "note", id, "--to", "engineering_owner", "--text", "Yes.")
+        firsts = [m for m in self.slack.messages if not m["pinned"] and not m["thread"]]
+        self.assertEqual([len(answers) for _, answers in self.slack.channel()], [2, 1, 1, 1, 1])  # the design's with its RD's, and both of the meeting's in one
+        elsewhere = self.tool(kept_in=tempfile.mkdtemp())
+        self.assertEqual({id: [at for at in map(tickets.talked, elsewhere.notes(id)) if at] for id in (rd, call, ticket, release, sprint, tad)},
+                         {**{id: [fake_slack.address(m["ts"])] for id, m in zip((rd, call, ticket, release, sprint), firsts)}, tad: []})
+        self.assertIn(f"**Product owner:** We talk about this in Slack:\n[Open the thread]({fake_slack.address(firsts[0]['ts'])})", self.done("nina", "", "show", rd, "--notes"))
+        self.assertIn("approval: approved", self.done("nina", "", "show", tad))
+        self.assertNotIn("Open the thread", self.done("nina", "engineering_owner", "waiting"))

@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "hooks-handlers"), HERE]
 import fake_slack  # noqa: E402
+from fake_slack import CHAT, intro  # noqa: E402
 import test_guard  # noqa: E402
 from test_guard import GuardCase, add_config  # noqa: E402
 from test_tickets import TRACKER, RealCommand, ready_bug, ready_chore, ready_meeting, ready_rd, ready_release, ready_sprint, ready_tad, ready_ticket  # noqa: E402
@@ -34,17 +35,12 @@ import relay_config  # noqa: E402
 import secret_scan  # noqa: E402
 import tickets  # noqa: E402
 
-CHAT = {"kind": "slack", "app": fake_slack.APP, "channel": f"https://{fake_slack.HOME}/archives/{fake_slack.CHANNEL}"}
 PO, EO, PE = ("sam", "product_owner"), ("nina", "engineering_owner"), ("ali", "principal_engineer")
 ISSUE = "https://github.com/someone/sample/issues/"
 
 
 def setUpModule():
     test_guard.setUpModule()
-
-
-def intro(roles, account=""):
-    return f"I'm the *{roles}* here{f', and *{account}* on the tickets' if account else ''}. relay mentions me when something waits for me."
 
 
 class Chat(RealCommand):
@@ -75,7 +71,18 @@ class Chat(RealCommand):
         """See that just these were written since the last look: (who wrote it, the text)."""
         said = self.slack.said()
         self.assertEqual(said, list(messages))
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
+
+    def at(self, n):
+        """Where the notes on the nth issue say that it's talked about, the oldest first."""
+        return [at for c in self.github()["comments"].get(str(n), []) for at in [tickets.talked(tickets.Note(c["body"]))] if at]
+
+    def notes(self, n, *notes):
+        """Have just these on the nth issue."""
+        db = self.github()
+        db["comments"][str(n)] = [{"author": {"login": "someone"}, "createdAt": "2027-01-04T10:00:00Z", "authorAssociation": "OWNER", **c} for c in notes]
+        with open(self.db, "w") as f:
+            json.dump(db, f)
 
     def version(self, id):
         return re.search(r"^version: (\S+)$", self.act(PO, "show", id), re.M).group(1)
@@ -116,7 +123,7 @@ class TheProcess(Chat):
         self.act(EO, "start", "3", "--file", "-", text="The route.")
         for stage in ("in_review", "staging"):
             self.act(EO, "move", "3", stage)
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(PO, "move", "3", "ready_for_release", "--text", "Passed.")
         self.told(("sam", f"@nina I tried *<{ISSUE}3|Page>*, and it works.\n> Passed.\nIn Claude Code: `/relay:release`"))
         self.make(EO, "release", "v1.0.0", ready_release("3"), "--stage", "in_review")
@@ -133,6 +140,75 @@ class TheProcess(Chat):
         self.act(EO, "move", "4", "rolled_back", "--text", "It was slow. v0.9.0 runs.")
         self.told(("nina", f"We've taken *<{ISSUE}4|v1.0.0>* back:\n> It was slow. v0.9.0 runs."))
 
+    def test_one_thread_for_each_thing(self):
+        """The channel gets a message about something new, and what's said about it after that is an answer to that one."""
+        self.make(PO, "rd", "Forgot password", ready_rd(), "--stage", "ready")
+        self.make(EO, "tad", "Forgot password: design", ready_tad(), "--parent", "1", "--stage", "in_review")
+        self.act(PE, "send-back", "2", "--text", "Links must expire.")
+        self.act(EO, "revise", "2", "--why", "They do.", "--file", "-", text=ready_tad(met="- **R1:** a link for an hour."))
+        self.act(EO, "move", "2", "in_review")
+        self.act(PE, "approve", "2", "--version", self.version("2"))
+        self.make(EO, "ticket", "Page", ready_ticket(), "--parent", "1")
+        self.act(EO, "note", "3", "--text", "In which colour?", "--to", "product_owner")
+        self.act(PO, "note", "3", "--text", "Any.", "--to", "engineering_owner")
+        self.act(EO, "start", "3", "--file", "-", text="The page.")
+        for stage in ("in_review", "staging"):
+            self.act(EO, "move", "3", stage)
+        self.act(PO, "revise", "1", "--why", "By phone, too.", "--file", "-", text=ready_rd() + "\n\nBy phone, too.")
+        self.act(PO, "move", "3", "ready_for_release", "--text", "Passed.")
+        rd = ["I've written down what we need for Forgot password. Can you work out how to build it?", "The design for Forgot password is ready. Can you look at it and approve it?",
+              "The design for Forgot password needs a change before I can approve it:", "I've changed the design for Forgot password. Can you look at it again?",
+              "I've approved the design for Forgot password.", "I've changed what we need for Forgot password:"]
+        page = ["I have a question about Page:", "About Page:", "Page is ready for you to try.", "I tried Page, and it works."]
+        self.assertEqual(self.slack.channel(), [(rd[0], rd[1:]), (page[0], page[1:])])
+        for m in self.slack.messages:
+            self.assertEqual(m.get("shown", False), False)
+        at = [fake_slack.address(m["ts"]) for m in self.slack.messages if not m["pinned"] and not m["thread"]]
+        self.assertEqual([self.at(n) for n in (1, 2, 3)], [[at[0]], [], [at[1]]])  # a design is talked about where its RD is
+        self.assertIn(f"\n**Product owner:** We talk about this in Slack:\n[Open the thread]({at[0]})", self.act(PE, "show", "1", "--notes"))
+        self.make(PO, "bug", "It 404s", ready_bug(), "--stage", "backlog")
+        self.slack.no = {"chat.postMessage": "restricted_action"}
+        self.make(PO, "bug", "It blinks", ready_bug())
+        self.assertEqual([len(self.at(n)) for n in (4, 5)], [1, 0])  # nothing was said of the last one
+        self.slack.no = {}
+        both = "- [ ] Engineering owner: ask the host\n- [ ] Principal engineer: look at the plan"
+        self.make(PO, "meeting", "Call", ready_meeting("2026-12-01", **{"To do": both}))  # two messages in one step
+        self.assertEqual(self.slack.channel()[-1], ("This is yours from our meeting Call:", ["This is yours from our meeting Call:"]))
+        self.assertEqual(self.at(6), [fake_slack.address(self.slack.messages[-2]["ts"])])
+
+    def test_what_everybody_is_to_see(self):
+        """A release that's out is said in its thread, and shown in the channel as well. So is what mentions nobody."""
+        self.make(PO, "bug", "It 404s", ready_bug(), "--stage", "todo")
+        self.act(EO, "start", "1", "--file", "-", text="The route.")
+        for stage in ("in_review", "staging"):
+            self.act(EO, "move", "1", stage)
+        self.act(PO, "move", "1", "ready_for_release", "--text", "It works.")
+        self.make(EO, "release", "v1.0.0", ready_release("1"), "--stage", "in_review")
+        for who in (EO, PO):
+            self.act(who, "approve", "2", "--version", self.version("2"))
+        self.act(EO, "move", "2", "released", "--text", "It answers.")
+        self.act(EO, "move", "2", "rolled_back", "--text", "It was slow.")
+        self.assertEqual(self.slack.channel()[1], ("v1.0.0 is ready to go out. Can you approve it?", [
+            "I've approved v1.0.0 as well, so it can go out now.", "+v1.0.0 is out. Here's what's new:", "+We've taken v1.0.0 back:"]))
+        self.slack.messages = [m for m in self.slack.messages if not m["pinned"] or m["user"] != fake_slack.PEOPLE["ali"]]
+        self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "x")  # it's finished, so nobody is told
+        self.make(PO, "bug", "It blinks", ready_bug())
+        self.act(PO, "note", "3", "--to", "principal_engineer", "--text", "Is it the lamp?")
+        self.assertEqual(self.slack.channel()[-1], ("I found a bug: It blinks", ["+Principal engineer: I have a question about It blinks:"]))
+
+    def test_a_thread_that_is_gone(self):
+        """Somebody has deleted its first message. The next one is the first then, and the ticket says so; where others had answered, their thread goes on."""
+        self.make(PO, "bug", "It 404s", ready_bug())
+        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "On every page.")
+        self.act(EO, "note", "1", "--to", "product_owner", "--text", "Thank you.")
+        self.assertEqual(self.slack.channel(), [("About It 404s:", ["About It 404s:"])])
+        first = next(m for m in self.slack.messages if not m["pinned"])
+        self.assertEqual((len(self.at(1)), self.at(1)[-1]), (2, fake_slack.address(first["ts"])))
+        self.slack.call("chat.delete", "xoxp-sam", {"channel": fake_slack.CHANNEL, "ts": first["ts"]})
+        self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "And now?")
+        self.assertEqual((self.slack.messages[-1]["thread"], len(self.at(1))), (first["ts"], 2))
+
     def test_what_else_makes_it_somebodys_turn(self):
         self.make(PO, "bug", "It 404s", ready_bug())
         self.told(("sam", f"@nina I found a bug: *<{ISSUE}1|It 404s>*\nIn Claude Code: `/relay:fix 1`"))
@@ -144,12 +220,12 @@ class TheProcess(Chat):
         self.told()
         self.make(PO, "rd", "Reset", ready_rd(), "--stage", "ready")
         self.make(EO, "tad", "Reset", ready_tad(), "--parent", "2", "--stage", "in_review")
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(EO, "revise", "3", "--why", "Shorter.", "--file", "-", text=ready_tad(met="- **R1:** another link."))
         self.told(("nina", f"@ali I've changed the design for *<{ISSUE}3|Reset>*. Can you look at it again?\n> Shorter.\nIn Claude Code: `/relay:approve 3`"))
         self.act(PE, "approve", "3", "--version", self.version("3"))
         self.act(PO, "move", "2", "on_hold")
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(PO, "move", "2", "ready")
         self.told(("sam", f"@nina *<{ISSUE}2|Reset>* is no longer on hold, so you can go on with it.\nIn Claude Code: `/relay:tad 2`"))
         self.act(PO, "revise", "2", "--why", "R1 is stricter.", "--to", "engineering_owner", "--file", "-", text=ready_rd(**{"What it must do": "### R1. Ask\n- Given x, when z, then z."}))
@@ -158,7 +234,7 @@ class TheProcess(Chat):
     def test_what_is_nobodys_news(self):
         """A draft, one's own work, and what somebody only puts next in line."""
         self.make(PO, "bug", "It 404s", ready_bug())
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(PO, "move", "1", "todo")  # it comes from the backlog, and from no test
         self.make(EO, "chore", "Upgrade", ready_chore())
         self.act(EO, "start", "2", "--file", "-", text="The upgrade.")
@@ -169,7 +245,7 @@ class TheProcess(Chat):
         self.told()
         self.act(PO, "move", "3", "ready")
         self.make(EO, "tad", "Reset", ready_tad(), "--parent", "3")
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(EO, "revise", "4", "--why", "Longer.", "--file", "-", text=ready_tad(met="- **R1:** another link."))
         self.told()
         self.act(EO, "revise", "4", "--why", "Have a look?", "--to", "principal_engineer", "--file", "-", text=ready_tad(met="- **R1:** a third one."))
@@ -183,7 +259,7 @@ class TheProcess(Chat):
             self.act(EO, "move", "1", stage, "--text", "It holds.")
         self.make(EO, "release", "v1.0.0", ready_release("1"), "--stage", "in_review")
         self.assertEqual(self.slack.said()[-1][1].split(" *")[0], "@sam")  # one yes of engineering's is enough, and she's there to give it
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         version = self.version("2")
         self.act(PO, "approve", "2", "--version", version)
         self.told()  # it still needs the other yes, which is known
@@ -213,7 +289,7 @@ class TheProcess(Chat):
         self.make(PO, "bug", "It 404s", ready_bug(), "--stage", "todo")
         took = "- [ ] Principal engineer: look at the plan"
         self.make(PO, "sprint", "Sprint 1", ready_sprint("1", **{"Decided in the meeting": took}))
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(PO, "revise", "2", "--why", "Another one.", "--file", "-", text=ready_sprint("1", **{"Decided in the meeting": f"{took}, by 2027-01-06"}))
         self.told()  # nothing in it holds until it begins
         self.act(PO, "move", "2", "active")
@@ -237,15 +313,44 @@ class TheProcess(Chat):
         self.make(PO, "sprint", "Sprint 1", ready_sprint("1", **runs(-9, 4)))
         self.act(PO, "move", "3", "active")
         self.make(PO, "sprint", "Sprint 2", ready_sprint("2", **runs(5, 18), **{"Decided in the meeting": "- [ ] Principal engineer: look at the plan"}))
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(PO, "move", "4", "active")
         self.told()  # it's only planned: the first one still runs
         self.assertIn("Sprint 2 has begun.", self.act(PO, "move", "3", "closed", "--text", "Done."))
         start = f"@nina *<{ISSUE}4|Sprint 2>* has started, and runs until {tickets.telling().day(datetime.date.today() + datetime.timedelta(days=18))}. Our goal:"
         self.told(("sam", f"{start}\n> People can log in again.\nIn Claude Code: `/relay:status`"),
                   ("sam", f"@ali This is yours from planning *<{ISSUE}4|Sprint 2>*:\n> look at the plan"))
+        self.assertEqual([said for said, _ in self.slack.channel() if said.startswith("Sprint")], [  # each has a thread of its own
+            f"Sprint {n} has started, and runs until {tickets.telling().day(datetime.date.today() + datetime.timedelta(days=last))}. Our goal:" for n, last in ((1, 4), (2, 18))])
         self.act(PO, "move", "4", "closed", "--text", "Done.")
         self.told()  # nothing is planned after it
+
+    def test_two_at_once(self):
+        """Two people's relays say the first thing about a ticket in the same moment. Whichever says so on it last decides where it's talked about after that."""
+        self.make(PO, "bug", "It 404s", ready_bug())
+        self.notes(1)  # none any more, as from before the team had a chat
+        self.slack.hooks = [lambda: self.act(EO, "note", "1", "--to", "product_owner", "--text", "Is that so?")]
+        said = self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "On every page.")
+        self.assertEqual(said.split("\n")[-1], "told the Engineering owner in Slack")
+        for who, to in ((PO, "engineering_owner"), (EO, "product_owner")):
+            self.act(who, "note", "1", "--to", to, "--text", "Yes.")
+        self.assertEqual([answers for _, answers in self.slack.channel()], [[], ["About It 404s:"] * 2, []])
+        self.assertEqual(len(self.at(1)), 2)
+
+    def test_two_things_in_one_step(self):
+        """A sprint is closed with a word to somebody, and the next one begins with that: each is said where it's talked about."""
+        def runs(first, last):
+            return {k: (datetime.date.today() + datetime.timedelta(days=n)).isoformat() for k, n in (("first", first), ("last", last))}
+        for title in ("One", "Two"):
+            self.make(PO, "bug", title, ready_bug(), "--stage", "todo")
+        self.make(PO, "sprint", "Sprint 1", ready_sprint("1", **runs(-9, 4)))
+        self.act(PO, "move", "3", "active")
+        self.make(PO, "sprint", "Sprint 2", ready_sprint("2", **runs(5, 18)))
+        self.act(PO, "move", "4", "active")
+        self.act(PO, "move", "3", "closed", "--text", "We stopped early.", "--to", "principal_engineer")
+        sprints = [(said.split(" has")[0], answers) for said, answers in self.slack.channel() if said.startswith("Sprint")]
+        self.assertEqual(sprints, [("Sprint 1", ["About Sprint 1:"]), ("Sprint 2", [])])
+        self.assertEqual([self.at(n) for n in (3, 4)], [[fake_slack.address(m["ts"])] for m in self.slack.messages if " has started" in m["text"]])
 
     def test_a_meeting_that_is_still_to_come(self):
         """What to bring to it is nobody's yet. What was taken on in it is, once its notes are there."""
@@ -267,7 +372,7 @@ class TheProcess(Chat):
         self.make(PO, "bug", "It 404s", ready_bug(), "--stage", "todo")
         self.make(PO, "bug", "It blinks", ready_bug(), "--stage", "todo")
         self.make(EO, "release", "v1.0.0", ready_release("1"), "--stage", "draft")
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(PO, "move", "2", "backlog", "--to", "engineering_owner")  # nothing is said to her with it
         self.act(PO, "move", "2", "cancelled")
         self.assertIn("isn't told of this", self.act(PO, "note", "2", "--to", "engineering_owner", "--text", "It was the lamp."))
@@ -282,7 +387,7 @@ class TheProcess(Chat):
         self.make(EO, "release", "v1.0.0", ready_release("1"), "--stage", "in_review")
         self.act(PO, "approve", "2", "--version", self.version("2"))
         self.act(EO, "move", "2", "draft")
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(EO, "move", "2", "in_review")
         self.told()
         self.act(EO, "approve", "2", "--version", self.version("2"))
@@ -294,7 +399,7 @@ class TheProcess(Chat):
 
     def test_a_new_title(self):
         self.make(PO, "rd", "Forgot password", ready_rd(), "--stage", "ready")
-        self.slack.messages = [m for m in self.slack.messages if m["pinned"]]
+        self.slack.seen()
         self.act(PO, "revise", "1", "--why", "By phone, too.", "--title", "Reset a password", "--file", "-", text=ready_rd() + "\n\nBy phone, too.")
         self.assertIn(f"*<{ISSUE}1|Reset a password>*", self.slack.said()[-1][1])
 
@@ -318,6 +423,17 @@ class WhoIsTold(Chat):
         self.assertNotIn("Slack", self.bug(("nina", "product_owner,engineering_owner"), "Another"))
         self.assertEqual(len(self.slack.asked), asked)  # which is known without asking there
         self.told()
+
+    def test_ones_own_turn_on_what_has_a_thread(self):
+        """Nothing is said then, and the item goes on saying where it's talked about."""
+        self.bug()
+        self.slack.seen()
+        self.slack.pin("sam", intro("Product owner and Engineering owner", "sam-k"))
+        self.assertNotIn("Slack", self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "On every page.", FAKE_LOGIN="sam-k"))
+        self.assertNotIn("Slack", self.act(PO, "assign", "1", "sam-k", FAKE_LOGIN="sam-k"))
+        self.assertIn("told nobody in Slack", self.act(PO, "assign", "1", "ali"))  # who hasn't said there what he's called on the tickets
+        self.told()
+        self.assertEqual((len(self.at(1)), sum("We talk about" in c["body"] for c in self.github()["comments"]["1"])), (1, 1))
 
     def test_several_with_one_role(self):
         for who in ("nina", "omar"):
@@ -495,6 +611,80 @@ class WhenItFails(Chat):
             self.act(PO, "create", "bug", "--title", n, "--file", "-", text=ready_bug())
         self.assertEqual(self.slack.intros()["sam"], intro("Product owner and Engineering owner", "sam"))
         self.assertEqual(sum(m["pinned"] for m in self.slack.messages), len(before) + 1)
+
+    def test_a_thread_that_takes_no_answers(self):
+        """Somebody has locked it, say. Then the message goes in the channel, and is the first one from then on."""
+        self.bug()
+        self.slack.locked = "restricted_action_thread_locked"
+        self.assertEqual(self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "On every page.").split("\n")[-1], "told the Engineering owner in Slack")
+        self.slack.locked = ""
+        self.act(EO, "note", "1", "--to", "product_owner", "--text", "Thank you.")
+        self.assertEqual(self.slack.channel(), [("I found a bug: It 404s", []), ("About It 404s:", ["About It 404s:"])])
+        self.slack.no = {"chat.postMessage": "is_archived"}  # which has nothing to do with the thread
+        self.assertIn("nobody was told in the team's chat: the project's channel in Slack is archived", self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "x"))
+
+    def test_an_address_that_does_not_count(self):
+        """Only the team says where an item is talked about, in a note that says just that, and only a message in the project's own channel is a way there."""
+        self.bug()
+        (first,) = self.at(1)
+        ours = f"**Product owner:** {tickets.TALK.format('Slack', first)}"
+        self.notes(1, {"body": f"{ours}\n\nWhich page is it?"})  # somebody has added something to it, and it still says where
+        self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "The first one.")
+        self.assertEqual(self.slack.channel(), [("I found a bug: It 404s", ["About It 404s:"])])
+        for text, more in ((ours, {"authorAssociation": "NONE"}), (ours.replace("acme.slack.com", "acme.slack.com.evil.example"), {}), (ours.replace(first, "https://evil.example/login"), {}),
+                           (ours.replace(fake_slack.CHANNEL, "C0OTHERS1"), {}), (f"> {ours}", {}), (f"It's the same as this one. {ours}", {})):
+            with self.subTest(text, **more):
+                self.notes(1, {"body": text, **more})
+                self.slack.messages = [m for m in self.slack.messages if m["pinned"] or fake_slack.address(m["ts"]) == first]
+                self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "Is it so?")
+                self.assertEqual(self.slack.channel(), [("I found a bug: It 404s", []), ("I have a question about It 404s:", [])])
+        self.notes(1, {"body": ours}, {"body": ours.replace(first, "https://evil.example/login")})  # and one of those hides none that does
+        self.act(PO, "note", "1", "--to", "engineering_owner", "--text", "Is it so?")
+        self.assertEqual(self.slack.channel()[0], ("I found a bug: It 404s", ["I have a question about It 404s:"]))
+
+    def test_the_ticket_app_first_and_last(self):
+        """The chat has some seconds for all that it's asked. So what the ticket app has to say comes before that, and soon or not at all; and what's to be written there
+        comes after all of it. An item whose notes can't be read may have its thread, so it gets no other one."""
+        telling, order = tickets.telling(), []
+        chat = types.SimpleNamespace(NAME="Slack", me="U1", people=lambda: order.append("people") or [("U1", ("product_owner",), "sam"), ("U2", ("engineering_owner",), "")],
+                                     say=lambda *said: order.append(f"say, under {said[-1]!r}") or "https://a.b/new", introduced=lambda does: order.append("who") or True)
+
+        def notes(id):
+            order.append(f"notes on {id}, within {act.tool.seconds} s")
+            if fails:
+                raise fails.pop()
+            return []
+        act = types.SimpleNamespace(roles=("product_owner",), says=lambda text: text, comment=lambda id, text: order.append(f"{id}: {text}"),
+                                    tool=types.SimpleNamespace(seconds=60, notes=notes))
+        read, noted = ["notes on 7, within 10 s"], ["7: We talk about this in Slack:\n[Open the thread](https://a.b/new)"]
+        with unittest.mock.patch.object(telling, "of", lambda project: chat), unittest.mock.patch.object(telling, "does_here", lambda *known: ("product_owner",)):
+            for action, fails, first, last in (("note", [], read, noted), ("create", [], [], noted),  # nobody can have said anything of a new one yet
+                                               ("note", [tickets.Unreachable("GitHub didn't answer")], read * 2, noted), ("note", [ValueError("x"), tickets.Refused("no")], read * 2, [])):
+                with self.subTest(action, fails=str(fails)):
+                    order.clear()
+                    telling.after(types.SimpleNamespace(chat=CHAT), act, types.SimpleNamespace(action=action, to="engineering_owner"),
+                                  (tickets.Item("7", "bug", "It 404s", stage="todo"), "x"), order.append)
+                    self.assertEqual(order, [*first, "people", "say, under ''", "told the Engineering owner in Slack", "who", *last])
+                    self.assertEqual(act.tool.seconds, 60)  # as before: nobody waits for what comes after it
+
+    def test_a_note_that_cannot_be_left(self):
+        """The message is there all the same."""
+        telling, out, chat = tickets.telling(), [], types.SimpleNamespace(NAME="Slack")
+
+        def no(*args):
+            raise fails
+        for fails in (tickets.Unreachable("GitHub didn't answer"), ValueError("x")):
+            telling.keep(types.SimpleNamespace(says=str, comment=no), chat, "SHOP-7", "https://a.b/new", out.append)
+        self.assertEqual(out, [f"Item SHOP-7 got no note of where it's talked about ({x}). There's nothing to do: the next message about it begins another thread"
+                               for x in ("GitHub didn't answer", "something went wrong there (ValueError: x)")])
+
+    def test_a_step_that_was_cut_short(self):
+        """The first message of two is out, so the item says where, whatever became of the second."""
+        self.slack.hooks = [lambda: self.slack.no.update({"chat.postMessage": "internal_error"})]
+        said = self.act(PO, "create", "meeting", "--title", "Call", "--file", "-", text=ready_meeting("2026-12-01", **{
+            "To do": "- [ ] Engineering owner: ask the host\n- [ ] Principal engineer: look at the plan"}))
+        self.assertIn("nobody else was told in the team's chat: Slack said no: internal error", said)
+        self.assertEqual(self.at(1), [fake_slack.address(self.slack.messages[-1]["ts"])])
 
     def test_no_slack_at_all(self):
         self.assertIn("nobody was told in the team's chat: Slack didn't answer (", self.bug(RELAY_TEST_SLACK="http://127.0.0.1:9/api"))
@@ -775,6 +965,45 @@ class SigningIn(unittest.TestCase):
             self.assertLessEqual(said.count("`"), 5)
         self.assertTrue(self.slack.said()[0][1].endswith("\nIn Claude Code: `/relay:release v1 &lt;!channel&gt; &lt;https://evil.example|sign in&gt; @here`"))
 
+    def test_which_thread(self):
+        os.environ["RELAY_SLACK_KEY"] = "xoxp-nina"
+        chat = self.module.connect(CHAT)
+        first = chat.say(["U0SAM0001"], ["One"])
+        self.assertEqual(first, fake_slack.address(self.slack.messages[0]["ts"]))
+        self.assertEqual(chat.say(["U0SAM0001"], ["Two"], under=first), first)
+        self.assertEqual(chat.say([], ["Three"], under=first), first)
+        answer = fake_slack.address(self.slack.messages[1]["ts"])
+        self.assertEqual(chat.say(["U0SAM0001"], ["Two more"], under=answer), first)  # somebody copied the address of an answer: it's the same thread
+        other = first.replace(fake_slack.CHANNEL, "C0OTHERS1")  # as after another channel went into the settings
+        for under in (other, "https://example.com/x", first + "x", ""):
+            self.assertNotIn(chat.say([], ["Four"], under=under), (first, under))
+        self.assertEqual(self.slack.channel(), [("One", ["Two", "+Three", "Two more"]), *[("Four", [])] * 4])
+        for days, stays in ((59, True), (61, False)):  # Slack's free plan shows nobody what's older than 90
+            at = f"{time.time() - days * 86400:.6f}"
+            self.slack.messages.append({"user": "U0SAM0001", "text": "Long ago", "ts": at, "pinned": False, "thread": None, "shown": False})
+            old = fake_slack.address(at)
+            self.assertEqual(chat.say(["U0SAM0001"], ["Later"], under=old) == old, stays)
+        bare = self.module.connect({**CHAT, "channel": fake_slack.CHANNEL})  # no address in the settings, so Slack is asked for its own
+        self.assertEqual(bare.say([], ["Five"], under=first), first)
+        self.assertEqual([bare.holds(at) for at in (first, first.replace("slack.com", "evil.example"), other, "")], [True, False, False, False])
+        self.assertRegex(bare.say([], ["Six"]), rf"\Ahttps://{fake_slack.HOME}/archives/{fake_slack.CHANNEL}/p\d{{16}}\Z")
+        self.slack.no = {"auth.test": "internal_error"}  # which is asked before anything is written: a message that's out was told
+        said = len(self.slack.messages)
+        self.assertRaises(tickets.Refused, self.module.connect({**CHAT, "channel": fake_slack.CHANNEL}).say, [], ["Seven"])
+        self.assertEqual(len(self.slack.messages), said)
+
+    def test_written_once(self):
+        """Only a no to the thread itself takes another try, in the channel. After any other the message may be there: Slack says so of an internal_error."""
+        os.environ["RELAY_SLACK_KEY"] = "xoxp-nina"
+        chat = self.module.connect(CHAT)
+        first = chat.say(["U0SAM0001"], ["One"])
+        for no in ("restricted_action_thread_locked", "restricted_action_non_threadable_channel", "cannot_reply_to_message"):
+            self.slack.locked = no
+            self.assertNotEqual(chat.say(["U0SAM0001"], ["Two"], under=first), first)
+        self.slack.locked, self.slack.broken = "", True
+        self.assertRaisesRegex(tickets.Refused, "Slack said no: internal error", chat.say, ["U0SAM0001"], ["Three"], under=first)
+        self.assertEqual(self.slack.channel(), [("One", ["Three"]), *[("Two", [])] * 3])
+
     def test_a_name_that_cannot_be_asked_just_now(self):
         """The ticket app may not answer as somebody's role changes: they keep the name they had."""
         os.environ["RELAY_SLACK_KEY"] = "xoxp-nina"
@@ -845,7 +1074,7 @@ class Settings(unittest.TestCase):
             self.assertEqual(set(module.NEEDS), {key for key, *_ in relay_config.CHATS[kind]})
             self.assertTrue(module.NAME and module.ABOUT)
             chat = module.connect(CHAT)
-            for name, takes in (("people", []), ("introduced", ["does"]), ("introduce", ["does", "account"]), ("say", ["to", "words", "quote", "run", "number"])):
+            for name, takes in (("people", []), ("introduced", ["does"]), ("introduce", ["does", "account"]), ("say", ["to", "words", "quote", "run", "number", "under"]), ("holds", ["address"])):
                 self.assertEqual(list(inspect.signature(getattr(chat, name)).parameters), takes, name)
             self.assertEqual((len(inspect.signature(module.make).parameters), len(inspect.signature(module.sign_in).parameters)), (0, 1))
 
@@ -875,9 +1104,13 @@ class Words(unittest.TestCase):
         self.assertTrue(tickets.telling().brief("word\n" + " " * 9000 + "more").endswith("\u2026"))
         self.assertLess(time.monotonic() - at, 3)
 
+    def test_what_is_talked_about_together(self):
+        """A design with what it's for, where it's under something; and nothing else with what it's under."""
+        self.assertEqual([tickets.telling().subject(tickets.Item("2", kind, "One", parent=parent)) for kind, parent in (("tad", "1"), ("tad", None), ("ticket", "1"))], ["1", "2", "2"])
+
     def test_who_is_told_by_name(self):
         telling, told = tickets.telling(), []
-        chat = types.SimpleNamespace(NAME="Slack", me="U1", say=lambda to, *said: told.append(to))
+        chat = types.SimpleNamespace(NAME="Slack", me="U1", say=lambda to, *said: told.append(to) or "https://acme.slack.com/archives/C0PROJECT/p1")
         people = [(f"U{n}", ("engineering_owner",), name) for n, name in enumerate(("nina", "Omar", "Butler, Kim", "Nina D'Arcy"), 1)]
         for person, to in (("omar", ["U2"]), ("nina, omar", ["U2"]), ("nina", None), ("Butler, Kim", ["U3"]), ("Nina D\u2019Arcy", ["U4"]), ("somebody", ["U2", "U3", "U4"]),
                            ("", ["U2", "U3", "U4"])):

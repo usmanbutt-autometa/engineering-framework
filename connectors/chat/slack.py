@@ -39,12 +39,17 @@ SIGN_IN = ("whoever sits here hasn't signed in to Slack with relay yet. Tell the
            "run `tickets.py sign-in chat`")
 BUSY = "Slack takes no more messages just now"
 CHANNEL_RE = re.compile(r"(?:https?://([^/\s]+)/(?:\S+/)?archives/)?([CG][A-Z0-9]{6,})(?:[/?#]\S*)?")  # its link says whose workspace it's in
-FRESH = 60 * 86400  # seconds after which a message about oneself is written anew: Slack's free plan hides what's older than 90 days
+FRESH = 60 * 86400  # seconds after which a message about oneself is written anew, or a thread begun: Slack's free plan hides what's older than 90 days
 INTRO_RE = re.compile(r"I'm the (.{3,120}?) here(?:, and (.{1,120}?) on the tickets)?\. relay mentions me when something waits for me\.\Z")
 LONGEST = 2700  # characters of a message; a part of one may have 3,000
+MESSAGE_RE = re.compile(r"https://([\w.-]+)/archives/([CG][A-Z0-9]{6,})/p(\d{10})(\d{6})")  # a message's address: workspace, channel, and when it was written
 WAIT = 3  # seconds for another run, which has just got the next key, to have kept it
 NOT_THERE = ("channel_not_found", "not_in_channel", "no_permission", "restricted_action", "access_denied")
 NO_KEY = ("invalid_auth", "not_authed", "token_revoked", "account_inactive", "token_expired", "invalid_refresh_token")
+
+
+class NoThread(Refused):
+    """A message can't be an answer to that one, so it isn't anywhere yet."""
 
 
 def connect(settings):
@@ -196,6 +201,8 @@ class Slack(webapi.App):
             return self.ask(what, None, False, **data)
         if no in NO_KEY and form is None:
             raise self.wrong_key()
+        if "thread" in no or "reply" in no:  # such as restricted_action_thread_locked and cannot_reply_to_message
+            raise NoThread(f"Slack said no: {no.replace('_', ' ')}")
         if no in NOT_THERE:
             raise Refused("the user isn't in the project's channel (chat.channel), or it's in another workspace: they join it in Slack, and then it works")
         raise Refused("the project's channel in Slack is archived: another one goes into chat.channel" if no == "is_archived" else
@@ -284,10 +291,11 @@ class Slack(webapi.App):
 
     # ---------- a message ----------
 
-    def say(self, to, words, quote="", run="", number=""):
+    def say(self, to, words, quote="", run="", number="", under=""):
         """Write in the channel, as whoever's key this is. to: the members it's for, who are mentioned; words: what it says, in pieces, of which (text,
         address) is a link and (text, "") stands out; quote: what was said about it. Below, in small print: run, what they type in Claude Code to go on
-        with it, or else number, what it's called on the tickets."""
+        with it, or else number, what it's called on the tickets. under: the address of a message about the same thing, in whose thread it goes, unless that's
+        in another channel, or too old to be seen. The address of the first message there: this one's, where Slack knows no such thread."""
         line = "".join(escape(w) if isinstance(w, str) else f"*<{w[1]}|{escape(w[0]).replace('|', '/')}>*" if w[1] else f"*{escape(w[0])}*" for w in words)
         text = " ".join([*(f"<@{who}>" for who in to), line])
         said = escape(quote)[:max(LONGEST - len(text), 0)].strip()
@@ -298,7 +306,25 @@ class Slack(webapi.App):
         blocks = [{"type": "section", "text": {"type": "mrkdwn", "verbatim": True, "text": text}}] + (
             [{"type": "context", "elements": [{"type": "mrkdwn", "verbatim": True, "text": small}]}] if small else [])
         # What a notification shows, and what a program reads that doesn't look at the blocks, is all of it as one text.
-        self.ask("chat.postMessage", channel=self.channel, text=f"{text}\n{small}".strip(), blocks=blocks, unfurl_links=False, unfurl_media=False)
+        form = {"channel": self.channel, "text": f"{text}\n{small}".strip(), "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
+        there, made = MESSAGE_RE.fullmatch(under) if self.holds(under) else None, None
+        # Asked for before it's written, where the settings don't say it: once it is, whatever fails would sound as if it weren't.
+        home = there.group(1) if there else self.home or urllib.parse.urlsplit(self.ask("auth.test")["url"]).hostname
+        if there and time.time() - int(there.group(3)) < FRESH:
+            try:  # an answer that mentions nobody would be seen by nobody, so the channel shows it as well
+                made = self.ask("chat.postMessage", **form, thread_ts=f"{there.group(3)}.{there.group(4)}", **({} if to else {"reply_broadcast": True}))
+            except NoThread:  # it's locked, say: then it goes in the channel. After any other no it may be there all the same (internal_error)
+                pass
+        made = made or self.ask("chat.postMessage", **form)
+        # Which thread it's in, Slack says: of an answer's address it takes the first message's, and where that was deleted, this one is in the channel.
+        first = (made.get("message") or {}).get("thread_ts") or made["ts"]
+        return f"https://{home}/archives/{self.channel}/p{first.replace('.', '')}"
+
+    def holds(self, address):
+        """Whether this is the address of a message in the project's own channel. The workspace is known where the channel's link says it."""
+        m = MESSAGE_RE.fullmatch(address)
+        home = m and m.group(1).lower()
+        return bool(m) and m.group(2) == self.channel and (home == self.home if self.home else home.endswith(".slack.com"))
 
     def blank(self):
         return {"of": None}  # nothing that's read here is kept

@@ -229,6 +229,30 @@ class Rules(unittest.TestCase):
         self.tool.comments[rd.id].append(Note("An hour", "sam", self.tool._now()))  # maybe the answer: the asker reads it
         self.waits(po=["1 answer the Engineering owner: “How long?”"], eo=["1 read sam's comment: “An hour”", "3 build it"])
 
+    def test_where_the_chat_has_it(self):
+        """relay's own note with the way to the team's chat asks nothing, answers nothing, tries nothing, and hides nothing that was said before it."""
+        def talk(item):
+            for roles in (PO, EO, []):  # the last one in a session without a role
+                self.act(roles).comment(item.id, self.act(roles).says(tickets.TALK.format("Slack", "https://acme.slack.com/archives/C0PROJECT/p1798718507446800")))
+        rd = self.rd()
+        talk(rd)
+        self.waits(eo=["1 write its TAD"])
+        self.act(EO).note(rd.id, "How long?", to="product_owner")
+        talk(rd)
+        self.waits(po=["1 answer the Engineering owner: “How long?”"], eo=["1 write its TAD"])
+        self.act(PO).note(rd.id, "An hour.", to="engineering_owner")
+        self.tool.comments[rd.id].append(Note("What about SMS?", "lee", self.tool._now()))
+        talk(rd)
+        self.waits(eo=["1 write its TAD; read lee's comment: “What about SMS?”"])
+        self.act(EO).note(rd.id, tickets.TALK.format("Slack", "https://acme.slack.com/archives/C0PROJECT/p1") + "\n\nWhich number do we text?", to="product_owner")
+        self.assertIn("1 answer the Engineering owner: “We talk about this in Slack:”", self.turns(PO))  # one that says more is like any other
+        self.act(PO).note(rd.id, "None.", to="engineering_owner")
+        bug = self.act(PO).create("bug", "Broken", ready_bug())
+        self.merged(bug)
+        self.tool.update(bug.id, stage="ready_for_release")
+        talk(bug)
+        self.assertIn("2 say what you tried", str(self.turns(PO)))
+
     def test_a_comment_after_an_answer_is_for_whoever_has_the_item(self):
         self.act(PO).create("ui", "Say who's logged in", test_tickets.ready_ui())
         self.act(EO).note("1", "On a line of its own?", to="product_owner")

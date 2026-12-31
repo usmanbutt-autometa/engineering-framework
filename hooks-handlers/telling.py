@@ -21,6 +21,7 @@ from tickets import KINDS, ROLES, STAGES, WORK, Refused
 
 PO, EO, PE = "product_owner", "engineering_owner", "principal_engineer"
 OWNERS = tickets.APPROVERS["release"]
+SOON = 10  # seconds for a call to the ticket app that a message waits for; all of them together have twice that
 MOST, LINES = 600, 10  # characters and lines of what somebody said that a message repeats
 # What a comment has for whoever reads it as a page, with headings and links, and a chat would show as signs.
 SIGNS = ((re.compile(r"<!--.*?-->", re.S), ""), (re.compile(r"!?\[([^\[\]\n]*)\]\([^\s()]*\)"), r"\1"), (re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*"), r"\1"),
@@ -30,10 +31,11 @@ SIGNS = ((re.compile(r"<!--.*?-->", re.S), ""), (re.compile(r"!?\[([^\[\]\n]*)\]
 class News:
     """Something to say. to: the roles whose turn it is, () for everybody; words: what it says, in pieces, of which (text, address) is a link; quote: what
     was said about it; run: what they type to go on with it, or else number: what it's called on the tickets. person: whose item it is, who alone is told when
-    they're one of several with that role. account: for one person, whatever their role. Both are what somebody is called on the tickets."""
+    they're one of several with that role. account: for one person, whatever their role. Both are what somebody is called on the tickets. about: the item it's
+    about, where that's another one than the action's."""
 
-    def __init__(self, to, words, quote="", run="", number="", person="", account=""):
-        self.to, self.words, self.quote, self.run, self.number, self.person, self.account = to, words, quote, run, number, person, account
+    def __init__(self, to, words, quote="", run="", number="", person="", account="", about=None):
+        self.to, self.words, self.quote, self.run, self.number, self.person, self.account, self.about = to, words, quote, run, number, person, account, about
 
 
 def link(item):
@@ -96,6 +98,8 @@ def moved(args, item, tool):
             news = [] if state == "approved" else [look_again(item, args.text or changes, left)]
     if item.then:  # the sprint that was planned begins as this one closes
         news = arrived(item.then, "planned", "")
+        for n in news:
+            n.about = item.then
     return news + ([] if not args.to or not args.text.strip() or any(args.to in n.to for n in news) else noted(args, item, args.text))
 
 
@@ -205,30 +209,65 @@ def after(project, t, args, done, out=print):
     did it; done: (the item, what else the action knows of it), None for one that changed nothing."""
     if done is None or not project.chat:
         return
-    chat, told = None, "nobody"
+    chat, told, was, now = None, "nobody", {}, {}  # was, now: {an item's ID: the address of the first message about it}, before this and after it
     try:
         item, more = done
         news = [n for n in NEWS[args.action](args, item, more) if n.account or not n.to or set(n.to) - set(t.roles)]
         if not news:
             return
         chat = of(project)
+        for id in dict.fromkeys(subject(n.about or item) for n in news):  # before the chat is asked anything, since it has only some seconds for all of it
+            was[id] = now[id] = "" if args.action == "create" and id == item.id else first(t, chat, id)  # nobody has said anything of a new one yet
         people = chat.people()
         for n in news:
-            said = tell(chat, people, n, t.roles)
+            id = subject(n.about or item)
+            said, now[id] = tell(chat, people, n, t.roles, now[id] or "")
             if said:
                 out(said)
                 told = "nobody else"
     except Exception as e:  # what was asked for is done: a message about it is an extra
         out(f"That's done, but {told} was told in the team's chat: {why(e)}")
-        return
+    else:
+        try:
+            _, there, name = next((p for p in people if p[0] == chat.me), (chat.me, (), ""))
+            mine = does_here(project, there)
+            # A role that has changed, or was said too long ago, or before they had a name on the tickets.
+            if mine is not None and not (chat.introduced(acting.said(mine)) and (name or not mine)):
+                introduce(project, t.tool, chat, mine)
+        except Exception as e:  # it's tried again with the next message
+            out(f"{UNKNOWN}: {why(e)}")
+    for id, at in now.items():  # last, whatever happened: the ticket app may take its time, and nobody is to wait for their message
+        if was[id] is not None and at != was[id]:  # one that couldn't be read may have a thread, which goes on with the next message
+            keep(t, chat, id, at, out)
+
+
+def subject(item):
+    """The ID of the item that a message about this one belongs with: a design is talked about with what it's for."""
+    return item.parent if item.kind == "tad" and item.parent else item.id
+
+
+def first(t, chat, id):
+    """The address of the first message about an item, from the team's newest note on it that says so, or "" where none does. Only one in the project's own
+    channel counts. None when the notes can't be read soon: the message goes out all the same, since only its thread hangs on them."""
+    long = getattr(t.tool, "seconds", None)
+    t.tool.seconds = SOON
     try:
-        _, there, name = next((p for p in people if p[0] == chat.me), (chat.me, (), ""))
-        mine = does_here(project, there)
-        # A role that has changed, or was said too long ago, or before they had a name on the tickets.
-        if mine is not None and not (chat.introduced(acting.said(mine)) and (name or not mine)):
-            introduce(project, t.tool, chat, mine)
-    except Exception as e:  # it's tried again with the next message
-        out(f"{UNKNOWN}: {why(e)}")
+        for _ in range(2):  # now and then a call is dropped, and the next one isn't
+            try:
+                return next((at for at in map(tickets.talked, reversed(t.tool.notes(id))) if chat.holds(at)), "")
+            except Exception:
+                pass
+        return None
+    finally:
+        t.tool.seconds = long
+
+
+def keep(t, chat, id, at, out):
+    """Leave a note on an item that says where it's talked about: so everybody's relay answers there, and whoever reads the item finds the talk."""
+    try:
+        t.comment(id, t.says(tickets.TALK.format(chat.NAME, at)))
+    except Exception as e:
+        out(f"Item {id} got no note of where it's talked about ({why(e)}). There's nothing to do: the next message about it begins another thread")
 
 
 UNKNOWN = "The team's chat doesn't know their role yet"
@@ -243,14 +282,15 @@ def called(name):
     return name.replace("*", "").replace("\u2019", "'").strip().casefold()
 
 
-def tell(chat, people, n, mine):
-    """Write one message. What to tell the user of it, or None when it turns out to be nobody's turn but their own."""
+def tell(chat, people, n, mine, thread=""):
+    """Write one message, as an answer to the first one about the same thing where there is one (thread, its address). (what to tell the user of it, or None
+    when it turns out to be nobody's turn but their own; the address of the first one from now on)"""
     nobody = []
     if n.account:
         known = [p for p in people if p[2] and called(p[2]) == called(n.account)]
         to = [p for p in known if p[0] != chat.me]
         if not to:
-            return None if known else f"told nobody in {chat.NAME}: nobody has said there that they're {n.account} on the tickets"
+            return None if known else f"told nobody in {chat.NAME}: nobody has said there that they're {n.account} on the tickets", thread
     else:
         to, named = [], {called(x) for x in (n.person, *n.person.split(","))} - {""}  # an item may have several people's names on it
         for role in (r for r in n.to if r not in mine):
@@ -258,16 +298,16 @@ def tell(chat, people, n, mine):
             to += [p for p in [p for p in has if called(p[2]) in named] or has if p[0] != chat.me]
             nobody += [] if has else [role]
         if n.to and not to and not nobody:
-            return None
+            return None, thread
     words, quote = [*(x for role in nobody for x in ((ROLES[role], ""), ": ")), *n.words], brief(n.quote)
     tickets.no_secrets(quote, *(w if isinstance(w, str) else w[0] for w in words))  # one that somebody has typed in the ticket app stays there
-    chat.say(list(dict.fromkeys(p[0] for p in to)), words, quote, n.run, n.number)
+    thread = chat.say(list(dict.fromkeys(p[0] for p in to)), words, quote, n.run, n.number, thread)
     if not n.to and not n.account:
-        return f"told everybody in {chat.NAME}"
+        return f"told everybody in {chat.NAME}", thread
     whose = "whoever takes it" if n.account else "the " + " and the ".join(ROLES[r] for r in n.to if r not in mine and r not in nobody)
     return "; ".join([f"told {whose} in {chat.NAME}"] * bool(to) + [
         f"wrote it in {chat.NAME} for the {' and the '.join(ROLES[r] for r in nobody)}, without a mention: nobody has signed in there with that role yet "
-        "(each person does once, `tickets.py sign-in chat`)"] * bool(nobody))
+        "(each person does once, `tickets.py sign-in chat`)"] * bool(nobody)), thread
 
 
 # ---------- who's who, and signing in ----------

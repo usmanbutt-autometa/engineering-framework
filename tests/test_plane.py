@@ -67,6 +67,13 @@ class PlaneCase(on_a_board.Case):
         return [f"{self.app.url}/acme/browse/{id}/"]
 
 
+class Talked(on_a_board.Talked, PlaneCase):
+    """Where the team talks about an item, on Plane."""
+
+    def raw(self, id):
+        return self.app.item(id)["description_html"]
+
+
 class Process(on_a_board.Process, PlaneCase):
     """relay's process, held on Plane."""
 
@@ -1926,6 +1933,10 @@ class Settings(PlaneCase):
 class OnItsCloud:
     """All of that on Plane's own cloud, which answers otherwise in some things (fake_plane.CloudPlane)."""
     FAKE = CloudPlane
+
+
+class TalkedOnItsCloud(OnItsCloud, Talked):
+    pass
 
 
 class ProcessOnItsCloud(OnItsCloud, Process):

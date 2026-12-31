@@ -734,6 +734,23 @@ class Process(unittest.TestCase):
         self.assertEqual(tickets.plain(tickets.signed(tickets.signed(text, PO), EO)), "Line one.\n\nLine two.")
         self.refused("nothing to change", self.act(PO).revise, self.rd.id, ready_rd() + "\n", "x")
 
+    def test_where_the_chat_has_it(self):
+        """The note that says so is known again by its words, when they're the team's, and all of it. It's no answer to somebody who searches."""
+        at = "https://acme.slack.com/archives/C0PROJECT/p1798718507446800"
+        said = tickets.TALK.format("Slack", at)
+        for who in (PO, [*PO, *EO], []):
+            self.assertEqual(tickets.talked(Note(self.act(who).says(said), "sam")), at)
+        for text, trusted in ((said, False), (f"> {said}", True), (f"As I said:\n\n{said}", True), (said.replace("https", "http"), True), (said.replace(at, ""), True),
+                              ("We talk about this in Slack: tomorrow at ten.", True), ("We talk about this in Slack:\n" + at, True)):
+            with self.subTest(text, trusted=trusted):
+                self.assertEqual(tickets.talked(Note(text, "sam", trusted=trusted)), "")
+        self.act(PO).comment(self.rd.id, said)
+        self.assertEqual(tickets.search(self.tool, ["slack"]), ["nothing says all of that"])
+        self.act(PO).note(self.rd.id, f"{said}\n\nWhich **address** should it have?")  # one that says more is like any other
+        self.assertIn("    Which **address** should it have?", tickets.search(self.tool, ["address"]))
+        self.act(PO).note(self.rd.id, "Slack is what they all use.")
+        self.assertIn("    **Product owner:** Slack is what they all use.", tickets.search(self.tool, ["slack"]))
+
     def test_an_rd_is_the_product_owners(self):
         for roles in (EO, PE, []):
             self.refused("only the Product owner writes an RD", self.act(roles).create, "rd", "Mine", "x")

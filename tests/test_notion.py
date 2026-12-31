@@ -76,6 +76,13 @@ class NotionCase(on_a_board.Case):
         return []
 
 
+class Talked(on_a_board.Talked, NotionCase):
+    """Where the team talks about an item, on Notion."""
+
+    def raw(self, id):
+        return self.app.text(id)
+
+
 class Process(on_a_board.Process, NotionCase):
     """relay's process, held on Notion."""
 

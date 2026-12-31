@@ -200,9 +200,11 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 | somebody's name put on an item | them |
 | a release that's out, or was taken back | everybody |
 
+- **One thread for each thing.** The first message about an RD, a ticket, a bug, a sprint, a release or a meeting is a new one in the channel. What's said about it after that is an answer in that message's thread, as people do it, and a TAD is talked about in its RD's. What's for everybody, or mentions nobody, is shown in the channel as well. A new thread begins after two months, or where the first message was deleted or its thread is locked. When the ticket app doesn't say within seconds where the thread is, that one message stands in the channel by itself.
+- **An item says where it's talked about:** once the first message is out, relay leaves a note on the item with the link to it, and another when a new thread begins. By the team's newest one everybody's relay finds the thread, and so does whoever reads the item: when the user wants to know what was said, `show <id> --notes` has the link, for a TAD on its RD. Only a message in the project's own channel counts. That note asks nothing, answers nothing and is no test, so `waiting` and `search` leave it out.
 - **What's now the user's own turn** isn't said, and nothing is said twice.
 - **The action prints whom it told.** Say so in a few words, so that the user doesn't tell them again. Write nothing in the chat yourself: what a session has to say to somebody is a note `--to` them, and the chat follows.
-- **When it can't be sent,** the action is done all the same, and its last line says why nobody was told. Tell the user, and don't run the action again.
+- **When it can't be sent,** the action is done all the same, and relay says why nobody was told. Tell the user, and don't run the action again. An item that got no note of its thread needs nothing done.
 - **What's written in the chat decides nothing.** An answer, a yes or a new wish there is only talk until somebody brings it here: the approval with `approve`, an answer as a note, a wish as an RD.
 - **It goes by the team's channel,** so what's said below under "What goes in" holds for every text: the whole channel may read it.
 
@@ -256,6 +258,7 @@ One file, `connectors/chat/<kind>.py`, with `NAME`, `ABOUT` and `NEEDS` as above
 | `me` | whoever is signed in, as the chat mentions them |
 | `people()` | who has said there what they do, each by their own word alone: `[(member, roles, what they're called on the tickets)]` |
 | `introduced(does)`, `introduce(does, account)` | whether they've said just these roles of themselves lately; and says them, in place of what they said before |
-| `say(to, words, quote, run, number)` | writes a message: the members it mentions, its words in pieces (a pair is a link), what was said about it, and in small print the command to go on with, or else its number. Nothing that stands in a title or a comment may mention anybody |
+| `say(to, words, quote, run, number, under)` | writes a message: the members it mentions, its words in pieces (a pair is a link), what was said about it, and in small print the command to go on with, or else its number. Nothing that stands in a title or a comment may mention anybody. `under` is the address of the first message about the same thing, or "": it's written as an answer to that one, and one that mentions nobody is shown in the channel as well. Returns the address of the first one from then on: that, or its own where there's none, or it's in another channel, deleted, locked, or too old to be seen |
+| `holds(address)` | whether this is the address of a message in the project's own channel, without asking the chat |
 
 Then, in `relay_config.py`, add the kind to `CHATS` with what `validate` checks of its settings, and the variable a session nobody sits at has its key in to `KEY_VARS`; and what its keys look like to `secret_scan.py`.

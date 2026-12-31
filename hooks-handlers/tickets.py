@@ -139,6 +139,8 @@ TEMPLATES = os.path.join(HERE, "..", "templates")  # <kind>.md: its ## headings 
 COVERS_RE = re.compile(r"^\*\*Covers:\*\*[ \t]*(\S.*)$", re.M)  # a ticket's first line
 FOOTER_RE = re.compile(r"\n+---\n_([^\n]*), with relay_\s*\Z")
 PLAN = "coding plan approved"  # how the note that `start` keeps the plan in opens
+TALK = "We talk about this in {}:\n[Open the thread]({})"  # the note that says where the team's chat has an item, and how it's known again
+TALK_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?We talk about this in [^\n]{1,40}:\s+\[[^\]\n]*\]\((https://[^\s()]+)\)")
 OWN_RE = re.compile(r"<!-- relay:.*?-->", re.S)  # what a note says to relay itself, and to nobody who reads it
 # How an answer to a request for approval ends: by itself, so that quoting one approves nothing.
 MARK_RE = re.compile(r"(?:\A|\n\n)<!-- relay:(approved|sent-back) by=([a-z_]+) version=([0-9a-f]{12}) rd=([0-9a-f]{12}|none) -->\s*\Z")
@@ -399,6 +401,17 @@ def planned(notes):
         if PLAN in note.text[:120]:
             return note
     return None
+
+
+def talked(note):
+    """The address of where the team's chat has an item, as a note of the team's says it, or "" for any other note."""
+    m = TALK_RE.match(note.text) if note.trusted else None
+    return m.group(1) if m else ""
+
+
+def ours(notes):
+    """What the team said in these notes: not a stranger's, and not one that says only where the team's chat has the item."""
+    return [n for n in notes or [] if n.trusted and not TALK_RE.fullmatch(n.text.strip())]
 
 
 def promised(kind, body):
@@ -1018,8 +1031,7 @@ def search(tool, words):
     wanted, found = [w.casefold() for w in words if w.strip()], []
     everything = tool.changed(EVER)
     for item in everything:
-        said = [x.strip() for text in (plain(item.body), *(n.text for n in item.notes or [] if n.trusted)) for x in OWN_RE.sub("", text).split("\n")
-                if x.strip()]
+        said = [x.strip() for text in (plain(item.body), *(n.text for n in ours(item.notes))) for x in OWN_RE.sub("", text).split("\n") if x.strip()]
         whole = "\n".join([item.title, *said]).casefold()
         if wanted and all(w in whole for w in wanted):
             hits = sorted((x for x in said if any(w in x.casefold() for w in wanted)), key=lambda x: -sum(w in x.casefold() for w in wanted))

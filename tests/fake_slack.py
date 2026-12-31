@@ -14,8 +14,21 @@ APP, CHANNEL, HOME = "1111111111.2222222222", "C0PROJECT", "acme.slack.com"
 PEOPLE = {"sam": "U0SAM0001", "nina": "U0NINA001", "ali": "U0ALI0001", "omar": "U0OMAR001"}
 MAY = {"chat.postMessage": "chat:write", "chat.delete": "chat:write", "pins.list": "pins:read", "pins.add": "pins:write", "pins.remove": "pins:write",
        "auth.test": None}
-TAKES = {"chat.postMessage": {"channel", "text", "blocks", "unfurl_links", "unfurl_media"}, "chat.delete": {"channel", "ts"}, "pins.list": {"channel"},
+TAKES = {"chat.postMessage": {"channel", "text", "blocks", "unfurl_links", "unfurl_media", "thread_ts", "reply_broadcast"}, "chat.delete": {"channel", "ts"}, "pins.list": {"channel"},
          "pins.add": {"channel", "timestamp"}, "pins.remove": {"channel", "timestamp"}, "auth.test": set()}
+
+
+CHAT = {"kind": "slack", "app": APP, "channel": f"https://{HOME}/archives/{CHANNEL}"}  # what a project's settings say of it
+
+
+def address(ts):
+    """The address of a message, as somebody copies it there."""
+    return f"https://{HOME}/archives/{CHANNEL}/p{ts.replace('.', '')}"
+
+
+def intro(does, account=""):
+    """What somebody has pinned of themselves there, as relay writes it."""
+    return f"I'm the *{does}* here{f', and *{account}* on the tickets' if account else ''}. relay mentions me when something waits for me."
 
 
 class No(Exception):
@@ -27,7 +40,11 @@ class FakeSlack:
         self.keys = {f"xoxp-{who}": who for who in PEOPLE}  # whose each one is
         self.scopes = "chat:write,pins:read,pins:write"  # what the team's app may
         self.members = set(PEOPLE)  # who's in the channel
-        self.messages = []  # {"user", "text", "ts", "pinned"}, the oldest first
+        self.messages = []  # {"user", "text", "ts", "pinned", "thread", "shown"}, the oldest first: which one it answers, and whether the channel shows it too
+        self.locked = ""  # what it says to an answer, where a thread takes none
+        self.broken = False  # whether it writes a message and still says that something went wrong
+        self.hooks = []  # what happens as soon as each of the next messages is there
+        self.tombs = set()  # when the first message of a thread was written that somebody deleted after others had answered
         self.asked = []  # each call: (method, whose key, what it was given)
         self.no, self.busy, self.gone = {}, 0, set()  # what a method says no with; how many calls it's too busy for; keys that have run out
         self.codes, self.turns, self.next = {}, False, {}  # what a page was allowed for; whether keys run out, and whose the next one is
@@ -92,14 +109,22 @@ class FakeSlack:
         if who not in self.members:
             raise No("not_in_channel")
         if method == "chat.postMessage":
+            if self.locked and given.get("thread_ts"):
+                raise No(self.locked)
             shown = [b["text"] if b["type"] == "section" else b["elements"][0] for b in given.get("blocks", [])]
             assert all(x["type"] == "mrkdwn" and 0 < len(x["text"]) <= 3000 for x in shown), shown
             assert all(x.get("verbatim") is True for x in shown), "an @here that somebody has typed would call everybody"
             assert given.get("unfurl_links") is False, "each link would bring a preview with it"
             assert not shown or "\n".join(x["text"] for x in shown) == given["text"], "a notification says something else than the channel"
             self.at += 0.001
-            self.messages.append({"user": PEOPLE[who], "text": given["text"], "ts": f"{self.at:.6f}", "pinned": False})
-            return {"ts": self.messages[-1]["ts"], "channel": CHANNEL}
+            m = {"user": PEOPLE[who], "text": given["text"], "ts": f"{self.at:.6f}", "pinned": False, "thread": self.thread(given.get("thread_ts")),
+                 "shown": bool(given.get("reply_broadcast"))}
+            self.messages.append(m)
+            if self.broken:
+                raise No("internal_error")
+            if self.hooks:
+                self.hooks.pop(0)()
+            return {"ts": m["ts"], "channel": CHANNEL, "message": {"type": "message", "text": m["text"], "ts": m["ts"], **({"thread_ts": m["thread"]} if m["thread"] else {})}}
         if method == "pins.list":
             return {"items": [{"type": "message", "channel": CHANNEL, "created": 1, "created_by": m["user"], "message": {
                 "type": "message", "user": m["user"], "text": m["text"], "ts": m["ts"]}} for m in reversed(self.messages) if m["pinned"]]
@@ -113,7 +138,14 @@ class FakeSlack:
             raise No("cant_delete_message")
         else:
             self.messages.remove(m)
+            self.tombs |= {m["ts"]} if any(x.get("thread") == m["ts"] for x in self.messages) else set()
         return {}
+
+    def thread(self, ts):
+        """The first message of the thread that an answer to this one goes in, or None: an answer to one that isn't there is a new message in the channel,
+        and Slack says so only by naming no thread (seen on 2026-12-31)."""
+        there = next((m for m in self.messages if m["ts"] == ts), None)
+        return there.get("thread") or ts if there else ts if ts in self.tombs else None
 
     # ---------- signing in ----------
 
@@ -167,9 +199,20 @@ class FakeSlack:
         self.messages.append({"user": PEOPLE[who], "text": text, "ts": f"{time.time() - days * 86400 + len(self.messages) / 1000:.6f}", "pinned": True})
 
     def said(self):
-        """What the channel shows that isn't somebody's word of themselves: [(who wrote it, the text)]."""
+        """What was said since seen() that isn't somebody's word of themselves: [(who wrote it, the text)]."""
         names = {id: who for who, id in PEOPLE.items()}
-        return [(names[m["user"]], re.sub(r"<@(\w+)>", lambda x: f"@{names[x.group(1)]}", m["text"])) for m in self.messages if not m["pinned"]]
+        return [(names[m["user"]], re.sub(r"<@(\w+)>", lambda x: f"@{names[x.group(1)]}", m["text"])) for m in self.messages if not m["pinned"] and not m.get("seen")]
+
+    def seen(self):
+        for m in self.messages:
+            m["seen"] = True
+
+    def channel(self):
+        """The same as somebody sees it who reads the channel: [(the first words of a message there, [those of each answer in its thread])]. "+" before an
+        answer that the channel shows as well."""
+        said = [m for m in self.messages if not m["pinned"]]
+        words = {m["ts"]: re.sub(r"<@\w+> |[*]|<[^|>]*[|]([^>]*)>", r"\1", m["text"]).split("\n")[0] for m in said}
+        return [(words[m["ts"]], ["+" * x["shown"] + words[x["ts"]] for x in said if x["thread"] == m["ts"]]) for m in said if not m["thread"]]
 
     def intros(self):
         names = {id: who for who, id in PEOPLE.items()}

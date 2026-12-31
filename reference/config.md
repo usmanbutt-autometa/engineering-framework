@@ -147,6 +147,7 @@ When a step makes something somebody else's turn, relay says so in the project's
 - **It lasts** as long as relay writes something for them at least once a month. After a month without, Slack wants them to press Allow again, and relay says so.
 - **What it may do:** write as them, and see and change what's pinned, in the channels they're in. It can't read messages. Whoever has signed in can take that back in Slack, where it lists its apps.
 - **Who does what** is pinned in the channel: each person's own message, "I'm the Engineering owner here". relay writes it when they sign in or change their role, and by it knows whom to mention. Whoever deletes theirs is mentioned no more, until relay next writes something for them. A role that nobody has there yet is only named in the message.
+- **Each thing has a thread:** the channel gets a message about something new, and whatever is said about it after that is an answer to that one (tickets.md, "Telling the others"). The item gets a comment with the link to it, by whoever's relay wrote that message. Another channel in the settings starts new threads.
 - **Several people with one role** are all mentioned, but for work that has somebody's name on it: then it's them alone.
 - **Slack's free plan** will do. The app is one of the ten a workspace may have there.
 - **Whoever changes `chat` in the settings** decides where everybody's messages go from then on, in their names, and nobody is asked again. So look at that line when a pull request changes it.
