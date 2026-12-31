@@ -19,7 +19,7 @@ Take `$ARGUMENTS`, or `list --stage staging`: tickets, bugs and UI changes. A ch
 
 ## 2. Get it in front of them
 - **It's hosted:** give the address of staging (the project's `ENVIRONMENTS.md` or README), and check first that it runs a version with this work in it.
-- **It isn't:** offer to start it here, from the project's main folder, never from one where something is being built. On their yes, bring it up to date (`git pull --ff-only`), start it in the background the way its README says, check that it answers, and give them the address. Stop it when they've finished; if it stops before that, ask before you start it again.
+- **It isn't:** offer to start it here, from the project's main folder, never from one where something is being built. On their yes, bring it up to date (`git pull --ff-only`), and see who has its port: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/lane.py" ports <that folder>`. When another program has it, they'd be testing that one: start this one on the free port it names. When this one is running there already, it may be older than what you've just brought in: ask, stop it, and start it again. Start it in the background the way its README says, check that it answers on the port you gave it, and give them the address. Stop it when they've finished; if it stops before that, ask before you start it again.
 - Note the version they're trying (`git rev-parse --short HEAD`, or what staging reports).
 
 Tell them what to sign in with, or to make up an account; never ask for or type a real password.

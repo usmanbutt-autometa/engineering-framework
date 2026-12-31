@@ -664,9 +664,14 @@ class ContextTemplate(Checks):
         self.assertEqual([p for p in cfg["enabledPlugins"] if p.startswith("relay@")], [])  # it would be another relay
         self.assertIs(cfg["enabledPlugins"]["typescript-lsp@claude-plugins-official"], True)  # 0.25.0: code intelligence
         self.assertNotIn("pyright-lsp@claude-plugins-official", cfg["enabledPlugins"])  # false import errors from the root
-        # 0.27.0: build sessions at high, not xhigh; TAD, spike and debugging raise it through their skills' effort
-        self.assertEqual(cfg["modelSettings"], {"claude-opus-5-5": {"effortLevel": "high"},
+        # 0.27.0: build sessions at high, not xhigh; TAD, spike and debugging raise it through their skills' effort. 0.32.0: the 5.6
+        # models at medium, where a level does more. Each is named, or a level somebody saved for themselves holds for their builds
+        self.assertEqual(cfg["modelSettings"], {"claude-opus-5-6": {"effortLevel": "medium"},
+                                                "claude-sonnet-5-6": {"effortLevel": "medium"},
+                                                "claude-opus-5-5": {"effortLevel": "high"},
                                                 "claude-sonnet-5-5": {"effortLevel": "high"}})
+        with open(os.path.join(os.path.dirname(self.SETTINGS), "..", "..", "repo", ".claude", "settings.json")) as f:
+            self.assertEqual(json.load(f)["modelSettings"], cfg["modelSettings"])  # a single repo's are the same
         self.assertEqual(cfg["autoCompactWindow"], 300_000)  # 0.22.3 (0.21.2 had 400k): each conversation compacts at 300k tokens
         commands = [h["command"] for m in cfg["hooks"]["PreToolUse"] if m["matcher"] == "Bash" for h in m["hooks"]]
         self.assertEqual(len(commands), 1)

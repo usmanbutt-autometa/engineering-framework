@@ -5,6 +5,7 @@ import datetime
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -22,6 +23,10 @@ from test_guard import (  # noqa: E402
 import relay_config  # noqa: E402
 
 LANE = os.path.join(HERE, "..", "hooks-handlers", "lane.py")
+# lane.py with nobody on any port, so that what else runs on this computer doesn't decide which ports a test's lane gets
+ALONE = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); import relay_config; "
+         "relay_config.answering = lambda port: False; sys.argv = sys.argv[2:]; "
+         "runpy.run_path(sys.argv[0], run_name='__main__')")
 ME, OTHER = "11111111-me-session", "22222222-other-session"
 WIRED = ("--wired", relay_config.hooks_wired())  # as hooks.json on disk passes it: the session's hook list is current
 
@@ -78,8 +83,10 @@ def guard(command, cwd, session=ME):
         hook.get("permissionDecisionReason", "")
 
 
-def lane(*args, cwd=None, env=None):
-    p = subprocess.run([sys.executable, "-I", "-B", LANE, *args], capture_output=True, cwd=cwd, env=env)  # as the skills run it
+def lane(*args, cwd=None, env=None, alone=True):
+    """One lane.py command, as the skills run it: (exit code, output, error output). alone: as ALONE says."""
+    run = ["-c", ALONE, os.path.dirname(LANE), LANE] if alone else [LANE]
+    p = subprocess.run([sys.executable, "-I", "-B", *run, *args], capture_output=True, cwd=cwd, env=env)
     return p.returncode, p.stdout.decode(), p.stderr.decode()
 
 
@@ -2154,10 +2161,13 @@ class LanePorts(LaneChecks):
         self.assertEqual(slot_of(claimed), 3)
 
     def test_the_main_checkout_keeps_the_usual_ports(self):
-        code, _, err = lane("ports", ".", cwd=self.repo, env=self.env)
-        self.assertEqual(code, 1)
-        self.assertIn("main checkout, which keeps each app's usual port", err)
+        code, out, err = lane("ports", ".", cwd=self.repo, env=self.env)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "ports: web 3000, api 8000, each app's usual port, which the main checkout keeps.\n")
         self.assertIsNone(relay_config.assign_slot(self.repo, relay_config.find_project(self.repo), self.repo))
+        code, out, err = lane("ports", ".", "--new", cwd=self.repo, env=self.env)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("main checkout, which keeps each app's usual port", err)
 
     def test_list_shows_each_lanes_ports(self):
         first, _ = self.add("va-1")
@@ -2177,12 +2187,16 @@ class LanePorts(LaneChecks):
         self.assertNotIn("ports", out)  # the rule is said once, at the add, not on every line
         code, out, _ = lane("ports", first, cwd=self.repo, env=self.env)
         self.assertIn("each app's usual port + 10", out)
+        code, out, _ = lane("ports", ".", cwd=self.repo, env=self.env)
+        self.assertEqual((code, out), (0, "ports: each app's usual port, which the main checkout keeps (no app in the config "
+                                          "names its port: apps[].port, so relay can't say who answers there).\n"))
 
     def test_two_lanes_made_at_once_get_different_slots(self):
         paths = [add_lane(self.repo, f"va-{n}") for n in range(1, 7)]
         project = relay_config.find_project(self.repo)
         procs = [subprocess.Popen([sys.executable, "-c",
                                    "import sys; sys.path.insert(0, sys.argv[1]); import relay_config as r; "
+                                   "r.answering = lambda port: False; "
                                    "print(r.assign_slot(sys.argv[2], r.find_project(sys.argv[3]), sys.argv[3]))",
                                    os.path.dirname(LANE), p, self.repo], stdout=subprocess.PIPE) for p in paths]
         slots = [int(p.communicate()[0]) for p in procs]
@@ -2204,6 +2218,163 @@ class LanePorts(LaneChecks):
             self.assertIn(f"apps[0].port: must be a port number (1 to 65535), not {said}", relay_config.validate(cfg))
         ok = {"project": "T", "apps": [{"name": "web", "dir": "web", "port": 3000}, {"name": "f", "dir": "f"}]}
         self.assertFalse([x for x in relay_config.validate(ok) if "port" in x])
+
+
+def serve(test, port, folder, host="127.0.0.1"):
+    """A program that answers on this port, started in folder: its pid. It's gone when the test ends."""
+    family = "AF_INET6" if ":" in host else "AF_INET"
+    p = subprocess.Popen([sys.executable, "-I", "-c",
+                          f"import socket, sys; s = socket.socket(socket.{family}); "
+                          "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); "
+                          "s.bind((sys.argv[1], int(sys.argv[2]))); s.listen(); print('up', flush=True)\n"
+                          "while True: s.accept()[0].close()", host, str(port)],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=folder)
+    test.addCleanup(p.stdout.close)
+    test.addCleanup(p.wait)
+    test.addCleanup(p.kill)
+    if p.stdout.readline() != b"up\n":
+        test.skipTest(f"nothing can listen on {host} here")
+    return p.pid
+
+
+def quiet_port(steps=6):
+    """A port nobody answers on, nor on any of the next few a lane would get from it."""
+    for port in range(21000 + os.getpid() % 9000, 65000, 97):
+        if not any(relay_config.answering(p) for n in range(steps) for p in (port + 10 * n, port + 10 * n + 1)):
+            return port
+    raise AssertionError("every port answers here")
+
+
+class PortsInUse(LaneChecks):
+    """A port another program answers on is never given out, whoever's it is, and lane.py ports says who has one."""
+
+    def setUp(self):
+        super().setUp()
+        own_registry(self)
+        self.port = quiet_port()
+        test_guard.add_config(self.repo, extra={"apps": [{"name": "web", "dir": "web", "port": self.port}]})
+        with_origin(self.repo)
+        self.elsewhere = os.path.realpath(tempfile.mkdtemp())
+
+    def run_lane(self, *args, session=ME, env=None):
+        code, out, err = lane(*args, cwd=self.repo, env=dict(as_session(session), **env or {}), alone=False)
+        self.assertEqual(code, 0, err)
+        return out.strip(), err
+
+    def add(self, key, **how):
+        return self.run_lane("add", ".", key, f"feature/{key}-x", **how)
+
+    def test_who_answers_is_found_on_either_address(self):
+        port = self.port
+        self.assertFalse(relay_config.answering(port))
+        self.assertEqual(relay_config.listeners(port), [])
+        serve(self, port, self.elsewhere)
+        self.assertTrue(relay_config.answering(port))
+        self.assertFalse(relay_config.answering(port + 1))
+        serve(self, port + 1, self.elsewhere, host="::1")  # as a server on "localhost" may be
+        self.assertTrue(relay_config.answering(port + 1))
+
+    def test_a_new_lane_skips_a_port_in_use(self):
+        serve(self, self.port + 10, self.elsewhere)
+        first, err = self.add("va-1")
+        self.assertEqual(slot_of(first), 2)
+        self.assertIn(f"ports: web {self.port + 20} (each app's port + 20)", err)
+        self.assertNotIn("is taken", err)
+
+    def test_a_lane_keeps_its_ports_while_its_server_runs(self):
+        first, _ = self.add("va-1")
+        pid = serve(self, self.port + 10, first)
+        out, _ = self.run_lane("ports", first)
+        self.assertEqual(slot_of(first), 1)
+        if shutil.which("lsof"):
+            self.assertRegex(out, rf"\nweb {self.port + 10} is running: \S+ \(pid {pid}\) answers there, started in this folder\.$")
+        second, _ = self.add("va-2")
+        self.assertEqual(slot_of(second), 2)
+
+    @unittest.skipUnless(shutil.which("lsof"), "lsof says who it is")
+    def test_a_port_taken_since_is_named_and_can_be_changed(self):
+        first, _ = self.add("va-1")
+        pid = serve(self, self.port + 10, self.elsewhere)
+        out, _ = self.run_lane("ports", first)
+        self.assertEqual(slot_of(first), 1)  # it's only said: a server of the lane's may still run there
+        self.assertRegex(out, rf"\nweb {self.port + 10} is taken: \S+ \(pid {pid}\) answers there, started in "
+                              rf"{re.escape(self.elsewhere)}, not in this one\. Unless that's this app after all \(one in a "
+                              rf"container looks like this\), give this lane other ports: lane\.py ports "
+                              rf"{re.escape(shlex.quote(first))} --new$")
+        out, _ = self.run_lane("ports", first, "--new")
+        self.assertEqual(slot_of(first), 2)
+        self.assertIn(f"ports: web {self.port + 20} (each app's port + 20)", out)
+        self.assertNotIn("is taken", out)
+        self.assertEqual([(e["slot"], e["ports"]) for e in relay_config.registered_lanes()], [(2, [self.port + 20])])
+
+    def test_other_ports_are_other_ones_and_for_its_own_session(self):
+        first, _ = self.add("va-1")
+        code, _, err = lane("ports", first, "--new", cwd=self.repo, env=as_session(OTHER), alone=False)
+        self.assertEqual(code, 1)
+        self.assertIn("'s lane: only its own session gives it other ports.", err)
+        self.assertEqual(slot_of(first), 1)
+        self.run_lane("ports", first, "--new")
+        self.assertEqual(slot_of(first), 2)  # nobody is on the first ones, and still it's to have others
+        second, _ = self.add("va-2")
+        self.assertEqual(slot_of(second), 1)  # which are free for the next lane
+
+    def test_the_main_checkout_hears_who_has_its_port(self):
+        serve(self, self.port, self.elsewhere)
+        said = f"ports: web {self.port}, each app's usual port, which the main checkout keeps.\nweb {self.port} is taken: "
+        out, _ = self.run_lane("ports", ".")
+        self.assertTrue(out.startswith(said), out)
+        self.assertTrue(out.endswith(f"start it on another port, such as {self.port + 1} (PORT={self.port + 1}, or the server's "
+                                     "--port), and use that address."), out)
+        # the port it names is nobody's: not another of the project's apps, nor a lane's of another project
+        test_guard.add_config(self.repo, extra={"apps": [{"name": "web", "dir": "web", "port": self.port},
+                                                         {"name": "api", "dir": "api", "port": self.port + 1}]})
+        other = make_repo()
+        sh(other, "git", "switch", "-q", "staging")
+        test_guard.add_config(other, extra={"apps": [{"name": "site", "dir": ".", "port": self.port - 8}]})
+        with_origin(other)
+        code, _, err = lane("add", ".", "ab-1", "feature/ab-1-x", cwd=other, env=as_session())
+        self.assertIn(f"ports: site {self.port + 2} ", err)
+        out, _ = self.run_lane("ports", ".")
+        self.assertIn(f"such as {self.port + 3} (PORT={self.port + 3}, ", out)
+
+    @unittest.skipUnless(shutil.which("lsof"), "lsof says who it is")
+    def test_the_main_checkouts_own_server_is_known(self):
+        os.makedirs(os.path.join(self.repo, "web"), exist_ok=True)
+        pid = serve(self, self.port, os.path.join(self.repo, "web"))
+        out, _ = self.run_lane("ports", ".")
+        self.assertRegex(out, rf"\nweb {self.port} is running: \S+ \(pid {pid}\) answers there, started in this folder\.$")
+        lanes_folder = lane_path(self.repo, "va-1")  # beside the checkout, and it begins with the same letters
+        os.makedirs(lanes_folder)
+        serve(self, self.port, lanes_folder, host="::1")
+        out, _ = self.run_lane("ports", ".")
+        self.assertIn(f"web {self.port} is taken: ", out)  # one of the two isn't this folder's, and either may answer
+
+    def test_one_that_cant_be_seen_is_said_as_such(self):
+        tools = tempfile.mkdtemp()  # no lsof there, as where it isn't installed; another login's program looks the same
+        os.symlink(shutil.which("git"), os.path.join(tools, "git"))
+        serve(self, self.port, self.repo)
+        out, _ = self.run_lane("ports", ".", env={"PATH": tools})
+        self.assertIn(f"web {self.port} is taken: a program answers there that relay can't see, such as another login's. "
+                      "Unless that's this app after all", out)
+        # one whose folder lsof can't read, as Linux says it, isn't taken for this app's
+        write(os.path.join(tools, "lsof"), "#!/bin/sh\necho p7\ncase \"$*\" in\n"
+              "*cwd*) echo 'n/proc/7/cwd (readlink: Permission denied)';;\n*) echo cnode;;\nesac\n")
+        os.chmod(os.path.join(tools, "lsof"), 0o755)
+        out, _ = self.run_lane("ports", ".", env={"PATH": tools})
+        self.assertIn(f"web {self.port} is taken: node (pid 7) answers there. Unless that's this app after all", out)
+
+    def test_where_every_port_answers_a_lane_still_gets_its_ports(self):
+        first = add_lane(self.repo, "va-1")
+        before = relay_config.answering
+        self.addCleanup(setattr, relay_config, "answering", before)
+        relay_config.answering = lambda port: True
+        self.assertEqual(relay_config.assign_slot(first, relay_config.find_project(first), self.repo), 1)
+        self.assertIsNone(relay_config.port_beside(self.port, ()))
+
+    def test_a_port_beside_misses_whats_kept_for_others(self):
+        self.assertEqual(relay_config.port_beside(self.port, ()), self.port + 1)
+        self.assertEqual(relay_config.port_beside(self.port, {self.port + 1, self.port + 2}), self.port + 3)
+        self.assertIsNone(relay_config.port_beside(65535, ()))
 
 
 class ContextProjectPorts(LaneChecks):
@@ -2364,6 +2535,21 @@ class ContextProjectTicketPorts(LaneChecks):
         app, _ = self.add("repos/app", "va-7")
         web, err = self.add("repos/web", "va-7")  # web is on 3000 too: the same slot would put both on 3010
         self.assertEqual((slot_of(app), slot_of(web)), (1, 2))
+
+    def test_a_shared_slot_in_use_isnt_shared(self):
+        app, _ = self.add("repos/app", "va-7")
+        before = relay_config.answering
+        self.addCleanup(setattr, relay_config, "answering", before)
+        relay_config.answering = lambda port: port == 7870  # what the bot would get beside the app
+        bot = add_lane(os.path.join(self.ctx, "repos", "bot"), "va-7")
+        project = relay_config.find_project(bot)
+        self.assertEqual(relay_config.assign_slot(bot, project, os.path.join(self.ctx, "repos", "bot")), 2)
+        self.assertEqual(slot_of(app), 1)
+
+    def test_a_main_checkout_in_a_context_project_has_its_own_apps_ports(self):
+        code, out, err = lane("ports", "repos/bot", cwd=self.ctx, env=as_session())
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "ports: bot 7860, each app's usual port, which the main checkout keeps.\n")
 
     def test_the_context_repos_worktrees_get_none(self):
         wt = os.path.join(self.ctx, ".claude", "worktrees", "docs1")

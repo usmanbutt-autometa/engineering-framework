@@ -27,13 +27,15 @@ The skills run it as python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/lane.py" <com
   release <worktree> [--take-over]
       remove the worktree's lane marker; another session's lane needs --take-over (the user's say-so), held or not,
       as for claim: refused (exit 1) without it
-  ports [<worktree>]
+  ports [<worktree>] [--new]
       the lane's own ports (the worktree holding the current folder by default): each app's port (apps[].port) +
       10 x the lane's slot, recorded in the lane's git dir and in the machine's registry (relay_config.assign_slot):
       no other lane on this machine, in any project, holds the slot or meets its ports, except the same ticket's lane
-      in another of the project's repos, which shares it. add and claim give a ticket or release lane its slot and
-      print its ports; this prints them again, and gives a lane made before relay 0.16.0 its slot. The main
-      checkout keeps the usual ports; hosted and docs lanes, and the context repo's worktrees, get none
+      in another of the project's repos, which shares it, and nobody answered on them when it was given out. add and
+      claim give a ticket or release lane its slot and print its ports; this prints them again, says who answers on
+      them now (the lane's own server, or another program), and gives a lane made before relay 0.16.0 its slot. --new
+      gives this session's lane other ports. The main checkout keeps the usual ports, and this says who answers there
+      too; hosted and docs lanes, and the context repo's worktrees, get none
   name <name>
       record this session's name, as ListAgents shows it ("This session is <name>"), in the project's roster
       (roster.py), once per session: claims take it from there, and other sessions message it by it. Refused when
@@ -308,14 +310,54 @@ def lane_kind(path):
     return marker.get("kind") if isinstance(marker, dict) and marker.get("kind") in KINDS else None
 
 
-def port_lines(lane, project, repo, kind="ticket"):
-    """The lines that give the lane at lane its ports (relay_config.assign_slot) and say how to use them: [] for a
-    lane of a kind that runs no servers of its own (hosted, docs), a main checkout, a context repo's worktree, a repo
-    outside any relay project, or when no slot could be recorded. Never raises."""
+def in_use(top, named, instead):
+    """A line for each app in named, [(its name, its port)], whose port a program answers on now: its own server,
+    started in the folder top, or another program, with what to do about that (instead, given the port)."""
+    lines, home = [], os.path.join(os.path.realpath(top), "")
+    for name, port in named:
+        if not relay_config.answering(port):
+            continue
+        found = relay_config.listeners(port)
+        strangers = [f for f in found if not f[2] or not os.path.join(os.path.realpath(f[2]), "").startswith(home)]
+        program, pid, folder = (strangers or found or [(None, None, None)])[0]
+        if found and not strangers:
+            lines.append(f"{name} {port} is running: {program} (pid {pid}) answers there, started in this folder.")
+            continue
+        who = f"{program} (pid {pid}) answers there" if program else \
+            "a program answers there that relay can't see, such as another login's"
+        lines.append(f"{name} {port} is taken: {who}{f', started in {folder}, not in this one' if folder else ''}. "
+                     f"Unless that's this app after all (one in a container looks like this), {instead(port)}")
+    return lines
+
+
+def usual_lines(top, project):
+    """The lines for a repo's main checkout: its apps' usual ports, which it keeps, and who answers on them now."""
+    named = relay_config.app_ports(relay_config.repo_apps(project, top))
+    if not named:
+        return ["ports: each app's usual port, which the main checkout keeps (no app in the config names its port: "
+                "apps[].port, so relay can't say who answers there)."]
+    taken = relay_config.project_ports(project, relay_config.code_repo_roots(project, top))
+    for e in relay_config.registered_lanes():
+        taken.update(e["ports"] + e["usual"])
+
+    def instead(port):
+        free = relay_config.port_beside(port, taken)
+        return (f"start it on another port, such as {free} (PORT={free}, or the server's --port), and use that address."
+                if free else "start it on another port, and use that address.")
+
+    listed = ", ".join(f"{name} {port}" for name, port in named)
+    return [f"ports: {listed}, each app's usual port, which the main checkout keeps."] + in_use(top, named, instead)
+
+
+def port_lines(lane, project, repo, kind="ticket", anew=False):
+    """The lines that give the lane at lane its ports (relay_config.assign_slot; other ones, with anew), say how to use
+    them, and who answers on them now: [] for a lane of a kind that runs no servers of its own (hosted, docs), a main
+    checkout, a context repo's worktree, a repo outside any relay project, or when no slot could be recorded. Never
+    raises."""
     try:
         if project is None or kind is not None and kind not in relay_config.SLOT_KINDS:
             return []
-        slot = relay_config.assign_slot(lane, project, repo)
+        slot = relay_config.assign_slot(lane, project, repo, anew)
         if not slot:
             return []
         apps = project.repo_setting("apps", []) if project is not None else []
@@ -337,13 +379,15 @@ def port_lines(lane, project, repo, kind="ticket"):
         return [f"{head} Run the lane's servers on them ({example}, or the server's --port), and point its checks at "
                 "them. Give its apps each other's lane addresses on the command line too (API_URL=http://localhost:"
                 f"{found[0][1] if found else '<port>'}); lanes.md, \"Ports\", says when a server ignores that. The usual "
-                "ports are the main checkout's."]
+                "ports are the main checkout's.",
+                *in_use(lane, found, lambda port: f"give this lane other ports: lane.py ports {quoted(lane)} --new")]
     except Exception:
         return []
 
 
 def ports(args):
-    """lane.py ports: print the lane's ports, giving it a slot when it has none."""
+    """lane.py ports: print the lane's ports, giving it a slot when it has none (another one with --new, for its own
+    session alone), or a main checkout's usual ones; and who answers on them now."""
     path = os.path.abspath(args.worktree or os.getcwd())
     if not os.path.isdir(path) or relay_config.marker_path(path) is None:
         return fail(f"{path} isn't in a git worktree.")
@@ -353,14 +397,25 @@ def ports(args):
         return fail(f"{top} is the context repo, whose worktrees run no apps: name the lane, "
                     "lane.py ports repos/<repo>.worktrees/<key>.")
     if relay_config.is_main_checkout(top):
-        return fail(f"{top} is the repo's main checkout, which keeps each app's usual port (apps[].port): lanes get "
-                    "their own. Name the lane: lane.py ports <repo>.worktrees/<key>.")
+        if project is None or args.new:
+            return fail(f"{top} is the repo's main checkout, which keeps each app's usual port (apps[].port): lanes get "
+                        "their own. Name the lane: lane.py ports <repo>.worktrees/<key>.")
+        for line in usual_lines(top, project):
+            print(line)
+        return 0
     kind = lane_kind(top)
     if kind == "hosted":
         return fail(f"{top} is a hosted lane: it keeps the ports its deploy runs on, so it has no lane ports.")
     if kind == "docs":
         return fail(f"{top} is a docs lane, which runs no servers, so it has no lane ports.")
-    lines = port_lines(top, project, main_checkout(top), kind)
+    if args.new:
+        session, problem = session_of(args)
+        if problem or not session:
+            return fail(problem or no_session())
+        marker = relay_config.lane_marker(top)
+        if isinstance(marker, dict) and not relay_config.is_own(marker, session):
+            return fail(f"{top} is {owner(marker)}'s lane: only its own session gives it other ports.")
+    lines = port_lines(top, project, main_checkout(top), kind, args.new)
     if not lines:
         return fail(f"couldn't record a port slot for {top}.")
     for line in lines:
@@ -1370,8 +1425,11 @@ def main(argv=None):
     p.add_argument("worktree")
     p.add_argument("--session", help=session_help)
     p.add_argument("--take-over", action="store_true", help="release another session's lane (only with the user's OK)")
-    p = sub.add_parser("ports", help="print a lane's own ports, giving it a slot when it has none")
-    p.add_argument("worktree", nargs="?", help="the lane; by default the one holding the current folder")
+    p = sub.add_parser("ports", help="print a lane's own ports, giving it a slot when it has none, and who answers there")
+    p.add_argument("worktree", nargs="?", help="the lane, or a repo's main checkout; by default the one holding the "
+                   "current folder")
+    p.add_argument("--new", action="store_true", help="give this session's lane other ports than it has")
+    p.add_argument("--session", help=session_help)
     p = sub.add_parser("name", help="record this session's name (as ListAgents shows it) in the project's roster")
     p.add_argument("name", help="this session's name: the first line of ListAgents says 'This session is <name>'")
     p.add_argument("--session", help=session_help)

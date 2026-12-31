@@ -1199,27 +1199,67 @@ def registered_lanes(path=None):
     return out
 
 
-def free_slot(others, local, usual, avoid, project, key):
+def answering(port):
+    """True when a program on this computer answers on this port now, whoever runs it: a connection goes through, on
+    127.0.0.1 or on ::1 (a server on "localhost" may be on only one of them). False when none does, or when it can't
+    be tried, as in a sandbox."""
+    import socket  # here, not at the top: the hooks import this module and never need it
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.3)
+                if s.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:  # no IPv6 here
+            continue
+    return False
+
+
+def listeners(port):
+    """The programs listening on this port, each as (name, pid, the folder it was started in or None), by lsof. []
+    when there's no lsof, or it can't see them: without more rights it shows only this login's own programs."""
+    def told(*args):
+        try:
+            p = subprocess.run(["lsof", "-nP", *args], capture_output=True, encoding="utf-8", errors="replace",
+                               timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return []
+        return [(line[0], line[1:]) for line in p.stdout.splitlines() if line]  # a letter for what it is, then that
+
+    out, pid = [], None
+    for what, value in told(f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpc"):
+        if what == "p":
+            pid = value
+        elif what == "c":
+            folder = next((v for w, v in told("-a", "-p", pid, "-d", "cwd", "-Fn") if w == "n"), "")
+            out.append((value, pid, folder if os.path.isabs(folder) and "(readlink:" not in folder else None))
+    return out
+
+
+def port_beside(port, avoid):
+    """The next port after this one that isn't in avoid and that nobody answers on now, or None."""
+    return next((n for n in range(port + 1, min(port + 1000, 65536)) if n not in avoid and not answering(n)), None)
+
+
+def free_slot(others, local, usual, avoid, project, key, but=None):
     """The slot a new lane takes. The same ticket's lane in another of the project's repos (same project, same key)
     shares its slot, when the ports this lane would get there are free. Otherwise the lowest slot no other lane on
     this machine holds (others: registered_lanes; local: project_slots, for lanes the registry missed) whose ports
     miss every other lane's ports, every registered project's usual ports, and avoid (this project's, in all its
-    repos). usual: this lane's apps' usual ports. None when there's no such slot."""
+    repos), and that no program answers on now (answering). usual: this lane's apps' usual ports. but: a slot it isn't
+    to get. None when there's no such slot."""
     taken = set(usual) | set(avoid)
     for e in others:
         taken.update(e["ports"])
         taken.update(e["usual"])
-
-    def fits(n):
-        return not taken.intersection(p + PORT_STEP * n for p in usual if p + PORT_STEP * n < 65536)
-
-    for e in others:
-        if e.get("project") == project and e.get("key") == key and fits(e["slot"]):
-            return e["slot"]
+    shared = [e["slot"] for e in others if e.get("project") == project and e.get("key") == key]
     held = {e["slot"] for e in others} | {found[1] for found in local}
-    for n in range(1, 1000):
-        if n not in held and fits(n):
-            return n
+    # the second time without asking who answers: something here (a proxy, say) may answer on every port
+    for in_use in (answering, lambda port: False):
+        for n in shared + [n for n in range(1, 1000) if n not in held]:
+            ports = [p + PORT_STEP * n for p in usual if p + PORT_STEP * n < 65536]
+            if n != but and not taken.intersection(ports) and not any(in_use(port) for port in ports):
+                return n
     return None
 
 
@@ -1236,11 +1276,11 @@ def slot_clashes(slot, others, usual, avoid, project, key):
     return bool(taken.intersection(p + PORT_STEP * slot for p in usual if p + PORT_STEP * slot < 65536))
 
 
-def assign_slot(worktree_dir, project, repo=None):
+def assign_slot(worktree_dir, project, repo=None, anew=False):
     """The port slot of the lane at worktree_dir (its top folder): the one its admin folder records, or else a free
     one (free_slot), recorded there and in the machine's registry (ports_registry), which also gets the lane's ports
     and the project's other slotted lanes it lost. A recorded slot the registry didn't know is kept unless another
-    lane has taken it meanwhile (slot_clashes).
+    lane has taken it meanwhile (slot_clashes). With anew it gets another slot than the recorded one.
     Under a lock on the registry's folder, so two lanes made at once, in any project, don't take the same slot. None
     for a main checkout, a context repo's worktree (it runs no apps), or when no slot can be recorded. When the
     registry can't be written, the project's own lanes still keep their slots apart."""
@@ -1269,11 +1309,11 @@ def assign_slot(worktree_dir, project, repo=None):
         everyone = registered_lanes(registry)
         others = [e for e in everyone if os.path.realpath(e["admin"]) != mine]
         local = [found for found in project_slots(roots) if os.path.realpath(found[2]) != mine]
-        slot = read_slot(admin)
-        if slot and len(others) == len(everyone) and slot_clashes(slot, others, usual, avoid, where, key):
-            slot = None  # another lane took it while the registry didn't know this one: it gets a new slot
+        slot = before = read_slot(admin)
+        if anew or slot and len(others) == len(everyone) and slot_clashes(slot, others, usual, avoid, where, key):
+            slot = None  # asked for, or another lane took it while the registry didn't know this one: it gets another
         if not slot:
-            slot = free_slot(others, local, usual, avoid, where, key)
+            slot = free_slot(others, local, usual, avoid, where, key, but=before)
             if not slot:
                 return None
             tmp = os.path.join(admin, f"{SLOT_FILE}.{os.getpid()}.tmp")
