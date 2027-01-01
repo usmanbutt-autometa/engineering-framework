@@ -286,7 +286,9 @@ def claim(args):
         return fail(problem)
     if not session:
         return fail(no_session())
-    path = os.path.abspath(args.worktree)
+    path, problem = lane_called(args.worktree)
+    if problem:
+        return fail(problem)
     name = name_of(args) or roster_name(path if os.path.isdir(path) else os.getcwd(), session)
     code, message = claim_lane(path, session, args.kind, args.ticket, name, args.take_over)
     if code:
@@ -296,6 +298,26 @@ def claim(args):
     for line in port_lines(top, relay_config.find_project(top), main_checkout(top), lane_kind(top)):
         print(line)
     return 0
+
+
+def lane_called(said):
+    """(the folder of a lane, None) from how somebody calls it: by its path, or by its key alone (14, SHOP-14), which is what its folder and its ticket are called. A
+    ticket may have one in two repos: the repo this is run in goes first, and otherwise it's (None, what to say instead)."""
+    path, key, here = os.path.abspath(said), said.strip().lstrip("#").casefold(), os.getcwd()
+    if os.sep in said.rstrip(os.sep) or not key.strip("."):
+        return path, None
+    own = main_checkout(here)
+    found = {}
+    for repo in dict.fromkeys([own, *relay_config.code_repo_roots(relay_config.find_project(here), own)]):
+        at = relay_config.checkout_of(repo) if repo else None
+        for folder, _, marker in relay_config.linked_worktrees(os.path.normpath(at["common"])) if at else ():
+            ticket = marker.get("ticket") if isinstance(marker, dict) else None
+            if os.path.isdir(folder) and key in (os.path.basename(folder.rstrip(os.sep)).casefold(), str(ticket or "").casefold()):
+                found.setdefault(os.path.realpath(folder), (folder, repo))
+    mine = [folder for folder, repo in found.values() if repo == own] or [folder for folder, _ in found.values()]
+    if len(mine) > 1:
+        return None, f"{said} is the key of {len(mine)} lanes: name the one you mean by its folder, {' or '.join(quoted(x) for x in mine)}."
+    return mine[0] if mine else path, None
 
 
 def main_checkout(path):
@@ -1021,7 +1043,9 @@ def release(args):
     session, problem = session_of(args)
     if problem:
         return fail(problem)
-    where = os.path.abspath(args.worktree)
+    where, problem = lane_called(args.worktree)
+    if problem:
+        return fail(problem)
     path = relay_config.marker_path(where) if os.path.isdir(where) else None
     if path is None or not os.path.exists(path):
         gone = "the marker went with the worktree" if path is None else "no session has claimed it"
@@ -1412,7 +1436,7 @@ def main(argv=None):
     p.add_argument("--name", help=name_help)
     p.add_argument("--session", help=session_help)
     p = sub.add_parser("claim", help="mark a worktree as this session's lane")
-    p.add_argument("worktree")
+    p.add_argument("worktree", help="the lane's folder, or its key alone (14)")
     p.add_argument("--session", help=session_help)
     p.add_argument("--kind", choices=KINDS, help="needed for a worktree nobody has claimed; otherwise the claim's own")
     p.add_argument("--ticket")

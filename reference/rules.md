@@ -12,6 +12,7 @@ Sections: "The rules" · "What a team chooses" · "Definition of Done" · "Going
 |---|---|---|
 | Before any code | 🔒 Tickets come from an approved design, and code from an approved plan (tickets.md) | |
 | Review before the merge | 🔒 Another Claude's, on the PR, when it changes code. And whoever allows the merge looks at the PR themself | |
+| A change to how the product is deployed | 🔒 The principal engineer says yes to it before the merge, in the TAD or on the ticket (tickets.md, "How it's deployed") | |
 | Who allows a merge into `<base>` | The engineering owner, in their own session; 🔒 never a session without an engineering role. Or one person the settings name (`people.dev_champ`): they merge on GitHub, and 🔒 Claude merges nothing | |
 | Before the merge | The checks pass locally, and run again if `<base>` moved. Under `tags`, that's the local gate | |
 | CI (Lint, Type-check, Test, Build, E2E, Secret Scan) | On every PR and every push to `<base>`: `/relay:init` puts it in place. It has to be green after every merge. While it's red, nothing else is merged or released: fix forward | |
@@ -37,6 +38,7 @@ Sections: "The rules" · "What a team chooses" · "Definition of Done" · "Going
 - **Who allows merges,** when it isn't the engineering owner: one person for the project, or for a repo (`people.dev_champ`, `repos[].dev_champ`).
 - **Staging, or none.** An address of its own where a new version is tried before people get it. A simple website can do without: then it's tried on the preview its host makes, and the notes say why there's no Staging.
 - **How versions go out:** the release model (`repo.release_model`), and one PR for each ticket or for a day's work (`pr_cadence`).
+- **What else decides how it's deployed,** beside the files relay knows by their names: a compose file, a script (`deploy_files`).
 - **What else is checked:** the commands in `checks`, and who besides the reviewer looks at a PR (the repo's own conventions file).
 
 ## Definition of Done

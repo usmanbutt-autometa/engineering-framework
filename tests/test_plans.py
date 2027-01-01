@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -14,8 +15,10 @@ sys.path[:0] = [HOOKS, HERE]
 import plans  # noqa: E402
 import relay_config  # noqa: E402
 import test_guard  # noqa: E402
+import test_tickets  # noqa: E402
 from test_guard import WIRED, add_config, init_repo, make_context, make_repo, sh, write  # noqa: E402
-from tickets import Item  # noqa: E402
+import tickets  # noqa: E402
+from tickets import Item, Tickets  # noqa: E402
 
 ME, OTHER = "11111111-aaaa-4aaa-8aaa-111111111111", "22222222-bbbb-4bbb-8bbb-222222222222"
 TAGS = {"repo": {"base_branch": "main", "release_branch": "main", "release_model": "tags", "merge_method": "squash"}}
@@ -365,6 +368,26 @@ class TheUsersOwnYes(Case):
                         f"{TICKETS} approve --point 15 --point 'a limit on the size' 14 --version a.b"):
             self.assertEqual(self.decide(approve, asked, "user: yes")[0], "ok", approve)
             self.assertEqual(self.decide(approve, asked.replace("14", "15"), "user: yes")[0], "ask", approve)
+
+    def test_a_yes_to_how_its_deployed(self):
+        """One person may have both roles, and a ticket's number has its plan's approval as well."""
+        self.seen("in_review")
+        approve = f"{TICKETS} approve 14 --version {'ab' * 20} --text 'Good.'"
+        for asked in ("Here's the plan for ticket 14. Do you approve it, so I start?", "PR #3 for ticket 14 is ready, and its review approved the change. Merge into main now?",
+                      "PR #3 for ticket 14 changes how it's deployed. Everything is approved. Merge 14 now?",
+                      "The review of ticket 14 (PR #3) approved it. Merge it into main now, which deploys Staging?",
+                      "Merge ticket 14 now (approved by the review, deploys to Staging)?"):
+            for lines in ((f"claude: {asked}", "user: yes"), (self.menu((asked, "Yes"))[0], self.menu((asked, "Yes"))[1])):
+                said, why = self.decide(approve, *lines)
+                self.assertEqual(said, "ask", lines)
+                self.assertIn("Approve how 14 is deployed, in your name? relay asks because nobody had asked you about how it's deployed", why)
+        right = "Do you approve how ticket 14 (the jobs) is deployed?"
+        self.assertEqual(self.decide(approve, *self.menu((right, "Yes")))[0], "ok")
+        for more in ("git push origin main", "git push --force origin main"):  # and what stands beside it is still looked at
+            self.assertEqual(self.decide(f"{approve} && {more}", *self.menu((right, "Yes")))[0], "deny", more)
+        for lines in (("claude: It gets a container of its own. Do you approve how ticket 14 is deployed, as of abababa?", "user: yes"),
+                      ("claude: 14 waits for you.", "user: approve how 14 is deployed")):
+            self.assertEqual(self.decide(approve, *lines)[0], "ok", lines)
 
     def test_which_replies_are_a_yes(self):
         """The first list is how people really said yes, in trials; the second what mustn't pass for one."""
@@ -794,6 +817,369 @@ class ThePullRequest(Case):
         self.assertNotEqual(self.bash("gh pr merge 3 --squash", role="principal_engineer")[0], "deny")
         self.assertIn("merge with `gh pr merge <n>`, not through the API", self.bash(api)[1])
         self.assertEqual(self.bash("gh api repos/someone/sample/pulls/3/merge", role="")[0], "ok")  # it only asks whether
+
+
+class HowItsDeployed(Case):
+    """A pull request that changes how the product is deployed waits for the principal engineer's yes, on its ticket and for this very change."""
+    MERGE, CREATE = "gh pr merge 3 --squash", "gh pr create --base main --title 'feat: x'"
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "main")
+        with open(os.path.join(self.gh, "tickets"), "w") as f:
+            f.write(test_tickets.FAKE_GH)
+        os.chmod(f.name, 0o755)
+        self.env = {"FAKE_GITHUB": os.path.join(self.gh, "github.json"), "PATH": self.gh + os.pathsep + os.environ["PATH"]}
+        patch = unittest.mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.answer({})
+        self.tool = tickets.connector(relay_config.find_project(self.repo)).connect(GITHUB["tracker"])
+        self.eo, self.pe = (Tickets(self.tool, [role]) for role in ("engineering_owner", "principal_engineer"))
+        self.chore = self.eo.create("chore", "Move the jobs", test_tickets.ready_chore())
+        self.eo.start(self.chore.id, "x")
+        sh(self.repo, "git", "worktree", "remove", "--force", self.lane)
+        self.lane = self.make_lane(self.chore.id, "chore/1-jobs")
+        self.rows = ROWS.replace("14", self.chore.id)
+        self.seen("in_review", kind="chore", id=self.chore.id, record=self.rows)
+
+    def answer(self, page):
+        """GitHub says this of the pull request, and has the tickets too."""
+        with open(os.path.join(self.gh, "page"), "w") as f:
+            json.dump(page, f)
+        with open(os.path.join(self.gh, "gh"), "w") as f:
+            f.write(f'#!/bin/sh\nif [ "$1" = pr ]; then cat "{self.gh}/page"; else exec "{self.gh}/tickets" "$@"; fi\n')
+        os.chmod(os.path.join(self.gh, "gh"), 0o755)
+
+    def merge(self, *listed, command=None, **more):
+        """What becomes of the merge of the lane as it is now, with its review on it: (what the guard decided, why). listed: the files GitHub names."""
+        head = self.head()
+        self.answer({"number": 3, "headRefName": "chore/1-jobs", "baseRefName": "main", "headRefOid": head, "body": self.rows, "comments": [],
+                     "files": [{"path": p} for p in listed or ("README.md",)], "reviews": [dict(REVIEW, body=f"x\n<!-- relay:review of {head} -->")], **more})
+        return self.bash(command or self.MERGE)[:2]
+
+    def change(self, path, text="changed\n"):
+        write(os.path.join(self.lane, path), text)
+        sh(self.lane, "git", "add", "-f", path)
+        sh(self.lane, "git", "commit", "-q", "-m", "feat: x")
+
+    def test_it_waits_for_their_yes(self):
+        self.change("src/app.js")
+        self.assertNotIn("deployed", self.merge()[1])
+        self.change("Dockerfile", "FROM node:22\n")
+        said, why = self.merge()
+        self.assertEqual(said, "deny")
+        self.assertIn("PR #3 changes how the product is deployed (Dockerfile), and the principal engineer hasn't said yes to that yet. Ask them: "
+                      "`tickets.py ask-approval 1 --text", why)
+        self.eo.ask_deployment("1", "A container.")
+        said, why = self.merge()
+        self.assertEqual(said, "deny")
+        self.assertIn("hasn't answered yet. They've been asked on 1, so leave the merge until they have", why)
+        self.pe.answer("1", False, "As root?")
+        self.assertIn("sent that back on 1. Change what they said, then ask them again", self.merge()[1])
+        self.pe.answer("1", True, "", self.head())
+        self.assertNotEqual(self.merge()[0], "deny")
+        self.assertNotIn("deployed", self.merge()[1])
+
+    def test_their_yes_is_for_this_change(self):
+        self.change("Dockerfile", "FROM node:22\n")
+        self.pe.answer("1", True, "", self.head())
+        self.change("src/app.js")  # the rest is the reviewer's
+        self.assertNotIn("deployed", self.merge()[1])
+        write(os.path.join(self.repo, "src", "other.js"))  # and what the base has gained is nobody's here
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "feat: y")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "main")
+        sh(self.lane, "git", "merge", "-q", "-m", "chore: merge main", "main")
+        self.assertNotIn("deployed", self.merge()[1])
+        self.change("Dockerfile", "FROM node:24\n")
+        said, why = self.merge()
+        self.assertEqual(said, "deny")
+        self.assertIn("has approved an earlier version of that: Dockerfile changed since. Ask them again", why)
+        self.pe.answer("1", True, "", self.head())
+        self.change("fly.toml", "app = 'x'\n")
+        self.assertIn("has approved an earlier version of that: fly.toml changed since", self.merge()[1])
+        sh(self.lane, "git", "rm", "-q", "fly.toml")
+        sh(self.lane, "git", "commit", "-q", "-m", "fix: not that")
+        self.assertNotIn("deployed", self.merge()[1])
+
+    def test_the_design_they_approved(self):
+        po = Tickets(self.tool, ["product_owner"])
+        rd = po.create("rd", "Nightly jobs", test_tickets.ready_rd(), stage="ready")
+        tad = self.eo.create("tad", "Nightly jobs", test_tickets.ready_tad(**{"What changes": "A job.\n\n**Deployment:** `fly.toml`: a machine for it."}), parent=rd.id, stage="in_review")
+        self.pe.answer(tad.id, True, seen=".".join(self.pe.versions(self.tool.get(tad.id))))
+        ticket = self.eo.create("ticket", "The job", test_tickets.ready_ticket(), parent=rd.id)
+        self.lane = self.make_lane(ticket.id, "feature/4-job")
+        self.rows = ROWS.replace("14", ticket.id)
+        self.seen("in_review", id=ticket.id, record=self.rows)
+        self.change("fly.toml", "app = 'x'\n")
+        self.assertNotIn("deployed", self.merge(headRefName="feature/4-job")[1])
+        self.change("Dockerfile")
+        self.assertIn("the principal engineer hasn't said yes", self.merge(headRefName="feature/4-job")[1])
+
+    def test_what_decides_how_its_deployed(self):
+        yes = ("Dockerfile", "apps/api/Dockerfile.prod", "api.Dockerfile", "docker-compose.prod.yml", "compose-staging.yaml", "vercel.json", "apps/web/vercel.json", "fly.toml",
+               "fly.staging.toml", "wrangler.jsonc", "Procfile", "infra/main.py", "ops/main.tf", "x/terraform/vars.json", "k8s/app.yaml", "supabase/config.toml", "serverless.yml",
+               "ops/nginx.conf", "pcc-deploy.toml", "ops/run.sh", "compose.yml", "docs/hosting.md", "scripts/deploy.sh", "scripts/deploy-api.js", "scripts/deploy_staging.sh", "ops/local/prod/x.sh", "infra/sandbox2/x.tf", "deploy.ts", "deploy.sh", "x/main.tf.json")
+        no = ("src/app.js", "docker-compose.yml", "src/infrastructure/mail.py", "src/charts/Chart.tsx", "infra/README.md", "package.json", "src/deploy/button.tsx", ".env.example",
+              "src/compose.ts", "src/production.yml", "operations.md", "ops.md", "Dockerfile.dev", ".devcontainer/Dockerfile", "tools/Dockerfile", "ops/README.md", "ops/local/x.sh",
+              "scripts/redeployed.ts", "src/deploy.ts", "app/models/deployment.py")
+        self.settings(deploy_files=["ops/", "compose.yml", "./docs/hosting.md", "!tools/Dockerfile", "!ops/local/", "ops/local/prod/", "!infra/sandbox"])
+        repo = test_guard.guard.Repo(test_guard.guard.Session(self.repo, []), self.repo, relay_config.find_project(self.repo))
+        self.assertEqual([p for p in yes if not test_guard.guard.decides_deployment(p, repo, ())], [])
+        self.assertEqual([p for p in no if test_guard.guard.decides_deployment(p, repo, ())], [])
+        self.assertIsNone(test_guard.guard.decides_deployment(".github/workflows/ci.yml", repo, ()))  # nobody can read it here
+        for line, does in (("run: npm test", 0), ("environment: test", 0), ("environment: production", 1), ("run: aws s3 sync out s3://x", 1), ("run: supabase start", 0),
+                           ("run: supabase db push", 1), ("uses: docker/build-push-action@v6", 1), ("run: docker compose up -d", 0), ("# run: vercel --prod", 0)):
+            self.assertEqual(bool(test_guard.guard.WORKFLOW_DEPLOYS_RE.search("" if line.startswith("#") else f"  {line}")), bool(does), line)
+
+    def test_a_workflow_that_deploys_and_one_that_only_tests(self):
+        ci = "on: push  # the deploy is elsewhere\njobs:\n  test:\n    steps:\n      # deployed by hand\n      - run: npm test\n"
+        self.change(".github/workflows/ci.yml", ci)
+        self.assertNotIn("deployed", self.merge()[1])
+        self.change(".github/workflows/ci.yml", ci + "      - run: npx vercel --prod\n")
+        self.assertIn("changes how the product is deployed (.github/workflows/ci.yml)", self.merge()[1])
+        self.pe.answer("1", True, "", self.head())
+        sh(self.lane, "git", "push", "-q", ".", "HEAD:refs/remotes/origin/main")
+        self.change(".github/workflows/ci.yml", ci)  # and one that doesn't any more
+        self.assertIn("changed since", self.merge()[1])
+
+    def test_when_it_cant_be_told(self):
+        self.change("Dockerfile")
+        self.pe.answer("1", True, "", "ab" * 20)  # a commit this clone doesn't have: of a pull request in another repo, or of one that wasn't fetched yet
+        said, why = self.merge()
+        self.assertEqual(said, "deny")
+        self.assertIn("said yes to another commit, abababa, which isn't in this clone. If it's this PR's, run `git fetch origin " + "ab" * 20 + "`, then merge. Otherwise ask", why)
+        for listed in (("Dockerfile",), (".github/workflows/ci.yml",), [f"src/{i}.js" for i in range(100)]):  # a colleague's, which nobody has fetched
+            said, why = self.merge(*listed, headRefOid="cd" * 20)
+            self.assertEqual(said, "deny", listed)
+            self.assertIn("Run `git fetch origin && git fetch origin pull/3/head`, then merge", why)
+            said, why = self.merge(*listed, headRefOid="cd" * 20, command="gh pr merge https://github.com/someone/other/pull/3 --squash")
+            self.assertEqual(said, "ask", listed)
+            self.assertIn("it's in another repo than this folder's", why)
+        os.remove(os.path.join(self.gh, "tickets"))  # the tickets can't be read
+        said, why = self.merge()
+        self.assertEqual(said, "ask")
+        self.assertIn("whether the principal engineer has approved that couldn't be checked just now", why)
+
+    def test_one_without_a_lane_here_or_a_ticket(self):
+        """Somebody else's machine built it, so its text says which ticket it's for."""
+        self.change("Dockerfile", "FROM node:22\n")
+        named = dict(headRefName="chore/elsewhere", baseRefName="main")
+        for body in (self.rows, "## What\n\nx\n\nTicket: #1", "**Ticket:** [1](https://github.com/someone/sample/issues/1)", "Ticket: #1 (follows PR #12)", "Tickets: #1, #999",
+                     "## Ticket\n\n#1", "- Ticket #1", "Ticket: https://github.com/someone/sample/issues/1, after https://github.com/someone/sample/pull/12"):
+            said, why = self.merge(body=body, **named)
+            self.assertEqual(said, "deny", body)
+            self.assertIn("hasn't said yes to that yet. Ask them: `tickets.py ask-approval 1 ", why)
+        project = relay_config.find_project(self.repo)
+        for text, ids in (("Tickets: 1, 2 and 3", "123"), ("Tickets:\n- #1\n- #2: more\n\n1. Open the page", "12"), ("Ticket: none\n\n1. Open the page", ""), ("Ticket:\n\n#4", "4"),
+                          ("Tickets are in the app. 3 of them.", ""), ("| Plan approved | x, lee | 2027-01-04, [chore 7](u) |", "7"), ("Ticket: 5 (the jobs), after PR 6", "5")):
+            self.assertEqual("".join(test_guard.guard.named_items(text, project)), ids, text)
+        shop = relay_config.Project({"tracker": {"kind": "plane", "project": "SHOP", "workspace": "w"}}, self.repo, "code")
+        for text in ("Ticket: https://app.plane.so/w/browse/SHOP-14/", "Ticket: [SHOP-14](https://app.plane.so/w/browse/SHOP-14/)", "Ticket: SHOP-14", "**Ticket:** shop-14"):
+            self.assertEqual(test_guard.guard.named_items(text, shop), ["SHOP-14"], text)
+        for body in ("All good. PR #12 was first.", "Ticket: PR #1", "Ticket: #999", "Ticket: none", ""):
+            said, why = self.merge(body=body, **named)
+            self.assertEqual(said, "deny", body)
+            self.assertIn("The PR doesn't say which that is: put the line", why)
+        self.pe.answer("1", True, "", self.head())
+        self.assertNotEqual(self.merge(body="Ticket: #1", **named)[0], "deny")
+
+    def test_pushed_and_merged_in_one_command(self):
+        """GitHub still has the pull request from before the push."""
+        self.change("src/app.js")
+        push = 'git push origin chore/1-jobs && gh pr merge 3 --squash --match-head-commit "$(git rev-parse HEAD)"'
+        before = self.head()
+        self.assertNotEqual(self.merge(command=push)[0], "deny")
+        self.change("Dockerfile", "FROM node:22\n")
+        review = [dict(REVIEW, body=f"x\n<!-- relay:review of {self.head()} -->")]
+        self.assertIn("the principal engineer hasn't said yes", self.merge(command=push, headRefOid=before, reviews=review)[1])
+        self.assertIn("code has changed since its review", self.merge(command=push, headRefOid=before, reviews=[dict(REVIEW, body=f"x\n<!-- relay:review of {before} -->")])[1])
+        self.pe.answer("1", True, "", self.head())
+        self.assertNotEqual(self.merge(command=push, headRefOid=before, reviews=review)[0], "deny")
+        for change in ("git add Dockerfile && git commit -m 'fix: x'", "git cherry-pick abc1234", "git -C . revert --no-edit HEAD", "git branch -f chore/1-jobs HEAD~1",
+                       "git update-ref refs/heads/chore/1-jobs abc1234"):
+            said, why = self.merge(command=f"{change} && {push}", headRefOid=before, reviews=review)
+            self.assertEqual(said, "deny", change)
+            self.assertIn("relay can't see yet what it would merge. Commit and push first", why)
+
+    def test_pushed_and_merged_where_there_is_no_lane(self):
+        self.change("Dockerfile", "FROM node:22\n")
+        sh(self.repo, "git", "checkout", "-q", "-b", "chore/2-x", "chore/1-jobs")
+        before, now = self.head(self.repo) + "~1", self.head(self.repo)
+        review = [dict(REVIEW, body=f"x\n<!-- relay:review of {now} -->")]
+        for push in ("git push origin chore/2-x && gh pr merge 3 --squash", "git push -u origin chore/2-x && gh pr merge --squash"):
+            self.merge(headRefName="chore/2-x", headRefOid=before, reviews=review, body="Ticket: #1")
+            said, why = self.bash(push, cwd=self.repo)[:2]
+            self.assertEqual(said, "deny", push)
+            self.assertIn("hasn't said yes to that yet", why)
+        for push in (f"git commit --allow-empty -m 'fix: x' && {push}", "git push origin chore/2-x && gh pr merge someone:chore/2-x --squash"):
+            said, why = self.bash(push, cwd=self.repo)[:2]
+            self.assertEqual(said, "deny", push)
+        sh(self.repo, "git", "checkout", "-q", "-b", "chore/3-more")  # and one that's pushed to the pull request's branch from another
+        for source in ("HEAD:chore/2-x", "chore/3-more:chore/2-x", "HEAD:refs/heads/chore/2-x", "HEAD:chore/4-gone"):
+            self.merge(headRefName=source.rpartition(":")[2].replace("refs/heads/", ""), headRefOid=before, reviews=review, body="Ticket: #1")
+            said, why = self.bash(f"git push origin {source} && gh pr merge 3 --squash", cwd=self.repo)[:2]
+            self.assertEqual(said, "deny", source)
+            self.assertIn("relay can't see yet what it would merge", why)
+
+    def test_what_stands_beside_a_merge(self):
+        self.change("src/app.js")
+        push = "git push origin chore/1-jobs && gh pr merge 3 --squash"
+        for command in (f'{push} --subject "feat: say what git commit does"', f"{push} && git -C {self.repo} pull --ff-only"):
+            self.assertNotIn("relay can't see yet", self.merge(command=command)[1], command)
+        self.assertIn("relay can't see yet", self.merge(command=f'git -C "{self.lane}/a b" cherry-pick abc1234; {push}')[1])
+
+    def test_what_they_said_yes_to_is_taken_back(self):
+        self.change("fly.toml", "public = true\n")
+        sh(self.lane, "git", "push", "-q", ".", "HEAD:refs/remotes/origin/main")
+        self.change("fly.toml", "public = false\n")
+        self.change("Dockerfile", "USER root\n")
+        self.pe.answer("1", True, "As long as it isn't public.", self.head())
+        self.assertNotIn("deployed", self.merge()[1])
+        self.change("fly.toml", "public = true\n")
+        self.assertIn("has approved an earlier version of that: fly.toml changed since", self.merge()[1])
+
+    def test_what_is_merged_already(self):
+        """One that was built on another's branch, which is on the base by now."""
+        self.change("Dockerfile", "FROM node:22\n")
+        sh(self.repo, "git", "merge", "-q", "--squash", "chore/1-jobs")
+        sh(self.repo, "git", "commit", "-q", "-m", "feat: 1")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "main")
+        self.change("src/app.js")
+        self.assertNotIn("deployed", self.merge("Dockerfile", "src/app.js")[1])
+        self.change("Dockerfile", "FROM node:24\n")
+        self.assertIn("hasn't said yes", self.merge("Dockerfile", "src/app.js")[1])
+
+    def test_asked_again(self):
+        self.change("Dockerfile", "FROM node:22\n")
+        self.pe.answer("1", True, "", self.head())
+        self.change("Dockerfile", "FROM node:24\n")
+        self.eo.ask_deployment("1", "A newer one.")
+        said, why = self.merge()
+        self.assertEqual(said, "deny")
+        self.assertIn("hasn't answered yet. They've been asked on 1, so leave the merge until they have", why)
+        self.assertNotIn("ask-approval", why)
+
+    def test_a_batch(self):
+        self.settings(pr_cadence="batch")
+        second = self.eo.create("chore", "More memory", test_tickets.ready_chore())
+        self.eo.start(second.id, "x")
+        self.lane = self.make_lane("batch-0104", "feature/batch-0104")
+        rows = {id: ROWS.replace("14", id) for id in ("1", second.id)}
+        for id in rows:
+            self.seen("in_review", kind="chore", id=id, session=ME)
+            self.seen("in_review", kind="chore", id=id, record=rows[id])
+        self.rows = "\n".join(rows.values())
+        write(os.path.join(self.lane, "Dockerfile"))
+        sh(self.lane, "git", "add", "-A")
+        sh(self.lane, "git", "commit", "-q", "-m", f"feat: both (#1, #{second.id})")
+        named = dict(headRefName="feature/batch-0104")
+        self.assertIn("hasn't said yes to that yet. Ask them: `tickets.py ask-approval 1 ", self.merge(**named)[1])
+        self.pe.answer("1", True, "", self.head())
+        self.assertNotIn("deployed", self.merge(**named)[1])  # one yes does
+        self.pe.answer(second.id, False, "It opens the admin port.")
+        self.assertIn(f"sent that back on {second.id}. Change what they said", self.merge(**named)[1])
+        self.eo.ask_deployment(second.id, "Closed.")
+        self.assertIn(f"They've been asked on {second.id}", self.merge(**named)[1])  # the yes from before that doesn't count any more
+
+    def test_it_answers_in_time(self):
+        """A day's tickets, each from an RD of its own, in an app that takes its time."""
+        import time
+        self.change("Dockerfile")
+        repo = test_guard.guard.Repo(test_guard.guard.Session(self.lane, []), self.lane, relay_config.find_project(self.lane))
+        shelf = test_tickets.Shelf()
+        slow = type("Slow", (), {k: lambda _, *a, k=k: (time.sleep(0.3), getattr(shelf, k)(*a))[1] for k in ("get", "notes", "children")})()
+        po, eo, pe = (Tickets(shelf, [r]) for r in ("product_owner", "engineering_owner", "principal_engineer"))
+        body = ""
+        for i in range(8):
+            rd = po.create("rd", f"Need {i}", test_tickets.ready_rd(), stage="ready")
+            tad = eo.create("tad", f"Need {i}", test_tickets.ready_tad(), parent=rd.id, stage="in_review")
+            pe.answer(tad.id, True, seen=".".join(pe.versions(shelf.get(tad.id))))
+            body += f"Ticket: #{eo.create('ticket', 'x', test_tickets.ready_ticket(), parent=rd.id).id}\n"
+        page = {"headRefOid": self.head(), "files": [{"path": "Dockerfile"}], "body": body}
+        began = time.monotonic()
+        with unittest.mock.patch.object(tickets, "tool_of", lambda project: slow), unittest.mock.patch.object(relay_config, "deadline", None):
+            self.assertRaisesRegex(test_guard.guard.Block, "hasn't said yes to that yet", test_guard.guard.check_deployment, page, None, repo, 3)
+            self.assertLess(time.monotonic() - began, 5)
+            with unittest.mock.patch.object(relay_config, "deadline", time.monotonic() + 0.2):
+                self.assertIn("couldn't be checked just now", test_guard.guard.check_deployment(page, None, repo, 3))
+
+    def test_their_last_word_counts(self):
+        """Whichever of a batch's tickets it was said on, and whatever the design said before."""
+        self.change("Dockerfile")
+        repo = test_guard.guard.Repo(test_guard.guard.Session(self.lane, []), self.lane, relay_config.find_project(self.lane))
+        shelf = test_tickets.Shelf()
+        po, eo, pe = (Tickets(shelf, [r]) for r in ("product_owner", "engineering_owner", "principal_engineer"))
+        rd = po.create("rd", "Jobs", test_tickets.ready_rd(), stage="ready")
+        tad = eo.create("tad", "Jobs", test_tickets.ready_tad(**{"What changes": "**Deployment:** `Dockerfile`"}), parent=rd.id, stage="in_review")
+        pe.answer(tad.id, True, seen=".".join(pe.versions(shelf.get(tad.id))))
+        first, second = (eo.create("ticket", x, test_tickets.ready_ticket(), parent=rd.id) for x in "ab")
+        for item in (first, second):
+            eo.start(item.id, "x")
+        page = {"headRefOid": self.head(), "files": [{"path": "Dockerfile"}], "body": f"Tickets: #{first.id}, #{second.id}"}
+
+        def check():
+            tool = type("Tool", (), {k: staticmethod(getattr(shelf, k)) for k in ("get", "notes", "children")})()  # the check says how long it may take
+            with unittest.mock.patch.object(tickets, "tool_of", lambda project: tool):
+                return test_guard.guard.check_deployment(page, None, repo, 3)
+        self.assertIsNone(check())  # the design says so
+        away = dict(page, headRefOid="cd" * 20)  # a colleague's, which nobody has fetched here
+        with unittest.mock.patch.object(tickets, "tool_of", lambda project: type("Tool", (), {k: staticmethod(getattr(shelf, k)) for k in ("get", "notes", "children")})()):
+            self.assertIsNone(test_guard.guard.check_deployment(away, None, repo, 3))
+            away["files"] = [*page["files"], {"path": ".github/workflows/ci.yml"}]  # and that one may deploy
+            self.assertRaisesRegex(test_guard.guard.Block, "changes more of how the product is deployed than the approved design says .*ci.yml", test_guard.guard.check_deployment,
+                                   away, None, repo, 3)
+        pe.answer(second.id, True, "", self.head())
+        pe.answer(first.id, False, "It runs as root.")
+        self.assertRaisesRegex(test_guard.guard.Block, f"sent that back on {first.id}", check)
+        pe.answer(second.id, True, "", self.head())
+        self.assertIsNone(check())
+
+    def test_what_breaks_is_asked_about(self):
+        repo = test_guard.guard.Repo(test_guard.guard.Session(self.lane, []), self.lane, relay_config.find_project(self.lane))
+        with unittest.mock.patch.object(test_guard.guard, "deployment_files", side_effect=KeyError("x")):
+            said = test_guard.guard.check_page({"files": [], "headRefOid": self.head(), "body": self.rows}, None, repo, "3")
+        self.assertIn("relay couldn't check whether it changes how the product is deployed", said[1])
+
+    def test_a_long_text(self):
+        import time
+        began = time.monotonic()
+        for text in ("|---|---|\n" * 20000, "* " * 20000, "* \n" * 20000, "\n" * 60000, "Ticket " * 9000, "#1 " * 20000, "  \n" * 30000 + "Ticket: #1"):
+            test_guard.guard.named_items(text, relay_config.find_project(self.repo))
+            test_guard.guard.WORKFLOW_DEPLOYS_RE.search(text)
+            tickets.changes_there(f"**Deployment:** x\n{text[:20000]}")
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_whoever_opens_it_hears_it_then(self):
+        self.change("src/app.js")
+        create = f"{self.CREATE} --body '{self.rows}'"
+        self.assertEqual(self.told(create), "")
+        self.change("vercel.json", "{}\n")
+        self.assertIn("this PR changes how the product is deployed (vercel.json), so it isn't merged before the principal engineer has said yes", self.told(create))
+        self.assertIn("`tickets.py ask-approval 1 --text", self.told(create))
+        self.assertIn("(vercel.json)", self.told("gh api repos/someone/sample/pulls -f base=main -f head=chore/1-jobs -f title='feat: x' -f body='" + self.rows + "'"))
+        self.assertEqual(self.told("git status"), "")
+        sh(self.lane, "git", "rm", "-q", "vercel.json")
+        sh(self.lane, "git", "commit", "-q", "-m", "fix: not that")
+        write(os.path.join(self.lane, "fly.toml"), "app = 'x'\n")
+        self.assertIn("(fly.toml)", self.told(f"git add fly.toml && git commit -m 'feat: x' && git push -u origin chore/1-jobs && {create}"))  # all in one
+
+    def told(self, command):
+        """What Claude hears with a command that just runs."""
+        env = {k: v for k, v in os.environ.items() if k != "RELAY_ROLE"}
+        data = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.lane, "session_id": ME}
+        p = subprocess.run([sys.executable, os.path.join(HOOKS, "guard.py"), *WIRED], input=json.dumps(data), env={**env, "RELAY_ROLE": self.ROLE},
+                           capture_output=True, encoding="utf-8")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        given = json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else {}
+        self.assertNotIn("permissionDecision", given)
+        return given.get("additionalContext", "")
+
+    def test_where_there_are_no_approvals(self):
+        add_config(self.repo, extra=dict(repo=TAGS["repo"], tracker={"kind": "github", "repo": "someone/sample", "writes": "none"}))
+        self.change("Dockerfile")
+        self.assertNotIn("deployed", self.merge()[1])
 
 
 if __name__ == "__main__":

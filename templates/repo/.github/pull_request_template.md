@@ -2,7 +2,7 @@
 
 <What's different, and for whom.>
 
-Ticket: <link. Never "Closes": a ticket is closed when it's released>
+Ticket: <its number, and its link. Never "Closes": a ticket is closed when it's released>
 
 ## How to try it
 

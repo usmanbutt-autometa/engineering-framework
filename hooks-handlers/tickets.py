@@ -42,6 +42,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       only a role that may (APPROVERS), and only the version that was read: `show` gives it. --point, once for each: something small in a TAD that
       its tickets settle. It gets a number, P1, and is named until a ticket covers it
   send-back <id> --text <t>          the other answer to a request for approval
+  ask-approval <id> --text <t>
+      ask the principal engineer for their yes to what the pull request of a ticket, bug, UI change or chore changes in how the
+      product is deployed. They answer with `approve` or `send-back`; the version is then the pull request's newest commit, in full
 Moving a release to released takes everything in it along, and so does rolled_back: nothing is released by itself.
 <f> is a file, or - for standard input, and so is <t> and what follows --why and --what. Exit 1 means it was refused or failed, with the
 reason on standard error.
@@ -154,8 +157,10 @@ OWN_RE = re.compile(r"<!-- relay:.*?-->", re.S)  # what a note says to relay its
 # How an answer to a request for approval ends: by itself, so that quoting one approves nothing.
 MARK_RE = re.compile(r"(?:\A|\n\n)<!-- relay:(approved|sent-back) by=([a-z_]+) version=([0-9a-f]{12}) rd=([0-9a-f]{12}|none) -->\s*\Z")
 RETURNED_RE = re.compile(rf"(?:\A|\n\n){re.escape(RETURNED)}\s*\Z")
+# How a note ends with which the principal engineer is asked about, or answers for, what an item's pull request changes in how it's deployed.
+DEPLOY_RE = re.compile(r"(?:\A|\n\n)<!-- relay:deploy (asked|approved|sent-back)(?: commit=([0-9a-f]{40}))? -->\s*\Z")
 # The same in a text somebody gives, however it's written: an app may show such a line, and take it back as words.
-FORGED_RE = re.compile(r"<!--\s*relay:|relay:\s*(?:(?:approved|sent-back)\s+by|closed\s+finished)\s*=|"
+FORGED_RE = re.compile(r"<!--\s*relay:|relay:\s*(?:(?:approved|sent-back)\s+by|closed\s+finished)\s*=|relay:\s*deploy\s+(?:asked|approved|sent-back)\b|"
                        r"^[^\w\n]{0,20}relay:\s*returned[^\w\n]{0,20}$", re.I | re.M)
 
 
@@ -561,6 +566,55 @@ def judge(item, notes, rd=None):
     return "approved", APPROVERS[item.kind]
 
 
+# ---------- how it's deployed ----------
+
+DEPLOYS = "principal_engineer"  # whose yes a pull request needs that changes how the product is deployed (guard_rules.check_deployment)
+COMMIT = re.compile(r"[0-9a-f]{40}")
+DEPLOYMENT_RE = re.compile(r"([-*+][ \t]+)?\*\*Deployment:?\*\*:?(.*)")  # how the line of a TAD opens that says which files change there
+NOTHING_RE = re.compile(r"\W*(?:(?:nothing|none|unchanged|no changes?|not (?:changed|touched)|n/a)\b|no\W*$)", re.I)
+
+
+def deployment(notes):
+    """(where the principal engineer's yes stands to what an item's pull request changes in how it's deployed: "asked", "approved", "sent back", or None when
+    nobody has asked; the commits they've said yes to since they last sent it back, the newest last; the note that said so last). What a test has sent back
+    gets another pull request, so nobody waits for an answer to the one before."""
+    state, commits, last = None, [], None
+    for note in (n for n in notes or [] if n.trusted):
+        m = DEPLOY_RE.search(note.text)
+        if m:
+            state, last = m.group(1).replace("-", " "), note
+            commits = [*commits, m.group(2)] if state == "approved" and m.group(2) else [] if state == "sent back" else commits
+        elif RETURNED_RE.search(note.text):
+            state = None
+    return state, commits, last
+
+
+def changes_there(body):
+    """What a TAD says changes in how the product is deployed: its "Deployment" line, with the lines and the list that go on with it."""
+    said, on, item, gap = [], False, False, False
+    for line in plain(body).split("\n"):
+        m = DEPLOYMENT_RE.match(line)
+        if m:
+            on, item, gap = True, bool(m.group(1)), False
+            said.append(m.group(2))
+        elif on and not line.strip():
+            gap = True
+        elif on:
+            inside, listed = line[:1] in " \t", re.match(r"(?:[-*+]|\d+[.)])[ \t]", line)
+            on = not line.startswith("#") and (inside or not item and bool(listed or not gap))  # an app may put a blank line before a list, or between its lines
+            gap = False
+            said += [line] * on
+    return [] if said and NOTHING_RE.match(said[0]) else [x for x in said if not NOTHING_RE.match(re.sub(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+", "", x))]
+
+
+def foreseen(body, path):
+    """Whether a TAD's text says that this file changes how the product is deployed: by its path from the repo's root, or a folder it's in ("infra/"). Only a
+    workflow goes by its name alone: each app may have a file of the same name as another's."""
+    said, parts = "\n".join(changes_there(body)), path.split("/")
+    names = [path, *("/".join(parts[:i]) + "/" for i in range(1, len(parts)))] + [parts[-1]] * (parts[0] == ".github")
+    return any(re.search(rf"(?<![\w./-])(?:\./)?{re.escape(name)}(?![\w/-]|\.\w)", said) for name in names)
+
+
 # ---------- the actions ----------
 
 class Tickets:
@@ -605,12 +659,12 @@ class Tickets:
         if self.project is not None:
             plans.keep(self.project, item, stage or ("todo" if self.unplanned(item) else None), **more)
 
-    def unplanned(self, item):
-        """Whether somebody only moved this to where it's being built, by hand: nobody has approved a plan for it."""
+    def unplanned(self, item, notes=None):
+        """Whether somebody only moved this to where it's being built, by hand: nobody has approved a plan for it. notes: when they've been read already."""
         if STAGES.get(item.kind) != WORK or item.stage not in plans.BUILDING:
             return False
         if item.id not in self.moved:
-            self.moved[item.id] = planned(self.tool.notes(item.id)) is None
+            self.moved[item.id] = planned(self.tool.notes(item.id) if notes is None else notes) is None
         return self.moved[item.id]
 
     def versions(self, item):
@@ -1066,6 +1120,10 @@ class Tickets:
         """Approve an item, or send it back. seen is the version `show` gave with the text that was read. left: what the approval of a TAD leaves to its
         tickets."""
         item = self.tool.get(id)
+        if left and item.kind != "tad":
+            raise Refused(f"only the approval of a TAD leaves points, for its tickets to settle: what {item} lacks is said when it's sent back")
+        if STAGES.get(item.kind) == WORK:
+            return self.answer_deployment(item, approved, text, seen)
         may = APPROVERS.get(item.kind)
         if not may:
             raise Refused(f"{item} needs no approval")
@@ -1076,8 +1134,6 @@ class Tickets:
                           f"{mine}. If the user is that too, they say so (relay:role); otherwise leave this to them")
         if not approved and not text.strip():
             raise Refused("say why it's sent back, with --text")
-        if left and item.kind != "tad":
-            raise Refused(f"only the approval of a TAD leaves points, for its tickets to settle: what {item} lacks is said when it's sent back")
         if item.kind == "release" and item.stage not in ("in_review", "approved"):
             raise Refused(f"{item} is at {item.stage}, so there's nothing to answer")
         own, rd = self.versions(item)
@@ -1099,6 +1155,45 @@ class Tickets:
         if not approved or self.approval(item)[0] == "approved":
             self.tool.update(item.id, stage="approved" if approved else "draft")
         return item
+
+    def ask_deployment(self, id, text):
+        """Ask the principal engineer for their yes to what an item's pull request changes in how the product is deployed."""
+        item = self.tool.get(id)
+        self.need_built(item)
+        self.need_role(("engineering_owner",), f"asks for the {ROLES[DEPLOYS]}'s yes to {item}")
+        if not text.strip():
+            raise Refused("say what changes in how it's deployed, and why, with --text")
+        self.comment(item.id, self.says(text, DEPLOYS), "<!-- relay:deploy asked -->")
+        return item
+
+    def answer_deployment(self, item, approved, text, commit):
+        """Their answer. It's for one commit of the pull request: what it changes later in how the product is deployed needs another."""
+        self.need_built(item)
+        self.need_role((DEPLOYS,), f"answers for how {item} is deployed")
+        if not approved and not text.strip():
+            raise Refused("say why it's sent back, with --text")
+        if approved and not COMMIT.fullmatch(commit or ""):
+            raise Refused(f"an approval of how {item} is deployed is for one commit of its pull request: give the newest one, the one that was read, in "
+                          "full (`gh pr view <n> --json headRefOid`) as --version")
+        said = (f"approved how it's deployed, as of commit {commit[:7]}, {self.today}" if approved else f"sent back how it's deployed, {self.today}")
+        self.comment(item.id, self.says(said + (f": {text.strip()}" if text.strip() else ""), role=DEPLOYS),
+                     f"<!-- relay:deploy approved commit={commit} -->" if approved else "<!-- relay:deploy sent-back -->")
+        return item
+
+    @staticmethod
+    def need_built(item):
+        """Refuse an item that has no pull request to answer for."""
+        if STAGES.get(item.kind) != WORK:
+            raise Refused(f"{item} has no pull request: what has one is a ticket, a bug, a UI change or a chore")
+        if item.stage not in plans.BUILDING:
+            raise Refused(f"{item} is at {item.stage or item.where or 'no stage'}: " + ("its pull request is asked about while it's being built, and `start` begins that" if item.stage in (*plans.UNSTARTED, None) else
+                          "there's nothing left to merge for it"))
+
+    def approved_design(self, rd):
+        """The text of an RD's TAD, when the principal engineer has approved it as it and its RD are now, or None."""
+        rd = self.tool.get(rd)
+        tad = self.tad_of(rd)
+        return tad.body if tad and judge(tad, self.tool.notes(tad.id), rd)[0] == "approved" else None
 
 
 def standups():
@@ -1357,6 +1452,9 @@ def parser():
     c = sub.add_parser("send-back")
     c.add_argument("id")
     c.add_argument("--text", required=True)
+    c = sub.add_parser("ask-approval")
+    c.add_argument("id")
+    c.add_argument("--text", required=True)
     return p
 
 
@@ -1412,7 +1510,11 @@ def run(args, tickets, out=print):
                     out(f"nobody has said what they tried: {line(i)}")
                 elif passed and not within:
                     out(f"passed, but not in it: {line(i)}")
-        by_hand = tickets.unplanned(item)
+        said = tool.notes(item.id) if STAGES[item.kind] == WORK and item.stage in plans.BUILDING else []
+        state = deployment(said)[0]
+        if state:
+            out(f"how it's deployed: {'waits for the ' + ROLES[DEPLOYS] + chr(8217) + 's yes' if state == 'asked' else state + ' by the ' + ROLES[DEPLOYS]}")
+        by_hand = tickets.unplanned(item, said)
         if by_hand:
             out(f"not started: somebody only moved it to {item.stage}, and nobody has approved a plan. `start` takes it, as from todo")
         if by_hand or (STAGES[item.kind] == WORK or item.kind == "spike") and item.stage in ("backlog", "todo", None):
@@ -1533,13 +1635,20 @@ def run(args, tickets, out=print):
         if args.to and not item.open:
             out(f"it's finished, so the {ROLES[args.to]} isn't told of this: if something has to be done, write it up, or put it in a meeting's record as "
                 "something to do")
+    elif act == "ask-approval":
+        no_secrets(args.text)
+        item = tickets.ask_deployment(args.id, args.text)
+        done = item, None
+        out(f"asked the {ROLES[DEPLOYS]} for their yes to how {item} is deployed")
     else:
         left = getattr(args, "point", ())
         no_secrets(args.text, *left)
         item = tickets.answer(args.id, act == "approve", args.text, getattr(args, "version", None), left)
         state, who = tickets.approval(item)
         done = item, state
-        out(f"{'approved' if act == 'approve' else 'sent back'} {item}" + (f"; it still waits for the {who}" if state == "waiting" else ""))
+        built = STAGES[item.kind] == WORK
+        out(f"{'approved' if act == 'approve' else 'sent back'} {f'how {item} is deployed' if built else item}" + (f", as of commit {args.version[:7]}" if built and act ==
+            "approve" else "") + (f"; it still waits for the {who}" if state == "waiting" else ""))
         for said in tickets.also:
             out(said)
     return done

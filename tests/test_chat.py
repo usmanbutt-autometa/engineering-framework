@@ -268,6 +268,22 @@ class TheProcess(Chat):
         built(10, both, repos=repos)
         self.assertEqual([said.split(" ")[0] for _, said in self.slack.said()], ["@sam", "@ali"])  # one in each of two repos: each of them, once
 
+    def test_how_its_deployed(self):
+        self.make(EO, "chore", "Move the jobs", ready_chore())
+        self.act(EO, "start", "1", "--file", "-", text="x")
+        self.slack.seen()
+        said = self.act(EO, "ask-approval", "1", "--text", "A container of their own.")
+        self.assertIn("asked the Principal engineer for their yes to how chore 1 \u201cMove the jobs\u201d is deployed", said)
+        self.told(("nina", f"@ali What we've built for *<{ISSUE}1|Move the jobs>* changes how it's deployed. Can you look at it and approve it?\n"
+                           f"> A container of their own.\nIn Claude Code: `/relay:approve 1`{YES}"))
+        self.assertIn("how it's deployed: waits for the Principal engineer\u2019s yes", self.act(PE, "show", "1"))
+        self.act(PE, "send-back", "1", "--text", "It runs as root.")
+        self.told(("ali", f"@nina How *<{ISSUE}1|Move the jobs>* is deployed needs a change before it can be merged:\n> It runs as root.\n#1"))
+        self.assertIn("how it's deployed: sent back by the Principal engineer", self.act(EO, "show", "1"))
+        self.act(PE, "approve", "1", "--version", "ab" * 20)
+        self.told(("ali", f"@nina I've approved how *<{ISSUE}1|Move the jobs>* is deployed, so it can be merged.\n#1"))
+        self.assertIn("how it's deployed: approved by the Principal engineer", self.act(EO, "show", "1"))
+
     def test_what_is_nobodys_news(self):
         """A draft, one's own work, and what somebody only puts next in line."""
         self.make(PO, "bug", "It 404s", ready_bug())

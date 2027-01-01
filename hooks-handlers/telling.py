@@ -157,7 +157,15 @@ def arrived(item, was, text):
     return []
 
 
+def to_deploy(args, item, _):
+    """A pull request that changes how the product is deployed: the principal engineer's yes comes before its merge."""
+    return [News((PE,), ["What we've built for ", link(item), " changes how it's deployed. Can you look at it and approve it?"], args.text,
+                 f"/relay:approve {item.id}", also=ONLY_THERE)]
+
+
 def approved(args, item, state):
+    if STAGES.get(item.kind) == WORK:
+        return [News((EO,), ["I've approved how ", link(item), " is deployed, so it can be merged."], args.text, number=number(item), person=item.person)]
     if item.kind == "tad":
         left = "\n".join(f"- {x}" for x in args.point)
         more = " There's something for its tickets to settle:" if left and not args.text.strip() else ""
@@ -169,6 +177,8 @@ def approved(args, item, state):
 
 
 def sent_back(args, item, _):
+    if STAGES.get(item.kind) == WORK:
+        return [News((EO,), ["How ", link(item), " is deployed needs a change before it can be merged:"], args.text, number=number(item), person=item.person)]
     if item.kind == "tad":
         return [News((EO,), ["The design for ", link(item), " needs a change before I can approve it:"], args.text, f"/relay:tad {item.parent}")]
     return [News((EO,), [link(item), " can't go out like this yet:"], args.text, f"/relay:release {item.title}")]
@@ -234,7 +244,7 @@ def own(tool, names):
     return bool(wanted & says(lambda: [tool.mine()]) or wanted & says(github))
 
 
-NEWS = {"create": created, "move": moved, "approve": approved, "send-back": sent_back, "note": noted, "revise": revised, "got": came, "assign": assigned,
+NEWS = {"create": created, "move": moved, "approve": approved, "send-back": sent_back, "ask-approval": to_deploy, "note": noted, "revise": revised, "got": came, "assign": assigned,
         "standup": lambda args, item, before: took_on(item, item.body, tickets.promised("meeting", before))}
 
 

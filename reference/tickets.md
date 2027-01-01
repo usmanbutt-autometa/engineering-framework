@@ -41,8 +41,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. On something that's finished nobody is told, and it says so. |
 | `standup --text <t> [--day <day>]` | Writes down a stand-up: a few lines in the running sprint's record of them, which is made with the first one ("A meeting"). |
 | `approve <id> --version <v> [--text <t>] [--point <t>]…`, `send-back <id> --text <why>` | The two answers to a request for approval. A TAD's approval can leave points for its tickets ("Approval"). |
+| `ask-approval <id> --text <what changes, and why>` | Asks the principal engineer for their yes to what a ticket's pull request changes in how the product is deployed ("How it's deployed"). |
 
-`<f>` is a file, or `-` to read standard input, and `-` after `--text`, `--why` or `--what` does the same, for one text in a command. Run each action in a command of its own, with the script's path written out and no variables: Claude Code can't check the rest before it runs, and asks the user. The user has read the text before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again. If there's no connector for the project's app, the skills that use these actions don't work there yet: stop.
+`<f>` is a file, or `-` to read standard input, and `-` after `--text`, `--why` or `--what` does the same, for one text in a command: give one longer than a line that way, as `--text - <<'TEXT_ENDS'`, so that no quote in it is in the way. Run each action in a command of its own, with the script's path written out and no variables: Claude Code can't check the rest before it runs, and asks the user. The user has read the text before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again. If there's no connector for the project's app, the skills that use these actions don't work there yet: stop.
 
 ## Signing in
 
@@ -101,7 +102,7 @@ They pick it in a menu the first time they open the project, and relay remembers
 |---|---|
 | Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected`; says what goes first (`priority`); passes work that was tested (`ready_for_release`); plans a sprint, changes it and closes it |
 | Engineering owner | writes and changes a TAD, tickets, a chore and a spike, and moves a TAD to `draft` or `in_review`; starts work, and moves it to `in_review` and `staging`; passes a chore, and says how urgent one is; writes a release, and moves it to `released` or `rolled_back` |
-| Principal engineer | approves a TAD, or sends it back |
+| Principal engineer | approves a TAD, or sends it back, and what a pull request changes in how the product is deployed |
 | Product owner and engineering owner, both | approve a release, or send it back |
 
 Anyone can leave a note on anything, and any role can write down a meeting. Whose name goes on an item, either owner says.
@@ -170,6 +171,18 @@ A TAD is approved by the principal engineer, and tickets can't be made under its
 
 Only `approve` and `send-back` write one. Any other text that has such a line is refused, and an approval that somebody quotes in a comment counts for nothing. This stops mistakes and shortcuts. It isn't proof against somebody on the team who writes the comment by hand to look like an approval.
 
+## How it's deployed
+
+🔒 A pull request that changes how the product is deployed isn't merged before the principal engineer has said yes to that part. Where it runs, what it may reach and what it costs there are the hardest to see in a review and to undo afterwards. Everything else in it stays the engineering owner's.
+
+- **Which files that is,** relay knows by their names: a host's settings (`vercel.json`, `fly.toml`, `supabase/config.toml`), a `Dockerfile`, a compose file for Staging or Production, Terraform, Kubernetes, anything in `infra/`, and a workflow in `.github/` that deploys. Not one that only tests, or what's only for a developer's own machine (`Dockerfile.dev`). The project adds its own with `deploy_files`, and takes out what doesn't count there (config.md).
+- **Said in the TAD, it needs nothing more.** A TAD they've approved covers the files its "Deployment" line names, by their path (`templates/tad.md`).
+- **Otherwise it's asked on the ticket,** once the pull request is open: `ask-approval <id> --text "<the pull request, what changes there, and why>"`. It waits for the principal engineer like a TAD does, and the chat tells them. They read it with `relay:approve` and answer there: `approve <id> --version <the pull request's newest commit, in full>`, or `send-back`.
+- **The yes is for that commit.** When one of those files changes after it, or goes back to what it was before, it's asked again. A change to anything else, or the base merged in, asks nothing.
+- **Their last word counts,** also over what an approved TAD says. In a batch, it's the last one on any of its tickets: ask on one of them, and a "no" on any holds all of it.
+- **A ticket in two repos** has a pull request in each, and each needs its own yes.
+- **A pull request without a ticket** has no place for it, so it gets a chore that's begun (`start`), with the line "Ticket: " and its number in the pull request's text. That line is also how relay finds the ticket of one that was built on another machine.
+
 ## Whose turn it is
 
 Nobody keeps a list. `waiting` works it out from the items each time (`hooks-handlers/turns.py`), and a session that opens with a role is told in the background what waits for it. What's nearly done comes first, and a new design after the work that can be built, so that what's begun gets out. In this order, and of each sort the most urgent first, then the oldest:
@@ -178,7 +191,7 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 |---|---|
 | Product owner | a release to approve · a question to them that they haven't answered · something to get from outside the team · work at `staging` to test · a sprint whose meeting hasn't been written down, or that's over · another meeting's notes · what they, or somebody without a role, took on in one · an RD that's still a draft |
 | Engineering owner | a release to approve, to change, or to send out · a question or comment to them · work a test sent back · work to get merged · what they took on in a meeting, and a closed sprint's look back · work to go on with · a TAD that was sent back, or whose RD has changed · a bug · a ticket at `todo` · a question to research · a TAD to finish, tickets to make · a UI change at `todo` · a chore · what has passed and is in no release · a new TAD to write, in a team with sprints · the backlog · a new TAD, in a team without them |
-| Principal engineer | a TAD to approve · a question to them |
+| Principal engineer | a TAD to approve · what a pull request changes in how the product is deployed · a question to them |
 
 - **A TAD whose RD has changed goes to the engineering owner first,** then to the approver. A new requirement it doesn't cover shows; when it still holds as it is, a note on the TAD that says so passes it on.
 - **A question** is a note `--to` a role. It waits until that role writes something on the same item, or on its RD naming the item. One that only says what was `revised` asks nothing, and one that says something has come (`got`) answers nothing.
@@ -193,7 +206,7 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 | What was done | Who is told |
 |---|---|
 | an RD handed over, taken off hold, or changed after that; a TAD approved, or sent back | the engineering owner |
-| a TAD handed on, or changed after that | the principal engineer |
+| a TAD handed on, or changed after that; a pull request that changes how the product is deployed | the principal engineer |
 | work at `staging` | the product owner |
 | work passed, or sent back by a test; a new bug or UI change; something it waited for has come; a sprint has begun | the engineering owner |
 | a release handed on, or changed after that | the owner who still has to approve it |

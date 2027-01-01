@@ -1,7 +1,7 @@
 ---
 name: approve
-description: Review what's waiting for this role's approval, and record the answer. Reads a TAD against its RD and the real code, or a release against what was tested, says what matters most, and on the user's word approves it or sends it back with what to change. Use when the user asks "what's waiting for my approval?", or says "review the TAD", "can we release?", "approve it", "send it back" or "I don't agree with this".
-argument-hint: "[TAD's or release's number]"
+description: Review what's waiting for this role's approval, and record the answer. Reads a TAD against its RD and the real code, a release against what was tested, or what a pull request changes in how the product is deployed, says what matters most, and on the user's word approves it or sends it back with what to change. Use when the user asks "what's waiting for my approval?", or says "review the TAD", "can we release?", "approve it", "send it back" or "I don't agree with this".
+argument-hint: "[the number of a TAD, a release or a ticket]"
 effort: high
 ---
 
@@ -11,12 +11,12 @@ An approval says one person with the right role has read exactly this text and s
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md`, "Approval", with the Read tool. The actions below are `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>`.
 
-**Whose it is.** A TAD is the principal engineer's to approve, and a release needs both the product owner and the engineering owner, each for themselves (session start says this session's role). In another role's session, stop in one line and say whose answer it waits for.
+**Whose it is.** A TAD is the principal engineer's to approve, and so is what a pull request changes in how the product is deployed. A release needs both the product owner and the engineering owner, each for themselves (session start says this session's role). In another role's session, stop in one line and say whose answer it waits for.
 
 ## 1. Find it
-`$ARGUMENTS`, or `list --stage in_review --kind tad` for the principal engineer and `--kind release` for an owner. Nothing there: say so. Several: list them, and start with the one the user picks.
+`$ARGUMENTS`, or what `waiting` says is to approve. Nothing there: say so. Several: list them, and start with the one the user picks.
 
-For a release, go to "A release" below in place of steps 2 and 3.
+For a release, go to "A release" below in place of steps 2 and 3, and for a ticket, a bug, a UI change or a chore to "How it's deployed".
 
 ## 2. Read it properly
 `show <tad> --notes`, then `show <rd> --notes` for the RD above it, then the code the TAD touches. Keep the `version:` line of the first: it's what the answer will be for. If it was approved or sent back before, look hardest at what changed since.
@@ -62,3 +62,15 @@ Finish with one line on what's next. After a TAD: the engineering owner makes th
 **For the engineering owner:** check what the text claims, in git: the commit is on the base branch and its checks are green, everything merged since the last release is accounted for ("What's in a commit", in `${CLAUDE_PLUGIN_ROOT}/skills/release/SKILL.md`), and a change to the database has its rollback check. If this same session wrote the release, have a subagent that hasn't seen the conversation do this check.
 
 Then step 4. One person who holds both roles answers once, for both.
+
+## How it's deployed
+Only the part of its pull request that changes how the product is built, hosted or released. The rest has its own review.
+
+`show <id> --notes` has the pull request and what the engineering owner says changes. Then `gh pr view <n> --json headRefOid,files`, keeping the commit, and `gh pr diff <n>`. Fetch it (`git fetch origin pull/<n>/head`) and read those files whole, as they are in it (`git show <commit>:<file>`), and the TAD when there is one. If this same session built it, have a subagent that hasn't seen the conversation do this. Say:
+1. What will be different where it runs, in a few lines, and when it happens: with the merge, or only with a release.
+2. What it could do that it couldn't before: what's open to the internet, what it may read or write, which secrets it gets, and whether a Staging change can reach Production.
+3. What it costs, when that changes.
+4. What happens when it fails halfway, and how it's undone. Say when it can't be.
+5. What you'd answer, and why.
+
+Ask for just this, by its number: "Do you approve how <id> is deployed?" A yes to its plan, its review or its merge is another one. On their clear answer: `approve <id> --version <that commit, all 40 characters> --text "<a line on why, or what to watch>"`, or `send-back <id> --text "<what to change>"`. It approves those files as they are in that commit, and nothing else.

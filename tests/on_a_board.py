@@ -15,10 +15,11 @@ ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "hooks-handlers"), HERE]
 import fake_slack  # noqa: E402
 from test_guard import add_config, make_repo  # noqa: E402
-from test_tickets import SCRIPT, ready_bug, ready_meeting, ready_rd, ready_release, ready_sprint, ready_tad, ready_ticket  # noqa: E402
+from test_tickets import COMMIT, SCRIPT, ready_bug, ready_chore, ready_meeting, ready_rd, ready_release, ready_sprint, ready_tad, ready_ticket  # noqa: E402
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 import turns  # noqa: E402
+from tickets import Tickets  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "connectors"))
 import board  # noqa: E402
 
@@ -353,6 +354,30 @@ class Process:
         self.edit(tad, "A link by email", "A link by SMS")
         self.assertIn("approval: none now: its text changed after it was approved", self.done("nina", "", "show", tad))
         self.refused("changed after it was approved", *EO, "create", "ticket", "--title", "T", "--parent", rd, "--file", "-", text=ready_ticket())
+
+    def test_how_its_deployed(self):
+        chore = self.make(*EO, "chore", "Move the jobs", ready_chore())
+        self.done(*EO, "start", chore, "--file", "-", text="x")
+        self.done(*EO, "move", chore, "in_review")
+        self.done(*EO, "ask-approval", chore, "--text", "A container of their own.")
+        self.assertIn("approve what its pull request changes in how it's deployed, or send it back", self.done(*PE, "waiting"))
+        self.assertIn("only the Principal engineer answers", self.go(*EO, "approve", chore, "--version", COMMIT)[1])
+        self.done(*PE, "approve", chore, "--version", COMMIT, "--text", "Good.")
+        self.assertEqual(tickets.deployment(self.tool().notes(chore))[:2], ("approved", [COMMIT]))
+        shown = self.done(*EO, "show", chore, "--notes")
+        self.assertIn("how it's deployed: approved by the Principal engineer", shown)
+        self.assertNotIn("relay:deploy", shown)
+        self.assertIn("get its PR merged", self.done(*EO, "waiting"))
+
+    def test_a_design_says_what_changes_there(self):
+        """Whatever the app makes of its lines: some put a blank one before a list."""
+        rd = self.make(*PO, "rd", "One", ready_rd(), "--stage", "ready")
+        told = "A table.\n\n**Deployment:**\n- `Dockerfile`: a container for the jobs\n- `apps/api/fly.toml`: more memory"
+        tad = self.make(*EO, "tad", "One", ready_tad(**{"What changes": told}), "--parent", rd, "--stage", "in_review")
+        self.assertIsNone(Tickets(self.tool(), []).approved_design(rd))
+        self.done(*PE, "approve", tad, "--version", self.version(tad))
+        body = Tickets(self.tool(), []).approved_design(rd)
+        self.assertEqual([tickets.foreseen(body, f) for f in ("Dockerfile", "apps/api/fly.toml", "apps/web/fly.toml", "vercel.json")], [True, True, False, False])
 
     def test_only_a_tad_is_closed_where_it_is(self):
         self.make(*PO, "bug", "Broken", ready_bug())

@@ -416,12 +416,13 @@ def _shown(plan, text):
     return bool(mine) and len(mine & pairs(text)) >= SHOWN * len(mine)
 
 
-def unsaid(transcript, id, plan=None, asked=None):
+def unsaid(transcript, id, plan=None, asked=None, subject=None):
     """What's missing before the conversation so far counts as the user's own decision on an item, as the question they get
     instead puts it, or None when nothing is. The last thing they said has to be a clear yes, and to this: Claude showed them
     this very plan right before it, or one of the two named the item, and then the plan has to be one they were shown earlier.
     asked is what the yes must be about when there's no plan to go by ("approve", "pass"): a yes to "shall I check TAD 13?"
-    approves nothing. Read from the end of the session's transcript, whose format is Claude Code's own: what can't be read is
+    approves nothing. subject is (patterns, what it's called) for a decision that isn't the only one of its kind on the item: then the one question they
+    answered, or their own words, have to say all of it. Read from the end of the session's transcript, whose format is Claude Code's own: what can't be read is
     missing."""
     said, short = list(_said(transcript)), _short(id)
     at = next((i for i, (who, _, _) in enumerate(said) if who == "user"), None)
@@ -461,6 +462,11 @@ def unsaid(transcript, id, plan=None, asked=None):
         return f"your yes wasn't to {id} by name"
     if asked and not re.search(rf"\b{asked[:6]}", f"{reply}\n{before}", re.I):
         return f"nobody had asked you to {asked} it"
+    if subject:
+        asks = "\n".join(about) if picks is not None else before
+        answered = [x for x in re.split(r"(?<=[.!?])\s+|\n", asks) if "?" in x] + [reply] * (picks is None)
+        if not any(all(re.search(p, x, re.I) for p in subject[0]) for x in answered):
+            return f"nobody had asked you about {subject[1]}"
     if plan is not None and not _shown(plan, "\n".join(text for who, text, _ in said[at + 1:] if who == "claude")):
         return "this isn't a plan you've been shown"
     return None

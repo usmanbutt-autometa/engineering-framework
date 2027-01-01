@@ -305,7 +305,8 @@ def branch_rules(project):
     written = own.convention("file")
     pr = (f"written as the project's conventions say ({os.path.join(project.config_root, written)}: read it before the first "
           "commit and the PR)" if written else f"with the PR template and the {tracker} ticket linked") + (
-        ", who decided and approved it (tickets.py record), and then its independent review on it (relay:review)"
+        ", who decided and approved it (tickets.py record), and then its independent review on it (relay:review). When it changes how the product is deployed, "
+        "the principal engineer says yes to that before the merge (tickets.md, \"How it's deployed\")"
         if plans.applies(project) else "")
     ticket = ("never change the ticket: its PR goes in the handoff note (tracker.md)" if developer else
               "move the ticket along with the work, with its PR on it (tickets.md)" if project.connected else

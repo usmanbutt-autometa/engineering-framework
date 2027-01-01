@@ -228,6 +228,19 @@ class Commits(GuardCase):
         self.allowed("git commit -m \"$(cat <<'EOF'\nfeat(bot): handle silence\n\nBody here.\nEOF\n)\"")
         self.blocked("git commit -m \"$(cat <<'EOF'\nhandle silence\nEOF\n)\"", contains="Conventional Commits")
 
+    def test_quotes_in_a_text_within_quotes(self):
+        """A here-document inside "$( … )" is text, and what comes after it is a command as ever."""
+        self.on("feature/thing", create=True)
+        for text in ("It isn't set in .env.local.", """Say "no" to .env.local, and it's "fine""", r"""a \ b \" c \\""", "`gh auth login` isn't (in) .env.local $(x", "don't", "x\n\n\"\n\n'"):
+            for how in ("cat <<'E'", 'cat <<"E"', "cat <<\\E", "cat <<E", "cat <<-'E'", "cat << 'E'"):
+                word = f"$({how}\n{text}\nE\n)"
+                self.blocked(f'echo "{word}" && git push --force origin main')
+                words = [item[1] for item in guard.split_commands(guard.preprocess(f'echo "{word}"')[0]) if item[0] == "cmd"]
+                self.assertEqual(words, [["echo", word]])
+        self.allowed("gh pr comment 4 --body \"$(cat <<'E'\nIt isn't in .env.local, \"yet\".\nE\n)\"")
+        self.blocked("git commit -m \"$(cat <<'E'\nIt isn't \"feat\": x\nE\n)\"", contains="Conventional Commits")
+        self.allowed("git commit -m \"$(cat <<'E'\nfeat: say that it isn't \"there\"\nE\n)\"")
+
     def test_file_heredoc_messages(self):
         self.on("feature/thing", create=True)
         self.allowed("git commit -q -F - <<'EOF'\nfeat: add relay\n\nWhy it exists.\nEOF")

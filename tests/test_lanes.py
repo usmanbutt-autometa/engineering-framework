@@ -543,6 +543,32 @@ class LaneCommand(LaneChecks):
         self.assertIn("taken over from session 22222222", out)
         self.assertEqual(relay_config.lane_marker(wt)["session"], ME)
 
+    def test_a_lane_by_its_key(self):
+        """As somebody says it, wherever they are: a yes to a take-over mustn't go to a command that couldn't work."""
+        wt, more = add_lane(self.repo, "14", session=OTHER, minutes=45, ticket="14"), add_lane(self.repo, "tl-9-page", session=OTHER, minutes=45, ticket="TL-9")
+        for said, where, folder in (("14", self.repo, wt), ("#14", wt, wt), ("14", more, wt), ("14", os.path.dirname(wt), wt), ("TL-9", self.repo, more), ("tl-9-page", wt, more),
+                                    (wt, more, wt), (os.path.join("..", os.path.basename(wt)), more, wt), (".", more, more)):
+            mark(folder, OTHER, 45, relay_config.lane_marker(folder)["ticket"])
+            code, _, err = lane("claim", said, cwd=where, env=as_session())
+            self.assertEqual(code, 1, said)
+            self.assertIn(f"{os.path.realpath(folder)} is session 22222222's lane", err.replace(folder, os.path.realpath(folder)))
+            self.assertEqual(lane("claim", said, "--take-over", cwd=where, env=as_session())[0], 0, said)
+            self.assertEqual(relay_config.lane_marker(folder)["session"], ME, said)
+        self.assertEqual(lane("release", "14", cwd=more, env=as_session())[0], 0)
+        self.assertIsNone(relay_config.lane_marker(wt))
+        code, _, err = lane("claim", "15", cwd=self.repo, env=as_session())
+        self.assertEqual(code, 1)
+        self.assertIn("isn't a git worktree", err)
+
+    def test_a_key_in_two_repos(self):
+        ctx = make_context([{"path": f"repos/{x}", "base_branch": "staging", "release_branch": "main"} for x in ("app", "site")])
+        app, site = (add_lane(init_repo(os.path.join(ctx, "repos", x)), "VA-7", session=OTHER, minutes=45, ticket="VA-7") for x in ("app", "site"))
+        code, _, err = lane("claim", "VA-7", "--take-over", cwd=ctx, env=as_session())
+        self.assertEqual(code, 1)
+        self.assertIn("VA-7 is the key of 2 lanes: name the one you mean by its folder", err)
+        self.assertEqual(lane("claim", "va-7", "--take-over", cwd=os.path.join(ctx, "repos", "site"), env=as_session())[0], 0)
+        self.assertEqual([relay_config.lane_marker(x)["session"] for x in (app, site)], [OTHER, ME])
+
     def test_claim_needs_take_over_for_an_idle_lane_too(self):
         wt = add_lane(self.repo, "tl-1", session=OTHER, minutes=45)
         code, out, err = lane("claim", wt, "--session", ME, "--kind", "docs")

@@ -93,9 +93,9 @@ class Project:
         self.repo_root = repo_root or config_root
 
     def repo_setting(self, key, default):
-        # A single repo's config keeps apps, shared and checks at the top level (config.md); a context
+        # A single repo's config keeps apps, shared, checks and deploy_files at the top level (config.md); a context
         # repo's config keeps them in each repos entry.
-        top = self.cfg.get(key) if key in ("apps", "shared", "checks") and not self.entry else None
+        top = self.cfg.get(key) if key in ("apps", "shared", "checks", "deploy_files") and not self.entry else None
         repo = self.cfg.get("repo")
         return self.entry.get(key) or (repo.get(key) if isinstance(repo, dict) else None) or top or default
 
@@ -572,6 +572,10 @@ def _lists(out, d, prefix):
         if not isinstance(item, str) or not item.strip():
             out.append(f"{label}: must be a folder name, not {_shown(item)}")
 
+    def path(item, label):
+        if not isinstance(item, str) or not item.strip(" ./!") or os.path.isabs(item.lstrip("! ")) or ".." in item.split("/"):
+            out.append(f"{label}: must be a file or a folder by its path from the repo's root, with a ! before one that doesn't count, not {_shown(item)}")
+
     def check(item, label):
         if not isinstance(item, dict):
             out.append(f"{label}: must be an object with a dir, not {_kind(item)}")
@@ -584,6 +588,7 @@ def _lists(out, d, prefix):
 
     _list_of(out, d, "apps", prefix, app)
     _list_of(out, d, "shared", prefix, folder)
+    _list_of(out, d, "deploy_files", prefix, path)
     _list_of(out, d, "checks", prefix, check)
 
 

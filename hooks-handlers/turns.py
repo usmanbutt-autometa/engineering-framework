@@ -301,7 +301,7 @@ class Board:
 
     def work(self, item):
         run = f"/relay:{'implement' if item.kind in ('ticket', 'chore') else 'fix'} {item.id}"
-        if item.where:
+        if item.where or self.deployment(item, run):
             return
         if item.stage == "ready_for_release":
             if item.kind != "chore" and not tried(item.notes):
@@ -331,6 +331,16 @@ class Board:
                 rank, what = {"bug": (35 if next_up else 38, "fix it"), "ticket": (39 if next_up else 48, "build it"),
                               "ui": (45 if next_up else 49, "make the change"), "chore": (46 if next_up else 50, "do it")}[item.kind]
                 self.add(EO, rank, item, what, run)
+
+    def deployment(self, item, run):
+        """What the principal engineer was asked about an item's pull request, which changes how the product is deployed, and what they
+        sent back. True when nothing else waits on the item until then."""
+        state = tickets.deployment(item.notes)[0] if item.stage in tickets.plans.BUILDING else None
+        if state == "asked":
+            self.add(PE, 10, item, "approve what its pull request changes in how it's deployed, or send it back", f"/relay:approve {item.id}")
+        elif state == "sent back" and item.stage == "in_review":
+            self.add(EO, 25, item, "change how it's deployed: the principal engineer sent that back", run)
+        return state in ("asked", "sent back") and item.stage == "in_review"
 
     def spike(self, item):
         """A question to research: the engineering owner's, except while its answer is written and a choice in it waits for

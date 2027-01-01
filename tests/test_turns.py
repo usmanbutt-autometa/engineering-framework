@@ -16,7 +16,7 @@ sys.path.insert(0, HERE)
 import test_guard  # noqa: E402
 import test_tickets  # noqa: E402
 from test_guard import add_config, make_repo  # noqa: E402
-from test_tickets import (EO, FAKE_GH, PE, PO, TRACKER, Shelf, ready_bug, ready_chore, ready_rd, ready_release,  # noqa: E402
+from test_tickets import (COMMIT, EO, FAKE_GH, PE, PO, TRACKER, Shelf, ready_bug, ready_chore, ready_rd, ready_release,  # noqa: E402
                           ready_spike, ready_sprint, ready_tad, ready_ticket)
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
@@ -138,6 +138,27 @@ class Rules(unittest.TestCase):
         self.waits(eo=["2 bring it in line"])
         self.act(EO).note(tad.id, "Still holds.")
         self.waits(pe=["2 approve it"])
+
+    def test_how_its_deployed(self):
+        chore = self.act(EO).create("chore", "Move the jobs", ready_chore())
+        self.act(EO).start(chore.id, "x")
+        self.act(EO).ask_deployment(chore.id, "A container of their own.")
+        self.waits(eo=[f"{chore.id} go on building it"], pe=[f"{chore.id} approve what its pull request changes in how it's deployed, or send it back"])
+        self.assertEqual([t.run for t in turns.Board(self.tool).turns if t.role == PE[0]], [f"/relay:approve {chore.id}"])
+        self.act(EO).move(chore.id, "in_review")
+        self.waits(pe=[f"{chore.id} approve what its pull request changes"])
+        self.act(PE).answer(chore.id, False, "It runs as root.")
+        self.waits(eo=[f"{chore.id} change how it's deployed: the principal engineer sent that back"])
+        self.act(EO).ask_deployment(chore.id, "Not any more.")
+        self.waits(pe=[f"{chore.id} approve what its pull request changes"])
+        self.act(PE).answer(chore.id, True, "", COMMIT)
+        self.waits(eo=[f"{chore.id} get its PR merged"])
+        self.act(EO).ask_deployment(chore.id, "And its memory.")
+        self.tool.items[chore.id].stage = "todo"  # somebody put it back, and nobody can answer there
+        self.assertFalse(any("deployed" in t for t in self.turns(PE)))
+        self.tool.items[chore.id].stage = "in_review"
+        self.act(EO).move(chore.id, "staging")  # somebody merged it on GitHub
+        self.assertFalse(any("deployed" in t for t in self.turns(PE)))
 
     def test_a_question_waits_for_its_answer(self):
         rd = self.rd()

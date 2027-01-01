@@ -208,6 +208,82 @@ class Process(unittest.TestCase):
         self.assertEqual(self.tool.get(tad.id).stage, "approved")
         self.assertEqual(self.ticket().parent, self.rd.id)
 
+    def built(self, kind="ticket"):
+        """A ticket, or another thing that's built, whose pull request is open."""
+        if kind == "ticket":
+            self.approve(self.tad())
+        item = self.ticket() if kind == "ticket" else self.act(EO).create(kind, "Move the jobs", {"bug": ready_bug(), "ui": ready_ui()}.get(kind) or ready_chore())
+        self.act(EO).start(item.id, "x")
+        return self.act(EO).move(item.id, "in_review")
+
+    def deployment(self, item):
+        return tickets.deployment(self.tool.notes(item.id))[:2]
+
+    def test_how_its_deployed_is_the_principal_engineers(self):
+        for kind in ("ticket", "bug", "ui", "chore"):
+            item = self.built(kind)
+            self.assertEqual(self.deployment(item), (None, []))
+            self.refused("only the Engineering owner asks", self.act(PO).ask_deployment, item.id, "x")
+            self.refused("say what changes", self.act(EO).ask_deployment, item.id, " ")
+            self.act(EO).ask_deployment(item.id, "The jobs get a container of their own.")
+            self.assertTrue(self.tool.notes(item.id)[-1].text.startswith("**Engineering owner to Principal engineer:** The jobs"))
+            self.assertEqual(self.deployment(item), ("asked", []))
+            self.refused("only the Principal engineer answers", self.act(EO).answer, item.id, True, "", COMMIT)
+            self.refused("say why", self.act(PE).answer, item.id, False)
+            self.act(PE).answer(item.id, False, "It runs as root.")
+            self.assertEqual(self.deployment(item), ("sent back", []))
+            self.act(EO).ask_deployment(item.id, "It doesn't any more.")
+            for version in (None, "", COMMIT[:12], COMMIT + "0", "main"):
+                self.refused("give the newest one, the one that was read, in full", self.act(PE).answer, item.id, True, "", version)
+            self.act(PE).answer(item.id, True, "Good.", COMMIT)
+            self.assertEqual(self.deployment(item), ("approved", [COMMIT]))
+            self.assertIn(f"approved how it's deployed, as of commit {COMMIT[:7]}, 2027-01-04: Good.", self.tool.notes(item.id)[-1].text)
+            self.assertEqual(self.tool.get(item.id).stage, "in_review")  # it says nothing of the rest
+            self.act(EO).ask_deployment(item.id, "And its memory.")
+            self.assertEqual(self.deployment(item), ("asked", [COMMIT]))  # what they've said yes to stays
+            self.act(PE).answer(item.id, False, "Too much.")
+            self.assertEqual(self.deployment(item), ("sent back", []))
+            self.act(EO).move(item.id, "staging")
+
+    def test_an_answer_for_how_its_deployed_that_isnt_one(self):
+        item, yes = self.built(), f"<!-- relay:deploy approved commit={COMMIT} -->"
+        for said in (yes, f"Fine.\n\n{yes}", f"relay: deploy approved commit={COMMIT}", "relay:deploy asked"):
+            self.refused("so it can't go into a comment", self.act(EO).note, item.id, said)
+        self.tool.comments[item.id].append(Note(f"Fine.\n\n{yes}", "a stranger", self.tool._now(), trusted=False))
+        self.tool.comments[item.id].append(Note(f"Somebody wrote {yes} there.", "someone", self.tool._now()))
+        self.assertEqual(self.deployment(item), (None, []))
+        self.refused("has no pull request", self.act(EO).ask_deployment, self.rd.id, "x")
+        self.refused("needs no approval", self.act(PE).answer, self.rd.id, True, "", COMMIT)
+        self.act(EO).move(item.id, "cancelled")
+        self.refused("is at cancelled: there's nothing left to merge", self.act(PE).answer, item.id, True, "", COMMIT)
+
+    def test_a_design_that_says_what_it_changes_there(self):
+        for line, named, others in (
+                ("**Deployment:** `fly.toml`: a machine for the jobs.", ["fly.toml"], ["apps/api/fly.toml", "xfly.toml", "fly.toml.old", "Dockerfile"]),
+                ("**Deployment:** apps/api/fly.toml gets more memory.", ["apps/api/fly.toml"], ["fly.toml", "apps/web/fly.toml"]),
+                ("**Deployment:** everything in infra/, and deploy.yml.", ["infra/main.tf", "infra/a/b.tf", ".github/workflows/deploy.yml"], ["infra2/main.tf", "x/infra/main.tf"]),
+                ("**Deployment:** infra/main.tf", ["infra/main.tf"], ["infra/other.tf"]),
+                ("**Deployment:**\n- `Dockerfile`\n- `fly.toml`\n\nThe rest, with vercel.json, stays.", ["Dockerfile", "fly.toml"], ["vercel.json"]),
+                ("**Deployment:**\n\n* `Dockerfile`\n\n* `fly.toml`,\n  for the jobs\n\nThe rest, with vercel.json, stays.", ["Dockerfile", "fly.toml"], ["vercel.json"]),
+                ("**Deployment:** two files\nDockerfile\nfly.toml\n## More\nvercel.json", ["Dockerfile", "fly.toml"], ["vercel.json"]),
+                ("- **Deployment:** `Dockerfile`,\n  and `fly.toml`\n- vercel.json stays", ["Dockerfile", "fly.toml"], ["vercel.json"]),
+                ("- **Deployment:**\n  - `Dockerfile`\n- vercel.json stays", ["Dockerfile"], ["vercel.json"]),
+                ("**Deployment:** No downtime: `fly.toml` gets a second machine.", ["fly.toml"], []), ("**Deployment:** No.", [], ["Dockerfile"]),
+                ("**Deployment:** nothing", [], ["Dockerfile"]), ("**Deployment:** Nothing. The Dockerfile stays as it is.", [], ["Dockerfile"]),
+                ("**Deployment:**\n- No change to `fly.toml`\n- `Dockerfile`: a container", ["Dockerfile"], ["fly.toml"]), ("The Dockerfile changes.", [], ["Dockerfile"])):
+            body = ready_tad(**{"What changes": f"A table.\n\n{line}"})
+            self.assertEqual(([f for f in named if not tickets.foreseen(body, f)], [f for f in others if tickets.foreseen(body, f)]), ([], []), line)
+
+    def test_what_a_test_sends_back_gets_another_pull_request(self):
+        item = self.built()
+        self.act(PE).answer(item.id, True, "", COMMIT)
+        self.act(EO).ask_deployment(item.id, "And its memory.")
+        self.act(EO).move(item.id, "staging")
+        self.refused("is at staging: there's nothing left to merge for it", self.act(PE).answer, item.id, True, "", COMMIT)
+        self.act(PO).move(item.id, "todo", "It 404s.")
+        self.assertEqual(self.deployment(item), (None, [COMMIT]))
+        self.refused("is at todo: its pull request is asked about while it's being built, and `start` begins that", self.act(EO).ask_deployment, item.id, "x")
+
     def test_a_tad_comes_from_an_rd_thats_handed_over(self):
         for stage in ("draft", "on_hold", "rejected"):
             self.act(PO).move(self.rd.id, stage)

@@ -407,6 +407,11 @@ def preprocess(command):
     while i < n:
         c = command[i]
         if quote:
+            inner = quoted_heredoc(command, i) if quote == '"' and command.startswith("$(", i) else None
+            if inner:  # the text in it may have any quote, which ends nothing: written so that the word keeps it as it is
+                out.append(re.sub(r'(["\\])', r"\\\1", command[i:inner]))
+                i = inner
+                continue
             out.append(c)
             if c == "\\" and quote == '"' and i + 1 < n:
                 out.append(command[i + 1])
@@ -489,6 +494,24 @@ def preprocess(command):
         i += 1
     bodies.extend("" for _ in pending)
     return "".join(out), bodies
+
+
+QUOTED_HEREDOC_RE = re.compile(r"""\$\([^\n"'`()]*<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))[^\n"'`]*\n""")
+
+
+def quoted_heredoc(command, i):
+    """Where the here-document ends that a $( … ) at i opens, in a double-quoted word: --text "$(cat <<'E' … E)". None when there's none, or it has no end."""
+    m = QUOTED_HEREDOC_RE.match(command, i)
+    if not m:
+        return None
+    delimiter, at = m.group(2) or m.group(3) or m.group(4), m.end()
+    while at < len(command):
+        j = command.find("\n", at)
+        line, after = (command[at:], len(command)) if j < 0 else (command[at:j], j)
+        if (line.lstrip("\t") if m.group(1) else line).rstrip() == delimiter:
+            return after
+        at = after + 1
+    return None
 
 
 def ansi_c(body):
@@ -3001,37 +3024,58 @@ def check_release_approved(name, sha, repo):
     whose push reaches GitHub anyway."""
     if not plans.applies(repo.project):  # where Claude only reads the tickets, nobody could approve one there
         return
-    import threading
-    import time
-    found = []
 
     def same(planned, commit):
         trees = [git(repo.dir, "rev-parse", "--verify", "--quiet", f"{c}^{{tree}}") for c in (planned, commit)]
         return trees[0] is not None and trees[0] == trees[1]
+    found = from_tickets(repo, lambda t: t.need_released(name, sha, same), seconds=20)
+    if found is None:
+        repo.session.ask = (f"{name} would release to Production, and whether both owners approved it couldn't be checked "
+                            "just now. Go ahead only if you know they did.")
+    elif found[0][1] is not None:
+        raise Block(f"{name} would release to Production, and {found[0][1]}. Leave the tag until it's approved "
+                    "(/relay:release, tickets.md \"A release\").")
+
+
+def from_tickets(repo, *whats, seconds=18):
+    """What the project's tickets say to each what(Tickets), all asked at once: a list of (its answer, None) or (None, why it refused). None when
+    the app that has them doesn't answer to all of it in time: the hook must answer inside its timeout, or the command just runs."""
+    import threading
+    found = {}
+
+    def one(i, what, tool):
+        import tickets
+        try:
+            found[i] = what(tickets.Tickets(tool, [])), None
+        except tickets.Unreachable:
+            pass
+        except tickets.Refused as e:
+            found[i] = None, e
+        except Exception:
+            pass
 
     def look():
         try:
             import tickets
             tool = tickets.tool_of(repo.project)
             tool.seconds = RELEASE_LOOKUP_SECONDS
-            try:
-                tickets.Tickets(tool, []).need_released(name, sha, same)
-                found.append(None)
-            except tickets.Unreachable:
-                pass
-            except tickets.Refused as e:
-                found.append(e)
         except Exception:
-            pass
-    looking = threading.Thread(target=look, daemon=True)  # the hook must answer inside its timeout, or the command just runs
+            return
+        asked = [threading.Thread(target=one, args=(i, what, tool), daemon=True) for i, what in enumerate(whats)]
+        for t in asked:
+            t.start()
+        for t in asked:
+            t.join()
+    looking = threading.Thread(target=look, daemon=True)
     looking.start()
-    looking.join(18 if relay_config.deadline is None else max(0, relay_config.deadline - time.monotonic()))
-    if not found:
-        repo.session.ask = (f"{name} would release to Production, and whether both owners approved it couldn't be checked "
-                            "just now. Go ahead only if you know they did.")
-    elif found[0] is not None:
-        raise Block(f"{name} would release to Production, and {found[0]}. Leave the tag until it's approved "
-                    "(/relay:release, tickets.md \"A release\").")
+    looking.join(time_left(seconds))
+    return [found[i] for i in range(len(whats))] if len(found) == len(whats) else None
+
+
+def time_left(most):
+    """How long a call to somewhere else may take, in seconds: most, or what's left until this hook has to answer."""
+    import time
+    return most if relay_config.deadline is None else max(0.1, min(most, relay_config.deadline - time.monotonic()))
 
 
 def production_is_theirs(what, repo):
@@ -5593,9 +5637,11 @@ def ask_approval(action, id, plan, where, project, session):
     kind = (plans.read(project, id) or {}).get("kind")
     if (action, kind) in (("start", "spike"), ("pass", "chore")):  # nobody tries a chore: the checks say that it holds
         return
-    why = plans.unsaid(transcript, id, plan, asked=None if action == "start" else action)
+    deploys = action == "approve" and kind in plans.WORK_KINDS  # what its pull request changes there: its plan has an approval of its own
+    why = plans.unsaid(transcript, id, plan, asked=None if action == "start" else action, subject=((r"\bapprove\b", r"\bdeploy"), "how it's deployed") if deploys else None)
     if why:
-        session.ask = f"{APPROVALS[action].format(id)} relay asks because {why}. What would be recorded is {where}."
+        asks = "Approve how {} is deployed, in your name?" if deploys else APPROVALS[action]
+        session.ask = f"{asks.format(id)} relay asks because {why}. What would be recorded is {where}."
         session.context = (f"That's the user's own decision, and {why}. If they say no, nothing is recorded: show them what "
                            f"you'd record for {id}, name it by its number, and wait for their yes.")
 
@@ -6068,8 +6114,8 @@ def check_merge_role(repo):
                     "merge to them; if that's the user, they say so (relay:role).")
 
 
-def own_change(ref, repo):
-    """What a PR whose head is ref changes in the code: {file: its removed and added lines, or what it is when it has none (a
+def own_change(ref, repo, counts=plans.is_code):
+    """What a PR whose head is ref changes in the code, or in the files that count: {file: its removed and added lines, or what it is when it has none (a
     new empty file, a binary one)}, whatever its base has gained in the meantime. None when this clone can't tell: a commit it
     doesn't have."""
     if git(repo.dir, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") is None:
@@ -6084,7 +6130,7 @@ def own_change(ref, repo):
         if line.startswith("diff --git "):
             pair, within = line[len("diff --git "):], False
             name = git_unquote(pair[:len(pair) // 2])[2:]  # a/<name> b/<name>, the same name twice
-            if plans.is_code(name):
+            if counts(name):
                 files[name] = []
         elif name not in files:
             continue
@@ -6099,13 +6145,13 @@ def own_change(ref, repo):
     return files
 
 
-def since_review(marks, head, repo):
-    """The code files a PR has changed since the last of its reviews (marks, the commits they're of, the last one last): []
-    when one of them is of the code as it is now, None when this clone can't compare the last one with it."""
-    now = own_change(head, repo) if head else None
+def since_review(marks, head, repo, counts=plans.is_code):
+    """The code files, or those that count, a PR has changed since the last of its reviews (marks, the commits they're of, the last one
+    last): [] when one of them is of the code as it is now, None when this clone can't compare the last one with it."""
+    now = own_change(head, repo, counts) if head else None
 
     def since(mark):
-        then = own_change(mark, repo) if now is not None else None
+        then = own_change(mark, repo, counts) if now is not None else None
         if then is None:
             return None
         left = {f for f in {*then, *now} if then.get(f) != now.get(f)}
@@ -6120,11 +6166,13 @@ def since_review(marks, head, repo):
     return [] if [] in found else found[0]
 
 
-def check_page(page, lane, repo, pr):
+def check_page(page, lane, repo, pr, elsewhere=False):
     """What a PR has to show before it's merged, from its page on GitHub (pr_page): the independent review, when it
-    changes code, and who decided and approved it, when it's a ticket's. Returns what can't be told, for the user, or None."""
+    changes code, who decided and approved it, when it's a ticket's, and the principal engineer's yes, when it changes how the
+    product is deployed. Returns what can't be told, for the user, each None when it can."""
     if not isinstance(page, dict) or not isinstance(page.get("files"), list):
-        return "relay couldn't read this PR on GitHub, so it can't tell whether its review is on it: look there first"
+        return ("relay couldn't read this PR on GitHub, so it can't tell whether its review is on it, or whether it changes how the product is deployed: look "
+                "there first",)
     problem = None
     code = [f["path"] for f in page["files"] if isinstance(f, dict) and plans.is_code(str(f.get("path")))]
     said = [n for key in ("reviews", "comments") for n in page.get(key) or [] if isinstance(n, dict)]
@@ -6148,7 +6196,220 @@ def check_page(page, lane, repo, pr):
     if left:
         raise Block(f"PR #{n} doesn't say who decided, approved and built {left}: add what `tickets.py record {left}` prints to "
                     "its text (`gh pr edit --body-file`), then merge.")
-    return problem
+    try:
+        deployment = check_deployment(page, lane, repo, n, elsewhere)
+    except Block:
+        raise
+    except Exception:  # anything else would let the merge run as if it had been checked
+        deployment = "relay couldn't check whether it changes how the product is deployed: look at its files first, and ask the principal engineer when it does"
+    return problem, deployment
+
+
+# The files that decide how the product is deployed, besides DEPLOY_CONFIGS: what it's built into, where it runs, and what it has there.
+DEPLOY_FILE_RE = re.compile(
+    r"(?:^|/)(?:(?:[\w.-]+\.)?(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?|(?:docker-)?compose[\w.-]*\b(?:prod|production|staging|stage|deploy)\b[\w.-]*\.ya?ml|"
+    r"[\w.-]+\.(?:tf|tf\.json|tfvars|tofu|bicep)|terragrunt\.hcl|fly\.[\w-]+\.toml|Pulumi(?:\.[\w-]+)?\.ya?ml|serverless\.(?:ya?ml|json|[cm]?[jt]s)|"
+    r"sst\.config\.[cm]?[jt]s|cdk\.json|samconfig\.toml|vercel\.[cm]?[jt]s|render\.yml|cloudbuild\.(?:ya?ml|json)|appspec\.ya?ml|buildspec\.ya?ml|amplify\.ya?ml|"
+    r"apprunner\.ya?ml|nixpacks\.toml|railpack\.json|Caddyfile|[\w.-]*nginx[\w.-]*\.conf|ecosystem\.config\.[cm]?js|Chart\.ya?ml|kustomization\.ya?ml|"
+    r"skaffold\.ya?ml|pcc-deploy\.toml|deploy(?:ment)?\.(?:sh|ya?ml))$|(?:^|/)supabase/config\.toml$|^deploy(?:ment)?\.(?:py|[cm]?[jt]s)$|"
+    r"(?:^|/)(?:scripts|bin)/[\w.-]*(?<![a-zA-Z])deploy(?![a-zA-Z])[\w.-]*$|"
+    r"^(?:infra|infrastructure|deploy|deployment)/|(?:^|/)(?:terraform|k8s|kubernetes|helm|ansible|\.ebextensions|\.platform)/")
+ONLY_LOCAL_RE = re.compile(r"(?:^|/)(?:\.devcontainer/|(?:Dockerfile|Containerfile)\.(?:dev|local|test)$|(?:dev|local|test)\.(?:Dockerfile|Containerfile)$)")
+WORKFLOW_RE = re.compile(r"^\.github/(?:workflows|actions)/.+\.ya?ml$")
+# What a workflow says that deploys, and one that only tests doesn't.
+WORKFLOW_DEPLOYS_RE = re.compile(
+    r"deploy|^[ \t]*environment[ \t]*:(?![ \t]*[\"']?(?:test|testing|ci)\b)|\b(?:vercel|netlify|flyctl|wrangler|railway|heroku|firebase|gcloud|kubectl|helm|terraform|"
+    r"tofu|pulumi|ansible|eas|gh-pages|rsync|scp|ssh)\b|superfly/|cloudflare/|aws-actions/|google-github-actions/|azure/|docker/build-push-action|"
+    r"\bdocker[ \t]+(?:image[ \t]+)?push\b|--push\b|--linked\b|\baws[ \t]+(?:s3|ecs|lambda|cloudformation)\b|supabase[ \t]+(?:link|db[ \t]+push|functions|secrets|config[ \t]+push)",
+    re.I | re.M)
+MANY_FILES = 100  # as many as GitHub names of a pull request's files
+
+
+def few(paths):
+    return ", ".join(paths[:3]) + (", \u2026" if len(paths) > 3 else "")
+
+
+def own_deploy_files(repo):
+    """The project's own word on which files decide how it's deployed (config.md, "deploy_files"): (those that do as well, those that don't)."""
+    listed = repo.project.repo_setting("deploy_files", []) if repo.project is not None else []
+    listed = [x.strip() for x in listed if isinstance(x, str) and x.strip(" ./!")] if isinstance(listed, list) else []
+    return tuple([re.sub(r"^!?\s*(?:\./)?", "", x) for x in listed if x.startswith("!") == no] for no in (False, True))
+
+
+def decides_deployment(path, repo, refs):
+    """Whether a file decides how the product is deployed: by what the project says of it (deploy_files), by its name, or, of a workflow, by what it does
+    in one of these commits. None when that can't be read there."""
+    does, doesnt = (max((len(x) for x in listed if path == x or path.startswith(x.rstrip("/") + "/")), default=0) for listed in own_deploy_files(repo))
+    if doesnt > does:  # the more exact of the two counts
+        return False
+    if does == len(path):
+        return True
+    if os.path.splitext(path)[1].lower() in DOC_EXTENSIONS or ONLY_LOCAL_RE.search(path) and not does:
+        return False
+    if os.path.basename(path) in DEPLOY_CONFIGS or DEPLOY_FILE_RE.search(path) or does:
+        return True
+    if not WORKFLOW_RE.match(path):
+        return False
+    texts = [t for t in (git(repo.dir, "show", f"{ref}:{path}") for ref in refs if ref) if t is not None]
+    return any(WORKFLOW_DEPLOYS_RE.search(re.sub(r"(?:^|(?<=\s))#.*", "", t)) for t in texts) if texts else None
+
+
+def in_clone(repo, ref):
+    return bool(ref) and git(repo.dir, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") is not None
+
+
+def deployment_files(repo, head, listed=(), more=()):
+    """(the files by which a pull request with this head changes how the product is deployed, those of which that can't be told here): of the files git sees,
+    those GitHub listed, and more, which the same command commits first. What the base has the same by now isn't a change."""
+    base = f"origin/{repo.base}"
+    here = git_paths(repo.dir, "diff", "--name-only", "--no-renames", f"{base}...{head}") if in_clone(repo, head) and in_clone(repo, base) else None
+    now = git_paths(repo.dir, "diff", "--name-only", "--no-renames", base, head) if here is not None else None
+    at = git(repo.dir, "merge-base", base, head) if here is not None else None
+    found = {f: decides_deployment(f, repo, (head, at) if here is not None else ()) for f in {*(here or ()), *listed} if now is None or f in now}
+    found.update((f, True) for f in more if decides_deployment(f, repo, (head,)))
+    unsure = [f for f, does in found.items() if does is None]
+    return sorted(f for f, does in found.items() if does), sorted(unsure) + ["what comes after the first 100 files"] * (here is None and len(listed) >= MANY_FILES)
+
+
+PR_NUMBER_RE = re.compile(r"\b(?:PRs?|pull requests?)\W{0,3}#?\d+(?:(?:\s*,\s*|\s+and\s+)#?\d+)*|/pull/\d+", re.I)
+TICKET_LINE_RE = re.compile(r"[^\w|]*Tickets?\b(.*)", re.I)
+ITEM_IN_TEXT_RE = re.compile(r"(?:(?<![\w./-])|(?<=/browse/))#?((?:[A-Za-z]\w*-){1,2}\d+)(?![\w-])|#(\d+)\b|/issues/(\d+)\b|\[(?:ticket|bug|UI change|chore) ([\w-]+)\]", re.I)
+ONLY_NUMBERS_RE = re.compile(r"[^\w#]*\d+(?:[ \t]*(?:,|&|and)[ \t]*\d+)*\W*", re.I)
+
+
+def named_items(text, project):
+    """The items a pull request's text says it's for: in its line "Ticket: \u2026", or below that when nothing else stands on it, and in who approved the plan."""
+    lines, said = [" ".join(line.split()) for line in (text or "").split("\n")], []
+    for i, line in enumerate(lines):
+        m = TICKET_LINE_RE.match(line)
+        if line.startswith("| Plan approved |"):
+            said.append(line)
+        elif m and re.search(r"\w", m.group(1)):
+            said.append(m.group(1))
+        elif m:
+            below = [x for x in lines[i + 1:i + 30] if x]
+            listed = next((n for n, x in enumerate(below) if not re.match(r"[-*+] ", x)), len(below))
+            said += below[:max(1, listed)]
+    found = []
+    for x in said:
+        x = PR_NUMBER_RE.sub(" ", x)
+        first = re.match(r"[^\w#]*(\d+)\b(?!\.\d)", x)  # a number alone is one only where the line begins
+        found += re.findall(r"\d+", x) if ONLY_NUMBERS_RE.fullmatch(x) else [*(first.groups() if first else ()), *(
+            next(filter(None, groups)) for groups in ITEM_IN_TEXT_RE.findall(x))]
+    return [x for x in dict.fromkeys(map(project.item_id, found)) if x]
+
+
+def note_deployment(head, repo):
+    """A pull request that's opened with such a change: tell Claude to ask the principal engineer now, and not only at the merge, which may be somebody
+    else's, on GitHub. Never raises."""
+    global deploy_hint
+    try:
+        if not plans.applies(repo.project) or repo.base != repo.release and (head or repo.branch()) in (repo.base, repo.release):
+            return
+        files, _ = deployment_files(repo, head or "HEAD", more=repo.session.committed.get(repo.root, ()) if not head or head == repo.branch() else ())
+        lane = next((x for x in lane_branches(repo.dir, every=True) if (x["branch"] == head if head else x["here"])), None)
+        if files:
+            id = (lane_items(lane, repo, head) or ["<ticket>"])[0]
+            deploy_hint = (f"this PR changes how the product is deployed ({few(files)}), so it isn't merged before the principal engineer has said yes. "
+                           "Unless the TAD they approved names these files in its \u201cDeployment\u201d line, ask them as soon as the PR is open: "
+                           f"`tickets.py ask-approval {id} --text \"<the PR's link, what changes there, and why>\"` (merge-steps.md, step 9).")
+    except Exception:
+        pass
+
+
+CHANGES_BRANCH_RE = re.compile(r"\bgit\b(?:[ \t]+-\S+(?:[ \t]+[^-\s]\S*)?)*[ \t]+(?:(?:commit|cherry-pick|revert|am|rebase|merge|pull|reset|update-ref)\b(?!-)|"
+                               r"(?:branch|checkout|switch)[ \t]+(?:-[a-zA-Z]*[fBCM]|--force))")
+
+
+def as_pushed(page, head, repo):
+    """A pull request as it is once an earlier step of this command has pushed its branch (head): GitHub still has the one from before. Refused when the
+    command changes the branch too, since nobody can see yet what it would merge."""
+    head = (head or "").rpartition(":")[2]  # somebody:<branch>, as gh takes it too
+    if not isinstance(page, dict) or not head or head not in repo.session.pushed_branches:
+        return page
+    before = re.sub(r"\"[^\"]*\"|'[^']*'", "x", re.split(r"\bgh\b[^\n;&|]*\bpr\s+merge\b", hook_command)[0])  # a path may have a space in it
+    ref = f"refs/heads/{head}"
+    now = git(repo.dir, "rev-parse", "--verify", "--quiet", ref)
+    if not now or repo.session.committed or CHANGES_BRANCH_RE.search(before) or re.search(rf":(?:refs/heads/)?{re.escape(head)}(?![\w./-])", before):
+        raise Block("This command changes the branch, or pushes it from somewhere else, and merges it, so relay can't see yet what it would merge. Commit and push "
+                    "first, and merge in a command of its own after that.")
+    listed, files = page.get("files"), git_paths(repo.dir, "diff", "--name-only", "--no-renames", f"origin/{repo.base}...{ref}")
+    return dict(page, headRefOid=now, files=[*listed, *({"path": f} for f in files or ())] if isinstance(listed, list) else listed)
+
+
+def check_deployment(page, lane, repo, n, elsewhere=False):
+    """A pull request that changes how the product is deployed isn't merged before the principal engineer has said yes to it, on its ticket and
+    for this very change, or before that in the TAD they approved, which names the file. elsewhere: it's in a repo that this clone isn't of. Returns what
+    can't be told, for the user, or None."""
+    import tickets
+    head = page.get("headRefOid")
+    files, unsure = deployment_files(repo, head, [str(f.get("path")) for f in page["files"] if isinstance(f, dict)])
+    if not files and not unsure:
+        return None
+
+    def not_here(what):
+        """Something this clone has to have first."""
+        if elsewhere:
+            return f"{what}, and it's in another repo than this folder's. Merge it from that repo's own folder, or go ahead only if you know the principal engineer said yes"
+        raise Block(f"{what}. Run `git fetch origin && git fetch origin pull/{n}/head`, then merge.")
+    if not files and in_clone(repo, head):
+        return f"relay couldn't read {few(unsure)} just now, so it can't tell whether it changes how the product is deployed: look there first"
+    if not files:
+        return not_here(f"relay can't tell yet whether PR #{n} changes how the product is deployed ({few(unsure)}), since its newest commit isn't in this clone")
+    change = f"PR #{n} changes how the product is deployed ({few(files)})"
+    ids = lane_items(lane, repo, merging=True)
+    given = ids or named_items(page.get("body"), repo.project)
+    said = from_tickets(repo, *[lambda t, id=id: (t.tool.get(id), t.tool.notes(id)) for id in given], seconds=9) if given else []
+    there = [x for x, _ in said or () if x]
+    if said is None or ids and not there:
+        why = f" ({said[0][1]})" if said else ""
+        return (f"it changes how the product is deployed ({few(files)}), and whether the principal engineer has approved that couldn't be checked just now{why}: "
+                "go ahead only if you know they did")
+    if not there:
+        raise Block(f"{change}, and that takes the principal engineer's yes, which they give on its ticket. The PR doesn't say which that is: put the line \"Ticket: "
+                    "<its number and link>\" in its text (`gh pr edit --body-file`). When it has none, file a chore for it and begin that (`start`), then ask them there: "
+                    "`tickets.py ask-approval <chore> --text \"<what changes, and why>\"` (merge-steps.md, step 9).")
+    state, commits, last = tickets.deployment(sorted((x for _, notes in there for x in notes), key=lambda x: x.at))  # a batch's tickets have one answer between them
+    id = next((item.id for item, notes in there if any(x is last for x in notes)), there[0][0].id)
+    here = [c for c in commits if in_clone(repo, c)]
+
+    def changed(still, covered=()):
+        """Which of these files aren't as they were when they said yes, or of those they said yes to and that are as on the base again."""
+        gone = {f for c in here for f in deployment_files(repo, c)[0]} - set(files)
+        count = {*still, *(f for f in gone if not any(tickets.foreseen(body, f) for body in covered))}
+        return since_review(here, head, repo, count.__contains__)
+    if here and in_clone(repo, head) and changed(files) == []:
+        return None
+    rds = dict.fromkeys(item.parent for item, _ in there if item.kind == "ticket" and item.parent) if state != "sent back" else ()
+    designs = from_tickets(repo, *[lambda t, rd=rd: t.approved_design(rd) for rd in rds], seconds=9) if rds else []
+    if designs is None:
+        return (f"it changes how the product is deployed ({few(files)}), and whether the design the principal engineer approved says so couldn't be checked just now: "
+                "go ahead only if you know it does")
+    designs = [body for body, _ in designs if body]
+    left = [f for f in files if not any(tickets.foreseen(body, f) for body in designs)]
+    if not left and unsure and not in_clone(repo, head):  # what the design doesn't say may be in there
+        return not_here(f"relay can't tell yet whether PR #{n} changes more of how the product is deployed than the approved design says ({few(unsure)}), since its "
+                        "newest commit isn't in this clone")
+    if not left:
+        return None
+    if not in_clone(repo, head) and commits:
+        return not_here(f"{change}, and relay can't compare that with what the principal engineer approved, since its newest commit isn't in this clone")
+    since = changed(left, designs) if here else left
+    if since is None:
+        return (f"relay couldn't compare what it changes in how the product is deployed ({few(left)}) with what the principal engineer approved just now: go ahead "
+                "only if you know it's the same")
+    if not since:
+        return None
+    ask = f"`tickets.py ask-approval {id} --text \"<what changes there, and why>\"`"
+    raise Block(f"{change}, and the principal engineer " + (
+        f"sent that back on {id}. Change what they said, then ask them again: {ask}" if state == "sent back" else
+        f"hasn't answered yet. They've been asked on {id}, so leave the merge until they have" if state == "asked" else
+        f"has approved an earlier version of that: {few(since)} changed since. Ask them again: {ask}" if here else
+        f"said yes to another commit, {commits[-1][:7]}, which isn't in this clone. If it's this PR's, run `git fetch origin {commits[-1]}`, then merge. Otherwise ask them "
+        f"about this one: {ask}" if commits else
+        f"hasn't said yes to that yet. Ask them: {ask}") +
+        f". They answer in their own session with /relay:approve {id}; if this session's user is the principal engineer too, go through that here with them "
+        "(merge-steps.md, step 9).")
 
 
 def gh_release_write(cleaned, cwd=None):
@@ -6258,7 +6519,7 @@ def pr_branches(pr, d, target=None):
         return None
     command = [gh, "pr", "view", pr.lstrip("#"), "--json", "headRefName,baseRefName"] + (["-R", target] if target else [])
     try:
-        p = subprocess.run(command, cwd=d, capture_output=True, text=True, timeout=PR_LOOKUP_SECONDS,
+        p = subprocess.run(command, cwd=d, capture_output=True, text=True, timeout=time_left(PR_LOOKUP_SECONDS),
                            stdin=subprocess.DEVNULL, env=dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1"))
         data = json.loads(p.stdout) if p.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -6277,7 +6538,7 @@ def pr_page(pr, d, target=None):
     command = [gh, "pr", "view", *([pr.lstrip("#")] if pr else []), "--json", "number,body,files,reviews,comments,headRefOid"] + (
         ["-R", target] if target else [])
     try:
-        p = subprocess.run(command, cwd=d, capture_output=True, text=True, timeout=PR_LOOKUP_SECONDS,
+        p = subprocess.run(command, cwd=d, capture_output=True, text=True, timeout=time_left(PR_LOOKUP_SECONDS),
                            stdin=subprocess.DEVNULL, env=dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1"))
         return json.loads(p.stdout) if p.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -6298,7 +6559,7 @@ def open_release_pr(repo, target=None):
     command = [gh, "pr", "list", "--state", "open", "--base", repo.release, "--head", repo.base, "--json", "number",
                "--limit", "1"] + (["-R", target] if target else [])
     try:
-        p = subprocess.run(command, cwd=repo.dir, capture_output=True, text=True, timeout=PR_LOOKUP_SECONDS,
+        p = subprocess.run(command, cwd=repo.dir, capture_output=True, text=True, timeout=time_left(PR_LOOKUP_SECONDS),
                            stdin=subprocess.DEVNULL, env=dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1"))
         data = json.loads(p.stdout) if p.returncode == 0 else None
     except subprocess.TimeoutExpired:
@@ -6381,8 +6642,11 @@ def check_pr_merge(rest, repo, target=None):
     head = named or (lane["branch"] if lane else repo.branch() if pr is None else None)
     # A release (staging into main), or main taken back into staging: every change in it had a PR and a review of its own.
     if plans.applies(repo.project) and not (repo.base != repo.release and head in (repo.base, repo.release)):
-        unclear = check_page(pr_page(pr, repo.dir, target) if not (pr and "$" in pr) else None, lane, repo, pr)
-        problems += [unclear] if unclear else []
+        page = as_pushed(pr_page(pr, repo.dir, target) if not (pr and "$" in pr) else None, head, repo)
+        other = repo_slug(target) if target and "$" not in target else None
+        link = re.search(r"://[^/]+/([^/]+/[^/]+)/pull/\d", pr or "")
+        other = link.group(1).lower() if link else other
+        problems += filter(None, check_page(page, lane, repo, pr, elsewhere=bool(other and other != github_of(None, repo.dir))))
     if plans.applies(repo.project) and repo.base != repo.release:
         into = found or (head and head.startswith("hotfix/") and "$" not in head and pr_branches(head, repo.dir, target)) or \
             (head, repo.release if head == repo.base else repo.base)
@@ -6479,6 +6743,7 @@ def handle_gh(args, repo):
         check_pr_base(base, head, repo)
         check_notes(base, head, repo)
         check_record(pr_head(head), cleaned, repo)
+        note_deployment(pr_head(head), repo)
         note_pr_opened(base, cleaned, repo)
     if cleaned[:2] == ["pr", "edit"] and option_value(cleaned, "--base", "-B") is not None:  # retargeting a PR
         check_pr_base(option_value(cleaned, "--base", "-B"), None, repo)
@@ -6577,6 +6842,7 @@ def handle_gh(args, repo):
             check_pr_base(fields.get("base"), fields.get("head"), repo, api=True)
             check_notes(fields.get("base"), fields.get("head"), repo)
             check_record(pr_head(fields.get("head")), cleaned, repo)
+            note_deployment(pr_head(fields.get("head")), repo)
         elif method == "PATCH" and re.match(r"^/?repos/[^/]+/[^/]+/pulls/\d+$", endpoint) and "base" in fields:
             check_pr_base(fields["base"], None, repo, api=True)  # retargeting a PR
         config = GH_CONFIG_RE.match(endpoint)
@@ -9846,6 +10112,7 @@ UNSURE_HINT = ("relay posts what this command does to the project room, but its 
                "that step worked (a pipe, ||, ; or & after it), so the line says relay can't tell. To keep a | tail "
                "or | grep, start the command with set -o pipefail; otherwise run that step on its own.")
 room_hint = None  # UNSURE_HINT, once a session, for this command's hook output (queue_room; wiring, ask_user)
+deploy_hint = None  # and what the one who opens a pull request is to do next about what it changes in how the product is deployed (note_deployment)
 ROOM_HINTS = ("relay-room-", "relay-roster")  # the path of every one of the room's own files has one (room.own_file)
 ROOM_COMMANDS = ("room", "hold", "stage")  # lane.py's commands that post to the room as this session
 ENVIRONMENTS = {"production": "Production", "staging": "Staging"}
@@ -11115,16 +11382,15 @@ def main():
 def wiring(cwd=None):
     """After a silent allow: once per session, the note that this session's hooks are older than the relay installed,
     and in a relay project what the project's roster has for this session (relay_config.wiring_output, given cwd from
-    0.15.3), and the room hint (room_hint), printed as the hook's output."""
+    0.15.3), and the hints (deploy_hint, room_hint), printed as the hook's output."""
     try:
         output = getattr(relay_config, "wiring_output", None)
         try:
             out = output(sys.argv, session_id, cwd=cwd) if output else None
         except TypeError:  # a relay_config from before 0.15.3
             out = output(sys.argv, session_id)
-        if room_hint:
-            out = relay_config._merge_output(out, {"hookSpecificOutput": {"additionalContext": f"relay: {room_hint}"}},
-                                             "PreToolUse")
+        for hint in filter(None, (deploy_hint, room_hint)):
+            out = relay_config._merge_output(out, {"hookSpecificOutput": {"additionalContext": f"relay: {hint}"}}, "PreToolUse")
         if isinstance(out, dict):
             sys.stdout.write(json.dumps(out))
     except Exception:
@@ -11132,8 +11398,8 @@ def wiring(cwd=None):
 
 
 def check_command(beat):
-    global session_id, transcript, tool_use_id, agent_id, in_background, room_hint
-    command, cwd, in_background, room_hint = None, None, False, None
+    global session_id, transcript, tool_use_id, agent_id, in_background, room_hint, deploy_hint
+    command, cwd, in_background, room_hint, deploy_hint = None, None, False, None, None
     del written[:]
     del named_paths[:]
     del room_events[:]
@@ -11174,7 +11440,7 @@ def check_command(beat):
         return 2
     except Ask as a:  # the files it writes aren't recorded: the user may say no, and no hook runs after it
         queue_room(cwd)  # posted only if it runs and succeeds (room_events.py)
-        ask_user(f"relay guard: {a}", " ".join(t for t in (getattr(a, "context", None), room_hint) if t) or None)
+        ask_user(f"relay guard: {a}", " ".join(t for t in (getattr(a, "context", None), deploy_hint, room_hint) if t) or None)
         return 0
     except Unparsed as e:
         try:

@@ -72,3 +72,9 @@ What each relay version changed in a project's files, for `/relay:init`'s step 0
   - **The order of `waiting`:** what's nearly done first. A new TAD comes after the work that can be built, and one that was sent back after what's being built
   - **Stand-ups** leave a few lines every time, also when nothing was decided, in one record that runs along with the sprint (`standup`). Tell `/relay:meeting` how it went. Somebody with an older relay would close that record with the last thing to do in it, so update everybody's first
   - `sign-in chat` opens no page for somebody who's signed in already (`--again` does), and `-` after `--text`, `--why` and `--what` reads standard input, where it was kept as the text before
+- 0.37.0: how the product is deployed. Nothing has to change in a project's files
+  - **A pull request that changes how the product is deployed** (a host's settings, a `Dockerfile`, Terraform, a workflow that deploys) waits for the principal engineer's yes before its merge, unless a TAD they've approved names those files. `ask-approval` asks them, and `/relay:approve <ticket>` is where they answer (tickets.md, "How it's deployed"). Somebody with an older relay isn't held to it, so update everybody's
+  - **Offer `deploy_files`** to a project with files of its own that decide that, such as a compose file on its own server (config.md)
+  - **`templates/tad.md`** has a line "Deployment". A TAD approved before this has none, so its pull requests ask
+  - **The pull request template:** offer its line "Ticket:" with the number as well as the link. relay finds the ticket by it where the pull request was built on another machine
+  - A lane may be named by its key (`lane.py claim 14 --take-over`), and the guard reads a text given as `"$(cat <<'X' …)"` whatever quotes stand in it

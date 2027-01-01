@@ -10,6 +10,8 @@
 
 <The parts that change and the ones that stay: data, screens, services, settings by name. Name what's reused. What's paid by use: what it costs each time and in a month. As deep as this work needs.>
 
+**Deployment:** <What changes in how it's built, hosted or released: each file that does, by its path from the repo's root, such as `apps/api/fly.toml`, with what and why. Approving this approves that, so leave out what stays as it is. "Nothing" when that's so.>
+
 ## What could go wrong
 
 <Security and private data, existing data, failures, and how to undo the release.>
