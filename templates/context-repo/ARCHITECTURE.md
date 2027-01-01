@@ -24,7 +24,7 @@ Every service an app reaches over the network, attached by env vars through one 
 
 ## Where state lives
 
-Everything that must outlast one request or job, and where it's kept (twelve-factor VI). Processes keep nothing that has to last, so a restart, a deploy or a second copy loses nothing. One row per kind of state; a database's tables may share a row. In `mvp` mode, an app that runs as one process on one machine may keep pending work on its own disk, and in its memory a value one request hands to the next (a session's start details): it gets a row too, marked "until hosted", and moves to a backing service before that app is hosted.
+Everything that must outlast one request or job, and where it's kept (twelve-factor VI). Processes keep nothing that has to last, so a restart, a deploy or a second copy loses nothing. One row per kind of state; a database's tables may share a row. An app that isn't online yet and runs as one process on one machine may keep pending work on its own disk, and in its memory a value one request hands to the next (a session's start details): it gets a row too, marked "until hosted", and moves to a backing service before that app is hosted.
 
 | State | Lives in | Written by | Kept for |
 |---|---|---|---|

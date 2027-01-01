@@ -81,7 +81,7 @@ class TheMenus(unittest.TestCase):
         code = subprocess.run([sys.executable, "-I", SCRIPT, "menu"], cwd=tempfile.mkdtemp(), capture_output=True, encoding="utf-8")
         self.assertEqual(code.returncode, 0, code.stderr)  # it's asked before there is a project
         calls = shown(code.stdout)
-        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Online"]])
+        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Testing", "Online"]])
         self.assertEqual([o["label"] for o in calls[0]["questions"][1]["options"]], ["Slack", "Nowhere yet"])
         for call in calls:
             self.fits(call)
@@ -93,7 +93,9 @@ class TheMenus(unittest.TestCase):
     def test_what_an_answer_means_is_a_setting_relay_knows(self):
         _, means = menus.setup({"tickets": tickets.apps("tickets")})
         said = "\n".join(means)
-        self.assertEqual(sorted(re.findall(r'(?<!_)\bmode "(\w+)"', said)), sorted(relay_config.MODES))
+        self.assertIn("The engineering owner: nothing in them", said)  # as it is without a setting
+        self.assertEqual(relay_config.validate({"people": {"dev_champ": {"name": "A", "github": "a"}}}), [])
+        self.assertIn("One person you name: people.dev_champ", said)
         self.assertEqual(sorted(re.findall(r'repo\.release_model "(\w+)"', said)), sorted(relay_config.RELEASE_MODELS))
         for kind in re.findall(r'tracker\.kind "(\w+)"', said):
             self.assertIn(kind, relay_config.TRACKERS)
@@ -110,12 +112,13 @@ class TheMenus(unittest.TestCase):
             tickets.menu(said.append)
             return shown("\n".join(said)), "\n".join(said)
         write(os.path.join(folder, "tickets", "board.py"), 'NAME = "The Board"\nABOUT = "Cards on a board"\nNEEDS = {"board": "its name"}\n')
-        (call,), said = ask()
-        self.assertEqual([o["label"] for o in call["questions"][0]["options"]], ["The Board", "GitHub Issues", "Notion", "Another app"])
+        calls, said = ask()
+        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Merging", "Releases", "Testing"], ["Online"]])
+        self.assertEqual([o["label"] for o in calls[0]["questions"][0]["options"]], ["The Board", "GitHub Issues", "Notion", "Another app"])
         self.assertIn('- The Board: tracker.kind "board"; tracker.board, its name', said)
         write(os.path.join(folder, "chat", "talk.py"), 'NAME = "Talk"\nABOUT = "Where everybody is"\nNEEDS = {}\n')
         calls, said = ask()
-        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Online"]])
+        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Testing", "Online"]])
         self.assertEqual([o["label"] for o in calls[0]["questions"][1]["options"]], ["Talk", "Nowhere yet"])
         self.assertIn('- Talk: chat.kind "talk"', said)
         for n in (1, 2):  # Claude Code takes four options, and adds one for typing another
@@ -423,7 +426,7 @@ class TheFirstTime(Role):
     def test_what_is_said_of_merging_holds_for_every_role(self):
         for mine in ("none", "principal_engineer", "engineering_owner"):
             self.role(mine)
-            self.assertIn("in the engineering owner's session you may merge their own PR into", self.open(mine))
+            self.assertIn("In the engineering owner's session you may merge their own PR into", self.open(mine))
 
     def test_only_who_builds_hears_of_the_projects_upkeep(self):
         behind = "This project was set up with an older relay"

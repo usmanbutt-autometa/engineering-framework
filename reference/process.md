@@ -8,7 +8,7 @@ The company process every relay skill follows. Sources are the company's own gui
 |---|---|---|
 | Product (BRD Owner) | the PM | BRD, testing on staging, Bug tickets, the call on Product decisions |
 | Engineer (TAD Owner, Implementation Owner) | the user | spikes, TAD, Feature/Task/Spike tickets, implementation, bug fixes, weekly reports |
-| Dev Champ | one person per repo, named by `people.dev_champ` in the config (or a repo's own `dev_champ`) | reviews and merges into the base branch, the production release in `professional` mode (release PR `staging` → `main`, or the final tag under the `tags` release model; in `mvp` see modes.md), migrations, env vars, branch protection |
+| Whoever allows merges | the engineering owner, or one person the config names (`people.dev_champ`, or a repo's own `dev_champ`), whom the company's guides call the Dev Champ | the yes to each merge into the base branch, the release PR (`staging` → `main`), and what a person has to do by hand on a host: env vars, branch protection (rules.md) |
 
 The PM gives feedback mostly **in person**. It reaches Claude only through the user, so it gets written into Notion, on the item it's about. Notion comments are not a reliable feedback source.
 
@@ -49,8 +49,8 @@ Sprint:  planned → active → complete
 4. **Reconcile → Locked.** Back-and-forth until BRD and TAD agree. No tickets before Locked, except Spike tickets, which come before the TAD. An in-person approval still has to be recorded (RD status plus a §15 line).
 5. **Tickets** (engineer). From §12, but not one-for-one: one ticket is one agent session. Written from Ticket-Template-2.0 and linked to the RD.
 6. **Sprint.** Planning is on Monday. Backlog → To Do, tickets get linked to the sprint, and only one sprint is Active at a time.
-7. **Build.** Branch off the repo's base branch (`staging`, or `main` under the `tags` release model), PR to it, PR link in the ticket, someone other than the author merges (V0 exception: see modes.md), then deploy to staging. Under `tags` that's an rc tag, which `relay:release` cuts when the user asks. See release-models.md, "Release models". Each ticket is built in its own lane (lanes.md).
-8. **Test → bugs.** The PM tests and files Bug tickets (or tells the user in person). A Bug ticket follows the bug template, but its §11 Definition of Done is the mode's list from modes.md, as a ticket's §9 is. Fixes go through the same build loop. Passed → Ready for Release → Released, once the release has gone out. When every one of its tickets is Released (not counting Spike and cancelled tickets), the RD → Released.
+7. **Build.** Branch off the repo's base branch (`staging`, or `main` under the `tags` release model), PR to it, PR link in the ticket, whoever allows merges says yes to it (rules.md), then deploy to staging. Under `tags` that's an rc tag, which `relay:release` cuts when the user asks. See release-models.md, "Release models". Each ticket is built in its own lane (lanes.md).
+8. **Test → bugs.** The PM tests and files Bug tickets (or tells the user in person). A Bug ticket follows the bug template, but its §11 Definition of Done is the list from rules.md, as a ticket's §9 is. Fixes go through the same build loop. Passed → Ready for Release → Released, once the release has gone out. When every one of its tickets is Released (not counting Spike and cancelled tickets), the RD → Released.
 9. **Weekly Report** under the sprint, a dated snapshot compiled from live data.
 
 ## Things that go wrong, and the rule that prevents each

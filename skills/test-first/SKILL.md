@@ -22,7 +22,7 @@ Exceptions, each one said out loud to the user first:
 - documentation
 - behaviour automation can't reach, such as a live voice call, a phone in a pocket, or a third-party UI. Test everything around it automatically, and put the exact manual steps in the PR and the report.
 
-MVP mode doesn't relax this. It relaxes review and merging, not tests.
+A new or a small product doesn't relax this.
 
 ## The cycle
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SessionStart hook: in a relay project, tell Claude the project, its mode and the rules that always hold.
+"""SessionStart hook: in a relay project, tell Claude the project and the rules that always hold.
 
 The project is the one Claude Code was started in (CLAUDE_PROJECT_DIR), whatever folder the shell has moved to; the
 hook input's cwd only says whether the session sits inside a lane. After a compaction (source "compact") it leaves
@@ -21,7 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from guard import dev_champ, first_identifier, is_secret, production_identifiers  # noqa: E402
+from guard import first_identifier, is_secret, merged_by, merger, production_identifiers  # noqa: E402
 import acting  # noqa: E402
 import menus  # noqa: E402
 import plans  # noqa: E402
@@ -289,17 +289,11 @@ def branch_rules(project):
         base = "the repo's base branch (main for a new repo, which starts on tags; staging for one on branches)"
     else:
         base = project.base
-    professional = (project.cfg.get("mode") or "mvp") == "professional"
-    if professional:
-        state = "a request or job lives in a backing service, never only in a process's memory or on its disk"
-        releases = ("releases come from git, and deploys, rollbacks and a host's config are the Dev Champ's (the "
-                    "guard blocks them from here)")
-    else:
-        table = "ARCHITECTURE.md" if project.kind != "code" else "claude-context/architecture.md"
-        state = (f"a request or job lives in a backing service, not only in a process's memory or on its disk, "
-                 f"unless {table} lists it as 'until hosted' (one-machine app)")
-        releases = ("releases come from git, so deploy, roll back or change a host's config only when the user asks, "
-                    "from a clean commit that's on GitHub's base or release branch")
+    table = "ARCHITECTURE.md" if project.kind != "code" else "claude-context/architecture.md"
+    state = (f"a request or job lives in a backing service, not only in a process's memory or on its disk, "
+             f"unless {table} lists it as 'until hosted'")
+    releases = ("a server changes only through the pipeline: relay refuses a deploy, a rollback, a host's config and writing SQL from "
+                f"here, and what can't go that way is {merged_by(project)}'s to do. Release tags never move")
     own = repos[0][1] if project.kind == "context" and repos else project  # whose conventions the lines give
     tracker = project.tracker_name
     developer = project.role == "developer"
@@ -336,7 +330,7 @@ def branch_rules(project):
         "in a lane the lane's own",
         f"state that must outlast {state}",
         "timed work runs from one scheduler (pg_cron, the platform's cron), never a timer in server code",
-        f"{releases}, and never move a release tag",
+        releases,
         "code two apps need lives in a shared folder as a declared dependency, never copied or imported across app folders",
         "update claude-context/ in the same PR when architecture, env vars, deployment or integrations change" if developer
         else "a PR that changes code says what's new in the notes, claude-context/: a line in its changelog.md at least, and "
@@ -351,11 +345,9 @@ def branch_rules(project):
           ": wait until it's green (gh pr checks <n> --watch). And" if checked else "PRs get no CI run:")
     if tagged:
         where = "" if project.kind != "context" else " (" + ", ".join(tagged) + ")"
-        deploys = ("Deploys come from CI, never from this machine." if professional else
-                   "Deploys come from CI; one from this machine is the exception, and the guard asks first.")
         lines.append(
             f"Release model 'tags'{where}: main is the only long-lived branch. Staging runs an annotated "
-            f"vX.Y.Z-rc.N tag and Production runs vX.Y.Z on the same commit of main; tags never move. {deploys} "
+            f"vX.Y.Z-rc.N tag and Production runs vX.Y.Z on the same commit of main; tags never move. "
             f"{ci} before a merge, merge the latest main into "
             "the branch, run the checks of every app the diff touches (every app, if it touches shared code), "
             "and record the commit, commands and results in the PR; if main moves before the merge, do it again. "
@@ -759,7 +751,7 @@ def messages(project):
     return (
         "Messages between sessions: send one only with a question whose answer you need before you can go on (a lane "
         "another session holds), its answer, or the user's or the PM's word on another session's work. A heads-up "
-        "goes in the room: relay posts the merges, deploys, resets and env changes it sees, and lane.py room say "
+        "goes in the room: relay posts the merges, workflow runs and resets it sees, and lane.py room say "
         "posts the rest. Message only this project's sessions, as `lane.py list` shows them; "
         "ListAgents lists every Claude session on this machine. Replying to a message's `from` address is fine. First "
         f"line `relay ({name}, <lane>): …`, 800 characters at most, no thanks or acknowledgements, no reply unless "
@@ -1034,12 +1026,7 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
     base = project.base if project.kind != "context" else "the base branch"
     pm_entry = people.get("pm") if isinstance(people.get("pm"), dict) else {}
     pm = pm_entry.get("name") if isinstance(pm_entry.get("name"), str) and pm_entry.get("name") else "the PM"
-    champs = {label: dev_champ(p) for label, p in code_repos(project)}
-    if len(set(champs.values())) > 1:
-        champ = "each repo's Dev Champ (" + ", ".join(f"{label}: {c}" for label, c in champs.items()) + ")"
-    else:
-        champ = next(iter(champs.values()), None) or dev_champ(project)
-    mode = cfg.get("mode") if isinstance(cfg.get("mode"), str) and cfg.get("mode") else "mvp"
+    named = {label: merger(p) for label, p in code_repos(project)} or {"": merger(project)}
     name = cfg.get("project") if isinstance(cfg.get("project"), str) else "current"
     if acting.product_only(project):  # none of the rules for code, and nothing about lanes or the project's own upkeep
         return fit("\n".join([f"relay: this is the {name} project.", *([after_compaction()] if compact else outdated(project)),
@@ -1052,7 +1039,7 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         keeper = context.get("kept_by") if isinstance(context.get("kept_by"), str) and context["kept_by"].strip() \
             else "the team"
         where = (
-            f"relay: this is the {name} team's own context repo (mode: {mode}), kept by {keeper}, not by relay: its "
+            f"relay: this is the {name} team's own context repo, kept by {keeper}, not by relay: its "
             "CLAUDE.md, README.md and every file git tracks here are theirs, and this checkout stays as they have it "
             "(relay refuses edits, commits and pushes here). A change for the team goes in a draft: a worktree in "
             f"{relay_config.OWN_DIR}/drafts/ on a branch of its own (git worktree add "
@@ -1068,19 +1055,19 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         listed = cfg.get("repos") if isinstance(cfg.get("repos"), list) else []
         repos = ", ".join(str(e.get("path", "?")) for e in listed if isinstance(e, dict)) or "none yet"
         where = (
-            f"relay: this is the context repo for the {name} project (mode: {mode}). Its AGENTS.md and "
+            f"relay: this is the context repo for the {name} project. Its AGENTS.md and "
             f"NOW.md are the map and the current state; the code repos are nested under repos/ ({repos})."
         )
     elif project.kind == "member":
         where = (
-            f"relay: this repo belongs to the {name} project (mode: {mode}). Its config is "
+            f"relay: this repo belongs to the {name} project. Its config is "
             f"{project.config_root}/.claude/relay.json, in its context repo {project.config_root}: load the config "
             "from there, and read the context repo's AGENTS.md and NOW.md, which this session hasn't loaded. "
             "Start Claude Code from the context repo in future."
         )
     elif project.kind == "folder":
         where = (
-            f"relay: this folder is the {name} project (mode: {mode}), but it isn't a git repo, so relay's git "
+            f"relay: this folder is the {name} project, but it isn't a git repo, so relay's git "
             "rules, lanes and edit checks don't apply here yet. Config and Notion links are in .claude/relay.json. "
             "To set it up, offer /relay:context create (which runs git init here) for a context repo, or git init "
             "and /relay:init for a single code repo."
@@ -1089,7 +1076,7 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         outer = enclosing_context(project.repo_root)
         shared = project.connected
         where = (
-            f"relay: this repo is the {name} project (mode: {mode}). " + (
+            f"relay: this repo is the {name} project. " + (
                 "Its settings (.claude/relay.json) and its notes (claude-context/, from INDEX.md) are the team's, in the repo: a "
                 "change to either goes in a PR. " if shared else "Config and Notion links are in .claude/relay.json. ") + (
                 f"But the context repo at {outer} lists this repo, so this config is a leftover the hooks "
@@ -1098,17 +1085,17 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
                 "It has no notes yet: offer /relay:context create." if shared else "")
         ).strip()
 
-    if mode == "professional":
-        mode_line = (
-            f"Professional mode: never merge PRs yourself; {champ} merges. The base branch's CI must be green "
-            "after the merge, and 'verified' means working on the Staging deployment."
-        )
+    theirs = sorted({who for who in named.values() if who})
+    if None not in named.values():
+        merges = "Never merge PRs yourself: " + (f"{theirs[0]} does, on GitHub" if len(theirs) == 1 else
+                                                 "each repo names who does, on GitHub (" + ", ".join(f"{label}: {who}" for label, who in named.items()) + ")")
     else:
-        mode_line = "MVP mode: " + (
-            f"in the engineering owner's session you may merge their own PR into {base}, but only after they say so, and once its "
-            "independent review is on it. A person's review" if plans.applies(project) else
-            f"you may merge your own PR into {base}, but only after the user says so. Review") + (
-            " can come after the merge, and 'verified' means working locally end to end.")
+        merges = (f"In the engineering owner's session you may merge their own PR into {base}, once its independent review is on it, "
+                  "they've looked at it and they say so" if plans.applies(project) else
+                  f"You may merge your own PR into {base}, once the user has looked at it and says so") + (
+                      f", except where one person is named for it ({', '.join(f'{label}: {who}' for label, who in named.items() if who)}), who "
+                      "merges on GitHub" if theirs else "")
+    merges += ". The base branch's CI must be green after it. 'Verified' means it works on Staging (with none, on a preview; nothing online yet, locally)."
 
     # The rules come first: Claude Code keeps only the first 10,000 characters. A plain folder gets none of git's.
     git = project.kind != "folder"
@@ -1122,7 +1109,7 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
         *([t for t in [exchanges_note(project, session)] if t] if session and git else []),
         *([t for t in [room_section(project, session, cwd, source)] if t] if session and git and room else []),
         *(branch_rules(project) if git else []),
-        *([mode_line] if git else []),
+        *([merges] if git else []),
         UNTRUSTED_TEXT,
         *production_warnings(project),
         *([t for t in [local_stack_clash(project)] if t] if git and not compact else []),

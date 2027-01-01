@@ -703,8 +703,8 @@ class Advice(LaneCase):
 
 
 class HotfixLanes(Case):
-    HOTFIX = ("A hotfix lane off the release is the exception for an urgent Production fix: go ahead only with the Dev "
-              "Champ's say-so (the user's, when solo).")
+    HOTFIX = ("A hotfix lane off the release is the exception for an urgent Production fix: go ahead only with the say-so of "
+              "whoever allows merges here.")
 
     def test_a_hotfix_lane_off_the_release_asks(self):
         sh(self.repo, "git", "tag", "-a", "v1.0.0", "-m", "v1.0.0", "main")
@@ -740,10 +740,12 @@ class HotfixLanes(Case):
         sh(repo, "git", "switch", "-q", "-c", "feature/x", "main")
         sh(repo, "git", "commit", "-q", "--allow-empty", "-m", "feat: x")
         sh(repo, "git", "switch", "-q", "main")
-        self.asked('git tag -a v1.0.1 -m "v1.0.1" hotfix/login',
-                   "would be a patch tag on a hotfix commit that isn't on main yet: the exception for an urgent fix; "
-                   "merge it forward into main afterwards.", cwd=repo)
+        said = ("would be a patch tag on a hotfix commit that isn't on main yet: the exception for an urgent fix; "
+                "merge it forward into main afterwards. Go ahead only with {}'s say-so.")
+        self.asked('git tag -a v1.0.1 -m "v1.0.1" hotfix/login', said.format("the user"), cwd=repo)
         self.denied('git tag -a v1.0.1 -m "v1.0.1" feature/x', "isn't on main", cwd=repo)
+        add_config(repo, "champ", {"repo": {"release_model": "tags", "release_branch": "main"}})
+        self.asked('git tag -a v1.0.1-rc.1 -m "v1.0.1-rc.1" hotfix/login', said.format("champ"), cwd=repo)
 
 
 def with_origin_main(d):
@@ -1029,12 +1031,12 @@ class OneOffOnce(Case):
         self.asked("uvx ruff check", "twelve-factor II", session=session)
         self.asked("uvx ruff check", "twelve-factor II", session=session)  # fetches its own copy every time
 
-    def test_other_parts_of_the_question_still_ask_every_time(self):
+    def test_other_questions_about_the_tool_still_come_every_time(self):
         session = f"npx-{uuid.uuid4()}"
         self.asked("npx vercel inspect x", "twelve-factor II", session=session)
-        why = self.asked("npx vercel deploy --prod", "This is a Vercel production deploy", session=session)
-        self.assertNotIn("twelve-factor II", why)
-        self.asked("npx vercel env add FOO preview", session=session)
+        for _ in range(2):
+            why = self.asked("npx vercel env pull -e production .env.prod", "writes Production's env values", session=session)
+            self.assertNotIn("in this session", why)
 
     def test_a_refused_command_does_not_use_it_up(self):
         session = f"npx-{uuid.uuid4()}"

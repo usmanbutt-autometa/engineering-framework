@@ -366,7 +366,8 @@ def find_project(cwd, top=None, common=None):
     return None
 
 
-MODES = ("mvp", "professional")
+MODES = ("mvp", "professional")  # settings from before 0.35.0 may still say one (guard_rules.merger)
+NOT_NAMES = {"tbd", "unknown", "none", "n/a", "?", "user", "the user", "pm", "the pm"}  # what stands for a person nobody has named yet
 VOICES = ("terse", "normal")
 RELEASE_MODELS = ("branches", "tags")
 MERGE_METHODS = ("merge", "squash", "rebase")

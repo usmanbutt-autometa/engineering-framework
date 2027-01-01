@@ -7,12 +7,12 @@ The rules are split by topic, so each skill reads only what it needs:
 - lanes.md: lanes (one worktree per ticket), the project room and messages between sessions
 - twelve-factor.md: the index of `twelve-factor/`, one file per factor, I to IV, VI to IX, XI and XII (codebase, dependencies, config, backing services, processes, port binding, concurrency, disposability, logs, admin processes)
 - release-models.md: release models, release tags, build, release and run (factor V), rollbacks and hotfixes
-- modes.md: the mode table, the Definition of Done, going professional
+- rules.md: the rules every project goes by, the Definition of Done, going online
 - merge-steps.md: `/relay:implement`'s steps 9 to 11 (the PR, the merge, the report)
 
 Below, `<base>` is the branch a repo's work branches off and merges into (release-models.md).
 
-Sections: "A project's own conventions" · "Always, in every mode" · "Branch names" · "Migrations" · "The local gate".
+Sections: "A project's own conventions" · "Always" · "Branch names" · "Migrations" · "The local gate".
 
 ## A project's own conventions
 
@@ -24,7 +24,7 @@ A client's repo has its own way of writing branches, commits and PRs, and work t
 
 Rules this file marks 🔒 then hold with the project's values; everything else below still applies unless the conventions file says otherwise.
 
-## Always, in every mode
+## Always
 
 - Branch off `<base>`, in the ticket's own lane (lanes.md). 🔒 Never commit or push directly to `main`, or to `staging` under `branches`, and under `branches` 🔒 never branch off `main` (a `hotfix/` branch, the exception, asks: release-models.md, "Rolling back and hotfixes"). The guard doesn't check other starting points.
 - 🔒 Commits: Conventional Commits, `type(scope): subject`, with a lowercase scope. Types: feat, fix, chore, refactor, docs, style, test, perf, ci, hotfix, revert, build. Imperative, ≤ 72 chars, no trailing period. The body explains *why*. One logical change per commit. Use scopes that name the real area (`bot`, `app`, `db`, `gemini`, `auth`).
@@ -60,5 +60,5 @@ How a repo's database migrations are written and kept in order. Applying them to
 Under `tags`, a repo's CI may not run on PRs: some run it only on push to `main`, to save Actions minutes. The local run is then the only check before a merge, so it has to be trustworthy:
 1. **Test what will be merged.** On the branch, `git fetch origin` and merge `origin/<base>` in. If that brought in a dependency change, install from the lockfiles (`uv sync --locked`, `npm ci`). Then run the `checks` of every app the diff touches. If the diff touches a `shared` folder, run every app's checks. Lint, type-check, tests and the dependency check must pass, and so must the build and the secret scan where the config has them.
 2. **Record it in the PR description:** the commit tested (`git rev-parse --short HEAD`), each command, and its result.
-3. **Right before the merge,** `git fetch origin`. If `main` has moved since the tested commit (`git merge-base --is-ancestor origin/main HEAD` fails), repeat step 1 and update the record. In `professional` mode the PR asks the Dev Champ to do the same.
+3. **Right before the merge,** `git fetch origin`. If `main` has moved since the tested commit (`git merge-base --is-ancestor origin/main HEAD` fails), repeat step 1 and update the record. Where the settings name who merges, the PR asks them to have it done.
 4. **After the merge,** check the CI run of the merge commit: `gh run list --commit <merge sha>` (the merge commit is `gh pr view <n> --json mergeCommit`), and `gh run watch <id>` while it runs. If it fails, say so at once and fix forward with a new PR. The ticket doesn't move on while `main` is red. A repo with no CI yet skips this step.

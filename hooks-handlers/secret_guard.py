@@ -319,12 +319,11 @@ def _named_re(names):
                       r"|(?<![\w@])" + who + r"(?: \([^()\n]{1,30}\))? " + _SAYS, re.I)
 
 
-NOT_NAMES = {"tbd", "unknown", "none", "n/a", "?", "user", "the user", "pm", "the pm"}
 _NAMED = {}  # each set of names' _named_re, for the run
 
 
 def people_names(project):
-    """The names a project's config gives its people (people.<role>.name: the PM, the developer, the Dev Champ), and
+    """The names a project's config gives its people (people.<role>.name: the PM, the developer, who allows merges), and
     each one's first name: those whose word a message can pass on. A placeholder ("TBD") isn't one."""
     people = project.cfg.get("people") if project is not None and isinstance(project.cfg.get("people"), dict) else {}
     out = []
@@ -332,7 +331,7 @@ def people_names(project):
         name = " ".join(person["name"].split()) if isinstance(person, dict) and isinstance(person.get("name"), str) \
             else ""
         for n in (name, name.split(" ")[0] if " " in name else ""):
-            if len(n) >= 2 and n.casefold() not in NOT_NAMES and n not in out:
+            if len(n) >= 2 and n.casefold() not in relay_config.NOT_NAMES and n not in out:
                 out.append(n)
     return out
 
@@ -852,7 +851,7 @@ def main():
                 sys.stderr.buffer.write((
                     f"relay: {hit} holds Production's credentials, and this project keeps it off limits "
                     "(production.env_files in relay.json): Claude never reads it. To see which vars exist, read "
-                    ".env.example; anything that needs Production is the Dev Champ's.\n"
+                    ".env.example; anything that needs Production goes through the pipeline.\n"
                 ).encode("utf-8", "replace"))
                 return 2
             if hit:

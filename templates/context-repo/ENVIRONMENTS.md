@@ -4,7 +4,7 @@ Never put secret values here; say where they are set.
 
 "Runs" is what each environment deploys. Under the `branches` release model it's a branch (`staging`, `main`). Under `tags` it's "every merge to main" for Dev, "tag `v*-rc.*`" for Staging and a final "tag `v*`" (excluding `v*-rc.*`) for Production. Every shared environment runs a commit of its repo, and local runs your working copy; a commit behaves the same in each, because only config differs between them.
 
-"Deploys" is how a release gets there: the platform's git integration, CI on a branch or tag, or by hand from a clean checkout of a named branch (under `tags`, of a release tag) (twelve-factor V). "Started by" is what starts the app and restarts it after a crash or a reboot: the platform, a process manager, or by hand. Values the build bakes in (`NEXT_PUBLIC_*`, `VITE_*`) are set where the build runs, and changing one needs a new deploy. Under `tags`, a container app (the bot) is built once per release: Production runs the image Staging ran, by its digest. Under `branches`, Production builds `main` after the release PR.
+"Deploys" is how a release gets there, its migrations with it: the platform's git integration, or CI on a branch or tag, never by hand (twelve-factor V). An environment nobody has a pipeline for yet says "none yet". "Started by" is what starts the app and restarts it after a crash or a reboot: the platform or a process manager. Values the build bakes in (`NEXT_PUBLIC_*`, `VITE_*`) are set where the build runs, and changing one needs a new deploy. Under `tags`, a container app (the bot) is built once per release: Production runs the image Staging ran, by its digest. Under `branches`, Production builds `main` after the release PR.
 
 | Component | Environment | Runs | Host | URL | Database | Env vars set in | Deploys | Started by |
 |---|---|---|---|---|---|---|---|---|
@@ -28,7 +28,7 @@ Which copy of each backing service every environment uses, by name: a project re
 
 ## Config changes
 
-Every change to an environment's config on its host, by name only, never the value (twelve-factor V). After a Supabase secret change, redeploy the functions that read it.
+Every change to an environment's config on its host, by name only, never the value (twelve-factor V). After a Supabase secret change, the functions that read it are deployed again, by their workflow.
 
 | Date | Environment | Var | Change |
 |---|---|---|---|
@@ -45,7 +45,7 @@ Where each environment's logs are, how long they're kept, who can read them, and
 
 ## One-off tasks
 
-Every one-off task run on a shared environment: a backfill, a data fix, a re-send (twelve-factor XII). Each is a script committed in the app, run from a release lane at the commit the environment runs, dry run first. SQL that can write, typed by hand, is the exception the user agrees to each time, and gets a row too, with "SQL by hand, with <user>'s OK" as its Script.
+Every one-off task run on a shared environment: a backfill, a data fix, a re-send (twelve-factor XII). Each is a script committed in the app, run from a release lane at the commit the environment runs, dry run first. SQL that a person typed by hand, since it couldn't wait, gets a row too, with "SQL by hand" as its Script.
 
 | Date | Environment | Script | Commit | Result | Run by |
 |---|---|---|---|---|---|

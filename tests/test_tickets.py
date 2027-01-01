@@ -1067,7 +1067,7 @@ class Settings(unittest.TestCase):
         self.assertIn("/relay:rd", said)
         self.assertIn("/relay:test", said)
         self.assertIn("/relay:report", said)
-        for word in ("commit subjects", "worktree", "/relay:init", "MVP mode"):
+        for word in ("commit subjects", "worktree", "/relay:init", "you may merge"):
             self.assertNotIn(word, said)
         self.assertLess(len(said), 3000)
         self.assertIn("in the middle of a relay skill", session_start.context(project, source="compact"))
@@ -1211,7 +1211,7 @@ class SharedSettings(GuardCase):
     def setUp(self):
         self.repo = make_repo(relay=False)
         test_guard.sh(self.repo, "git", "checkout", "-q", "main")
-        self.settings(mode="professional")
+        self.settings(people={"dev_champ": {"github": "champ"}})
         test_guard.sh(self.repo, "git", "add", ".claude/relay.json")
         test_guard.sh(self.repo, "git", "commit", "-q", "-m", "chore: set up relay")
         self.lane = os.path.join(tempfile.mkdtemp(), "lane")
@@ -1227,13 +1227,13 @@ class SharedSettings(GuardCase):
         test_guard.sh(at or self.lane, "git", "commit", "-q", "-m", "feat: x")
 
     def test_every_lane_is_the_same_project_with_the_base_branchs_settings(self):
-        self.settings(self.lane, mode="mvp")  # a ticket's branch can't loosen the rules it's judged by
+        self.settings(self.lane)  # a ticket's branch can't loosen the rules it's judged by: it names nobody for merges
         project = relay_config.find_project(self.lane)
-        self.assertEqual(project.cfg["mode"], "professional")
+        self.assertEqual(test_guard.guard.merger(project), "champ")
         self.assertEqual([os.path.realpath(d) for d in (project.config_root, project.repo_root)],
                          [os.path.realpath(d) for d in (self.repo, self.lane)])
         os.remove(os.path.join(self.repo, ".claude", "relay.json"))  # not merged yet: the setting-up lane's own
-        self.assertEqual(relay_config.find_project(self.lane).cfg["mode"], "mvp")
+        self.assertIsNone(test_guard.guard.merger(relay_config.find_project(self.lane)))
 
     def test_a_pr_that_changes_code_changes_the_notes(self):
         create = "gh pr create --base main --title 'feat: x' --body y"
@@ -1275,11 +1275,11 @@ class SharedSettings(GuardCase):
 
     def test_a_lane_is_judged_by_the_main_checkouts_settings_when_theyre_wrong_too(self):
         self.assertIsNone(relay_config.config_problem(self.lane))
-        self.settings(mode="Professional")
-        self.assertIn("mode: must be", relay_config.config_problem(self.lane)[1])
-        self.settings(mode="mvp")
-        self.settings(self.lane, mode="strict")  # and a branch that would break them for everyone is told
-        self.assertIn("mode: must be", relay_config.config_problem(self.lane)[1])
+        self.settings(voice="Normal")
+        self.assertIn("voice: must be", relay_config.config_problem(self.lane)[1])
+        self.settings(voice="normal")
+        self.settings(self.lane, voice="loud")  # and a branch that would break them for everyone is told
+        self.assertIn("voice: must be", relay_config.config_problem(self.lane)[1])
         self.assertIsNone(relay_config.config_problem(self.repo))
 
     def test_claude_doesnt_set_a_role_in_the_settings(self):
@@ -1347,6 +1347,49 @@ class ReleaseTag(GuardCase):
             eo.answer(out.id, True, seen=seen)
         self.assertEqual(self.tag(), (0, "", None, ""))
         self.assertIn("there's no release v0.2.0", self.tag("v0.2.0")[1])
+        add_config(self.repo, "champ", dict(TRACKER, repo={"base_branch": "main", "release_branch": "main", "release_model": "tags"}))
+        self.assertEqual(self.tag(), (0, "", None, ""))  # both owners' yes is what counts, also where one person allows the merges
+        self.assertIn("there's no release v0.2.0", self.tag("v0.2.0")[1])
+
+        def said(command):
+            return test_guard.outcome(command, self.repo, self.env)[:3]
+        push, publish = "git push origin v0.1.0", "gh release create v0.1.0 --verify-tag --generate-notes"
+        test_guard.sh(self.repo, "git", "tag", "-a", "v0.1.0", "-m", "v0.1.0", self.sha)
+        self.assertEqual([said(push), said(publish)], [(0, "", None)] * 2)
+        with unittest.mock.patch.dict(os.environ, self.env):
+            po.move(bug.id, "todo", "Still broken.")  # sent back after the tag was made: the push is what releases
+        for command in (push, "git push origin refs/tags/v0.1.0", "git push origin v0.1.0:refs/tags/v0.1.0", publish, "git push origin tags/v0.1.0",
+                        "git push origin tags/v0.1.0:tags/v0.1.0", 'TAG=v0.1.0; git push origin "$TAG"', 'TAG=v0.1.0; gh release create "$TAG" --notes x'):
+            code, err, _ = said(command)
+            self.assertEqual(code, 2, command)
+            self.assertIn("\u201cBroken\u201d is at todo", err)
+        self.assertEqual(said("git push --dry-run origin v0.1.0"), (0, "", None))
+        with unittest.mock.patch.dict(os.environ, self.env):
+            eo.start(bug.id, "x")
+            eo.move(bug.id, "in_review")
+            eo.move(bug.id, "staging")
+            po.move(bug.id, "ready_for_release", "Tried it.")
+            eo.move(out.id, "released", "It answers.")
+        self.assertEqual([said(push), said(publish)], [(0, "", None)] * 2)  # it's out: its notes come after it
+
+    def test_an_answer_that_comes_too_late_is_asked_about(self):
+        """The hook has 30 seconds: what's cut off there just runs."""
+        import time
+        repo = test_guard.guard.Repo(test_guard.guard.Session(self.repo, []), self.repo, relay_config.find_project(self.repo))
+        began = time.monotonic()
+        with unittest.mock.patch.object(tickets, "tool_of", lambda project: time.sleep(5)), \
+                unittest.mock.patch.object(relay_config, "deadline", began + 0.3):
+            for name in ("v0.1.0", "v0.2.0"):
+                test_guard.guard.check_release_approved(name, self.sha, repo)
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual(repo.session.ask.count("couldn't be checked just now"), 2)
+
+    def test_where_claude_only_reads_the_tickets_nobody_could_approve_one(self):
+        for writes in ({"tracker": dict(TRACKER["tracker"], writes="none")}, {"role": "developer"}):
+            add_config(self.repo, extra=dict(TRACKER, repo={"base_branch": "main", "release_branch": "main", "release_model": "tags"}, **writes))
+            self.assertEqual(self.tag(), (0, "", None, ""), writes)
+        add_config(self.repo, "champ", dict(TRACKER, role="developer", repo={"base_branch": "main", "release_branch": "main", "release_model": "tags"}))
+        self.assertIn("champ's call", self.tag()[1])
 
     def test_an_rc_is_free_and_silence_is_asked_about(self):
         self.assertEqual(self.tag("v0.1.0-rc.2")[0], 0)
@@ -1366,7 +1409,7 @@ NOT_YET = {"weekly-report"}
 # What the skills that are moved over send Claude to read, which names no tool either.
 MOVED = ("hooks-handlers/acting.py", "hooks-handlers/menus.py", "hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py",
          "hooks-handlers/lessons.py", "hooks-handlers/telling.py", "agents/briefer.md", "agents/reviewer.md", *(
-    f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "modes", "conventions", "lanes", "twelve-factor",
+    f"reference/{name}.md" for name in ("tickets", "merge-steps", "implement-steps", "rules", "conventions", "lanes", "twelve-factor",
                                         "release-models", "release-steps", "meetings", "notes", "init-steps", "context-check", "context-repo")), *sorted(
     os.path.relpath(os.path.join(d, f), ROOT) for d, _, files in os.walk(os.path.join(ROOT, "templates")) for f in files))
 

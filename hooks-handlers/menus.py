@@ -26,18 +26,22 @@ APPS = {"tickets": ("tracker", "Tickets", "Where should your team's tickets live
 # The rest of what a project is set up with: (heading, question, ((label, what it is, what it means for relay.json), …)).
 TEAM = (
     ("Merging", "Who lets finished code in?", (
-        ("Whoever built it", "After a separate Claude has reviewed it. Good while the product is still being built", 'mode "mvp"'),
-        ("One person you name", "They read and merge every change. Good once people rely on the product",
-         'mode "professional", and people.dev_champ: ask who that is, and their account'))),
+        ("The engineering owner", "After a separate Claude has reviewed it, and they've looked at it themselves", "nothing in them"),
+        ("One person you name", "They read every change, and merge it on GitHub",
+         "people.dev_champ: ask who that is, and their account"))),
     ("Releases", "How do new versions go out?", (
         ("Straight from main", "Finished work goes into main, and a release gives it a version number. The simplest",
          'repo.release_model "tags"'),
         ("Through a staging branch", "Finished work goes into staging, and from there into main",
          'repo.release_model "branches"'))),
+    ("Testing", "Where is a new version tried before people get it?", (
+        ("At its own address", "People call it staging: the same product, with its own data", "Staging's row in the notes' environments"),
+        ("On a preview", "Good for a simple website: each change gets an address of its own for a while",
+         "no Staging, with the reason, in the notes' environments"))),
     ("Online", "Can people reach the product yet?", (
-        ("Not yet", "It only runs on your own computers", "no environments in the notes"),
+        ("Not yet", "It only runs on your own computers, so that's where it's tried until then", "no addresses in the notes yet"),
         ("Only for testing", "There's an address where the team tries it", "ask for its address, for the notes"),
-        ("Yes, people use it", "It's live, and relay will ask you before anything touches it",
+        ("Yes, people use it", "It's live, so it changes only through a release both owners approve",
          "ask for its address, for the notes, and what identifies it, for production.identifiers"))),
 )
 

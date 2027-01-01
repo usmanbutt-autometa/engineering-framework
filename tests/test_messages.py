@@ -1000,7 +1000,7 @@ class Words(unittest.TestCase):
     def project(self):
         repo = make_repo()
         write(os.path.join(repo, ".claude", "relay.json"), json.dumps({
-            "project": "Test", "mode": "mvp", "people": {"pm": {"name": "Priya Iqbal"}, "me": {"name": "Rafi"},
+            "project": "Test", "people": {"pm": {"name": "Priya Iqbal"}, "me": {"name": "Rafi"},
                                                          "dev_champ": {"name": "TBD"}}}))
         return relay_config.find_project(repo)
 

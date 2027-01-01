@@ -59,7 +59,7 @@ def edge(a, b, how="h", label="", style=""):
 node("setup", "setup", "notion", [
     "/relay:context create  ·  /relay:init",
     "Links the Notion databases and the status map  ·  creates the context repo  ·  switches relay on per code repo",
-    "records each repo's release model, apps and checks (with deps), the mode, and Production's identifiers"],
+    "records each repo's release model, apps and checks (with deps), who allows merges, and Production's identifiers"],
     span=5, kind="wide", mono_first=True)
 
 node("pm-req", "req", "pm", ["Creates the RD,", "writes the BRD"])
@@ -82,40 +82,40 @@ node("pm-recon", "recon", "pm", ["Asks, answers,", "agrees", "(in person)"])
 node("n-recon", "recon", "notion", ["§15 lines, §14", "items resolved,", "RD → Locked"])
 edge("pm-recon", "n-recon", "h", "", "relay")
 
-node("n-tickets", "tickets", "notion", ["Tickets from TAD", "§12, linked to RD", "→ Backlog / To Do"], badges=("M",))
+node("n-tickets", "tickets", "notion", ["Tickets from TAD", "§12, linked to RD", "→ Backlog / To Do"])
 edge("n-recon", "n-tickets", "v", "only once Locked", "gate")
 
 node("n-sprint", "sprint", "notion", ["Sprint row: tickets", "Backlog → To Do,", "sprint Active"])
 node("c-sprint", "sprint", "context", ["NOW.md", "rewritten"])
 edge("n-sprint", "c-sprint", "h", "edits")
 
-node("n-build", "build", "notion", ["In Progress →", "In Review →", "Staging"], badges=("M",))
+node("n-build", "build", "notion", ["In Progress →", "In Review →", "Staging"])
 node("c-build", "build", "context", ["claude-context/,", "ADRs, NOW.md"])
 node("k-build", "build", "code", ["Test-first code,", "checks incl. deps,", "reviewer, verify"])
-node("g-build", "build", "git", ["Branch → PR", "(local gate under", "tags) → merge"], badges=("M", "R"))
+node("g-build", "build", "git", ["Branch → PR", "(local gate under", "tags) → merge"], badges=("R",))
 edge("n-build", "k-build", "top", "ticket")
 edge("k-build", "c-build", "h", "docs")
 edge("k-build", "g-build", "h", "PR")
 edge("g-build", "n-build", "bottom", "status + PR link")
 
-node("pm-tests", "tests", "pm", ["Tests it locally", "or on Staging"], badges=("M",))
+node("pm-tests", "tests", "pm", ["Tests it on Staging", "(locally until", "it's online)"])
 node("n-tests", "tests", "notion", ["Passed → Ready for", "Release + version;", "bug → Backlog"])
 edge("pm-tests", "n-tests", "h", "", "relay")
 
 node("n-bug", "bug", "notion", ["Bug ticket: root", "cause appended", "after a preview"])
 node("k-bug", "bug", "code", ["Reproduce, failing", "test, then fix"])
-node("g-bug", "bug", "git", ["fix/ branch → PR", "→ merge"], badges=("M",))
+node("g-bug", "bug", "git", ["fix/ branch → PR", "→ merge"])
 edge("n-tests", "n-bug", "v", "")
 edge("n-bug", "k-bug", "top", "bug")
 edge("k-bug", "g-bug", "h", "PR")
 
-node("pm-rel", "release", "pm", ["Says it went out", "(professional)"])
+node("pm-rel", "release", "pm", ["Approves it, as the", "engineer does"])
 node("n-rel", "release", "notion", ["Released, with", "“Released in vX”;", "RD when all are"])
 node("g-rel", "release", "git", ["branches: release", "PR, vX.Y.Z on", "main · tags: on rc"], badges=("R",))
-node("r-rel", "release", "release", ["Staging, then Prod", "vX.Y.Z; /health,", "rollback check"], badges=("M", "R"))
+node("r-rel", "release", "release", ["Staging, then Prod", "vX.Y.Z; /health,", "rollback check"], badges=("R",))
 edge("pm-rel", "n-rel", "h", "", "relay")
 edge("g-rel", "r-rel", "h", "ships")
-edge("r-rel", "n-rel", "top", "updates (mvp)")
+edge("r-rel", "n-rel", "top", "updates")
 
 node("pm-week", "weekly", "pm", ["In-person items", "(via you)"])
 node("n-week", "weekly", "notion", ["Report page under", "the sprint, from", "live data"])
@@ -145,9 +145,8 @@ def text_lines(n):
 def badge_svg(n):
     out, bx = [], n["x"] + n["w"] - 2
     for b in reversed(n["badges"]):
-        cls = "bm" if b == "M" else "br"
-        out.append(f'<circle class="{cls}" cx="{bx}" cy="{n["y"] + 2}" r="8.5"/>'
-                   f'<text class="{cls}t" x="{bx}" y="{n["y"] + 5.6}" text-anchor="middle">{b}</text>')
+        out.append(f'<circle class="br" cx="{bx}" cy="{n["y"] + 2}" r="8.5"/>'
+                   f'<text class="brt" x="{bx}" y="{n["y"] + 5.6}" text-anchor="middle">{b}</text>')
         bx -= 21
     return "".join(out)
 

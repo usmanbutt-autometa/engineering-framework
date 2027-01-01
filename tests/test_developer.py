@@ -82,8 +82,8 @@ class Config(unittest.TestCase):
 
 class Conventions(GuardCase):
     def setUp(self):
-        self.repo = make_repo("professional")
-        add_config(self.repo, "professional", CLIENT)
+        self.repo = make_repo("champ")
+        add_config(self.repo, "champ", CLIENT)
 
     def test_the_projects_branch_types(self):
         self.on("feat/start", create=True)
@@ -101,7 +101,7 @@ class Conventions(GuardCase):
         self.blocked('git commit -m "fix: ' + "x" * 96 + '"', contains="(max 100)")
 
     def test_a_project_without_them_keeps_the_guides_rules(self):
-        repo = make_repo("professional")
+        repo = make_repo("champ")
         self.on_repo = repo
         test_guard.sh(repo, "git", "switch", "-q", "-c", "feature/start")
         self.blocked("git branch -m feat/x", cwd=repo, contains="with a type of feature, fix, hotfix")
@@ -148,8 +148,8 @@ class TrackerHook(unittest.TestCase):
         return p.returncode, p.stderr.decode("utf-8", "replace")
 
     def test_a_developer_only_reads_the_projects_plane(self):
-        repo = make_repo("professional")
-        add_config(repo, "professional", CLIENT)
+        repo = make_repo("champ")
+        add_config(repo, "champ", CLIENT)
         code, err = self.hook(repo, "mcp__plane__workitem", {"action": "update", "workitem_id": "x", "state": "Done"})
         self.assertEqual(code, 2)
         self.assertIn("workitem update would change Plane, and in this project you're the developer", err)
@@ -160,25 +160,25 @@ class TrackerHook(unittest.TestCase):
         self.assertEqual(self.hook(repo, "mcp__planetscale__execute_sql", {"query": "update t set x=1"})[0], 0)
 
     def test_the_pm_and_developer_role_and_another_trackers_writes(self):
-        full = make_repo("professional")
-        add_config(full, "professional", dict(CLIENT, role="full"))  # the team's own: tickets.py changes them
+        full = make_repo("champ")
+        add_config(full, "champ", dict(CLIENT, role="full"))  # the team's own: tickets.py changes them
         code, err = self.hook(full, "mcp__plane__workitem", {"action": "update", "state": "Done"})
         self.assertEqual(code, 2)
         self.assertIn("changed only with relay's ticket actions", err)
         self.assertEqual(self.hook(full, "mcp__plane__cycle", {"action": "create", "name": "Sprint 1"})[0], 2)  # a sprint has one
         self.assertEqual(self.hook(full, "mcp__plane__page", {"action": "create", "name": "Notes"})[0], 0)
-        developer = make_repo("professional")
-        add_config(developer, "professional", CLIENT)  # its tracker is Plane, so Notion isn't its tickets
+        developer = make_repo("champ")
+        add_config(developer, "champ", CLIENT)  # its tracker is Plane, so Notion isn't its tickets
         self.assertEqual(self.hook(developer, "mcp__notion__notion-update-page", {"page_id": "x"})[0], 0)
-        notion = make_repo("professional")
-        add_config(notion, "professional", {"role": "developer"})  # a developer whose tickets are in Notion
+        notion = make_repo("champ")
+        add_config(notion, "champ", {"role": "developer"})  # a developer whose tickets are in Notion
         code, err = self.hook(notion, "mcp__notion__notion-update-page", {"page_id": "x"})
         self.assertEqual(code, 2)
         self.assertIn("would change Notion", err)
 
     def test_no_secret_value_goes_into_plane(self):
-        repo = make_repo("professional")
-        add_config(repo, "professional", dict(CLIENT, role="full"))
+        repo = make_repo("champ")
+        add_config(repo, "champ", dict(CLIENT, role="full"))
         code, err = self.hook(repo, "mcp__plane__workitem_comment",
                               {"action": "create", "text": "key: sk_live_" + "a" * 30})
         self.assertEqual(code, 2)
@@ -246,8 +246,8 @@ class TrackerWrites(unittest.TestCase):
     )
 
     def repo(self, cfg):
-        repo = make_repo("professional")
-        add_config(repo, "professional", cfg)
+        repo = make_repo("champ")
+        add_config(repo, "champ", cfg)
         return repo
 
     def run_hook(self, repo, tool, tool_input):
@@ -349,8 +349,8 @@ class ProductionEnvFiles(GuardCase):
     """production.env_files: Production's credentials never reach a local run, a script or the conversation."""
 
     def setUp(self):
-        self.repo = make_repo("professional")
-        add_config(self.repo, "professional", {"production": {"env_files": [".env.production"]}})
+        self.repo = make_repo("champ")
+        add_config(self.repo, "champ", {"production": {"env_files": [".env.production"]}})
         test_guard.write(os.path.join(self.repo, ".env.production"), "SUPABASE_URL=https://prod.example\n")
         test_guard.write(os.path.join(self.repo, ".env.staging"), "SUPABASE_URL=https://staging.example\n")
 
@@ -375,15 +375,15 @@ class ProductionEnvFiles(GuardCase):
         self.assertIn("Claude never reads it", p.stderr.decode())
 
     def test_a_project_that_doesnt_list_it_asks_as_before(self):
-        repo = make_repo("professional")
+        repo = make_repo("champ")
         test_guard.write(os.path.join(repo, ".env.production"), "X=1\n")
         self.assertEqual(test_guard.decision("cat .env.production", repo), "ask")
 
 
 class AskBefore(GuardCase):
     def setUp(self):
-        self.repo = make_repo("professional")
-        add_config(self.repo, "professional", {"ask_before": [
+        self.repo = make_repo("champ")
+        add_config(self.repo, "champ", {"ask_before": [
             {"command": "test:bdd", "unless": ["@smoke", "test:bdd:smoke"],
              "why": "The full BDD suite changes real staging data"}]})
 
@@ -402,8 +402,8 @@ class Migrations(GuardCase):
     """migrations.idempotent: a commit's migration must be safe to run twice."""
 
     def setUp(self):
-        self.repo = make_repo("professional")
-        add_config(self.repo, "professional", {"migrations": {"idempotent": True}})
+        self.repo = make_repo("champ")
+        add_config(self.repo, "champ", {"migrations": {"idempotent": True}})
         self.on("feature/x", create=True)
 
     def stage(self, sql, name="20261130120000_x.sql"):
@@ -422,7 +422,7 @@ class Migrations(GuardCase):
         self.allowed('git commit -m "feat: owners read"')
 
     def test_a_project_that_doesnt_ask_for_it(self):
-        repo = make_repo("professional")
+        repo = make_repo("champ")
         test_guard.sh(repo, "git", "switch", "-q", "-c", "feature/x")
         test_guard.write(os.path.join(repo, "supabase", "migrations", "1.sql"), "create policy p on t using (true);\n")
         test_guard.sh(repo, "git", "add", "supabase/migrations/1.sql")
@@ -473,7 +473,7 @@ class SessionStart(unittest.TestCase):
     """What session start tells a developer-role project's sessions, and that every other project's text is as it was."""
 
     def project(self, extra):
-        cfg = {"project": "Client", "mode": "professional", "people": {"pm": {"name": "Pat"}}}
+        cfg = {"project": "Client", "people": {"pm": {"name": "Pat"}, "dev_champ": {"github": "champ"}}}
         cfg.update(extra)
         return relay_config.Project(cfg, "/nonexistent/client", "code")
 
@@ -516,7 +516,7 @@ class SessionStart(unittest.TestCase):
 
     def test_another_projects_local_supabase_on_its_ports(self):
         import session_start
-        repo = make_repo("professional")
+        repo = make_repo("champ")
         test_guard.write(os.path.join(repo, "supabase", "config.toml"),
                          'project_id = "client"\n[api]\nport = 54321\n[db]\nport = 54322\nshadow_port = 54320\n')
         bin_dir = os.path.join(repo, "fakebin")
@@ -533,7 +533,7 @@ class SessionStart(unittest.TestCase):
             os.environ["PATH"] = path
         self.assertIn("Another project's local Supabase (other-app) is running on this repo's ports (54322)", line)
         self.assertIn("Ask the user before stopping it: `supabase stop --project-id other-app`", line)
-        repo2 = make_repo("professional")  # no supabase/config.toml: Docker isn't asked
+        repo2 = make_repo("champ")  # no supabase/config.toml: Docker isn't asked
         self.assertIsNone(session_start.local_stack_clash(relay_config.Project({}, repo2, "code", repo_root=repo2)))
 
 
@@ -576,7 +576,7 @@ class SharedContext(unittest.TestCase):
         test_guard.sh(self.ctx, "git", "add", "README.md")
         test_guard.sh(self.ctx, "git", "commit", "-q", "-m", "Prototype for the player")
         test_guard.write(os.path.join(self.ctx, ".claude", "relay.json"), json.dumps({
-            "project": "Client", "mode": "professional", "role": "developer",
+            "project": "Client", "role": "developer",
             "context": {"shared": True, "kept_by": "Pat"},
             "repos": [{"path": "repos/app", "base_branch": "staging", "release_branch": "main"}]}))
         with open(os.path.join(self.ctx, ".git", "info", "exclude"), "a") as f:
@@ -641,29 +641,23 @@ class SharedContext(unittest.TestCase):
             self.assertEqual((code, decision), (0, "ask"), f"{where}: {err}")
             self.assertIn("Pat's context repo (the team's own) (acme/ctx)", why)
 
-    def set_mode(self, mode):
-        path = os.path.join(self.ctx, ".claude", "relay.json")
-        with open(path) as f:
-            cfg = json.load(f)
-        cfg["mode"] = mode
-        test_guard.write(path, json.dumps(cfg))
-
-    def test_merging_into_it_is_the_users_on_github_in_any_mode(self):
+    def test_merging_into_it_is_the_users_on_github(self):
         wt = self.draft()
         test_guard.sh(self.ctx, "git", "remote", "add", "origin", "https://github.com/acme/ctx.git")
         graphql = "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"P\"}) { clientMutationId } }'"
         named = ("gh pr merge 5 -R acme/ctx --squash", "gh pr merge 5 --repo=acme/ctx --merge",
                  "gh api -X PUT repos/acme/ctx/pulls/5/merge", "gh api --method PUT /repos/acme/ctx/pulls/5/merge")
-        for mode in ("professional", "mvp"):
-            self.set_mode(mode)
+        for named_for_merges in (None, "champ"):
+            if named_for_merges:
+                test_guard.name_merger(self.ctx)
             for where in (self.ctx, wt):
                 for command in ("gh pr merge 5 --squash", "gh pr merge --merge", graphql) + named:
                     code, err, _, _ = test_guard.outcome(command, where)
-                    self.assertEqual(code, 2, f"{mode}, {where}: {command}")
+                    self.assertEqual(code, 2, f"{named_for_merges}, {where}: {command}")
                     self.assertIn("Merging into Pat's context repo is the user's, on GitHub", err)
             for command in named:  # from a code repo too, when it names the context repo
                 code, err, _, _ = test_guard.outcome(command, self.app)
-                self.assertEqual(code, 2, f"{mode}, app: {command}")
+                self.assertEqual(code, 2, f"{named_for_merges}, app: {command}")
                 self.assertIn("Merging into Pat's context repo is the user's, on GitHub", err)
 
     def test_a_team_repo_on_master_is_named_so(self):
@@ -695,7 +689,7 @@ class SharedContext(unittest.TestCase):
         project = relay_config.find_project(self.ctx)
         self.assertTrue(project.shared)
         text = session_start.context(project)
-        self.assertIn("relay: this is the Client team's own context repo (mode: professional), kept by Pat", text)
+        self.assertIn("relay: this is the Client team's own context repo, kept by Pat", text)
         self.assertIn("A change for the team goes in a draft: a worktree in .relay/drafts/ on a branch of its own",
                       text)
         self.assertIn("every commit, push and PR there asks the user", text)

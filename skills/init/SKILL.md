@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up a project for the whole team, as the engineering owner. Reads the repo, asks only what it can't see in a few menus (where the tickets live, who merges, how versions go out, where it runs), and puts the settings, the first shared notes and the ticket app's setup in place through one PR, so that everyone who pulls has them. Later it changes a setting, or gets a teammate's own machine ready. Use when the user says "set up relay", "set up this project", "I've just cloned this", "switch to professional mode" or "we have staging now", or when another relay skill finds no .claude/relay.json.
+description: Set up a project for the whole team, as the engineering owner. Reads the repo, asks only what it can't see in a few menus (where the tickets live, who merges, how versions go out, where it runs), and puts the settings, the first shared notes and the ticket app's setup in place through one PR, so that everyone who pulls has them. Later it changes a setting, or gets a teammate's own machine ready. Use when the user says "set up relay", "set up this project", "I've just cloned this", "we're going online" or "we have staging now", or when another relay skill finds no .claude/relay.json.
 argument-hint: "[this machine, or what to change]"
 ---
 
@@ -26,7 +26,8 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/init-steps.md` with the Read tool, and go 
 `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" menu` prints the questions as menus, with what each answer means for the settings. Show them with AskUserQuestion, all at once (in text, numbered, if it isn't available). Leave out what the repo already answers, and say what you took from it. Then, in one message, ask what their answers still need:
 - **Tickets:** where in that app, as the menu's notes on its settings say, and what has to be right in the app itself, where config.md has a part on it; for a repo's issues, this repo unless they say another. Everyone who writes, tests or approves needs their own account there, with the right to change tickets but not code where that can be told apart: only what those people write counts as an approval. **Another app** isn't connected yet: say so, and let them choose between starting in one that is, and waiting with relay until theirs is.
 - **Chat,** when they named an app: run `tickets.py chat-app`, which opens the page where they make the app that relay writes through, and says what they do there. They give you what it names, none of it secret, and the channel's link. Somebody on the team may have made the app already, for another project: then it's the same one.
-- **Merging,** when it's one person they name: who, and their GitHub account. What the two answers mean is in `${CLAUDE_PLUGIN_ROOT}/reference/modes.md`, "The mode table".
+- **Merging,** when it's one person they name: who, and their GitHub account. What the two answers mean is in `${CLAUDE_PLUGIN_ROOT}/reference/rules.md`, "The rules".
+- **Testing,** when there's to be no staging: why, in a few words, for the notes. Nobody is asked it again: a release goes by what the notes say.
 - **Online:** the addresses of staging and production, which the notes remember from then on, and what identifies production (its database's project, its API's host), so that relay asks before anything reaches it.
 
 ## 3. Write it, in a lane
@@ -39,13 +40,13 @@ From here on, everything is written in that lane, from `${CLAUDE_PLUGIN_ROOT}/te
 - **`.claude/relay.json`:** the project's settings, with `relay_version` (`version` in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`). It holds no secrets, and it names production: in a public repo, show the user what would be public first.
 - **`.claude/settings.json`:** Claude Code's settings for everyone here. Fill in the repo's name, and show the user the rules it adds: what runs without asking, and what always asks. (The two `python3 * *hooks-handlers/…` rules only catch some other script passed off as relay's.)
 - **`.gitignore`, `.gitattributes`, `.github/pull_request_template.md`:** the lines and the file that are missing. A line that ignores `.claude/` as a whole would keep the settings from the team: narrow it to `.claude/settings.local.json`.
-- **CI, when the repo has none:** offer `.github/workflows/ci.yml`, which runs the config's `checks` on every PR and on `<base>`, on the versions the repo pins, installing only from the lockfile. It uses the team's GitHub Actions minutes, so it's their choice.
+- **CI, when the repo has none:** `.github/workflows/ci.yml`, which runs the config's `checks` on every PR and on `<base>`, on the versions the repo pins, installing only from the lockfile. Every project has one (rules.md), and it uses the team's GitHub Actions minutes, so say that.
 - **The shared notes:** `/relay:context create`, in this lane.
 
 Once `relay.json` is there, the project has roles, and merging takes the engineering owner's. When this session has none, have the user pick theirs now, from the lane, since the main checkout isn't a relay project until the pull: `relay:role`.
 
 ## 4. Open the PR
-Show what's in it in a few lines, with the gaps you found. On the user's yes: commit (`chore: set up relay`), push, and open the PR with the gaps in it. Whoever approves PRs here reads it like any other, and when a gap you closed in it is code (a version in `package.json`), it needs its independent review first (`relay:review`). Merge it by the mode's rule (`${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md`, step 10), then `git pull --ff-only` in the main checkout, on `<base>` from now on, and remove the lane.
+Show what's in it in a few lines, with the gaps you found. On the user's yes: commit (`chore: set up relay`), push, and open the PR with the gaps in it. Whoever approves PRs here reads it like any other, and when a gap you closed in it is code (a version in `package.json`), it needs its independent review first (`relay:review`). Merge it as `${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md`, step 10, says, then `git pull --ff-only` in the main checkout, on `<base>` from now on, and remove the lane.
 
 ## 5. Get the ticket app ready
 From the main checkout, once it's merged: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" setup`. If it says they aren't signed in, `sign-in` first, as `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md`, "Signing in", says. If it's refused, say what's missing, usually the right to change the project or repo that holds them. With a chat in the settings, `sign-in chat` next (tell them that a page is coming in their browser): it says whether relay can write in the channel.
@@ -61,7 +62,8 @@ For each person, on their own computer. Check it yourself, and tell them only wh
 
 ## 7. Change a setting
 It's everyone's, so it goes the same way: a docs lane, the change in `.claude/relay.json` (and in the notes, when it's something they say), a PR. A context repo has no lanes: `${CLAUDE_PLUGIN_ROOT}/reference/context-repo.md`, "Working in it", says how a PR is made there.
-- **To `professional`:** go through "Going professional" in `${CLAUDE_PLUGIN_ROOT}/reference/modes.md`, and report what's done and what's missing. Branch protection and the like are for whoever runs the repo on GitHub: give them the list, and don't change it yourself.
+- **Going online:** before something of the project runs on a host for the first time, and again before people use it, go through "Going online" in `${CLAUDE_PLUGIN_ROOT}/reference/rules.md`, and report what's done and what's missing: each missing thing is a ticket. Branch protection and the like are for whoever runs the repo on GitHub: give them the list, and don't change it yourself.
+- **Who allows merges:** `people.dev_champ`, or a repo's own; taken out, it's the engineering owner again. Settings from before 0.35.0 also have a `mode`, which goes out with it.
 - **From `branches` to `tags`:** "Switching a repo to `tags`" in `${CLAUDE_PLUGIN_ROOT}/reference/release-models.md`, one step at a time, with the setting last, by the user.
 - **Staging or production has come, or moved:** the environments in the notes, and what identifies production in the settings.
 - **relay is newer than the project** (`relay_version`): `/relay:context check` shows what its files lack, and `${CLAUDE_PLUGIN_ROOT}/reference/upgrades.md` what each version changed. Offer it as one PR, with the new version in it.

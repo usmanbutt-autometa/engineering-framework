@@ -71,7 +71,7 @@ When the user asks for one, file it as a single work item: its type Bug where th
 - **The tracker is read-only,** unless `tracker.writes` says otherwise ("Writing to Plane"). Claude never changes a ticket: not its state, assignees, labels, priority, cycle, estimate or links, and never comments, creates or deletes one. The guard blocks every write to the project's tracker (an action or tool it doesn't know as a read counts as a write), so don't try one. What a write would have recorded goes in the handoff note. With `create`, Claude may also add new work items, pages and links, each with the user's yes, and still changes nothing that exists.
 - **The PM's skills aren't used.** `/relay:sprint`, `/relay:spike`, `/relay:weekly-report` and `/relay:meeting` stop with one line: in this project that's the PM's. So do `/relay:tad` and `/relay:tickets`, unless `tracker.writes` lets Claude write (`create` or `all`): then they run, for an RD assigned to the user ("Whose RD"). A question for the PM goes to the user, who takes it to them.
 - **In `/relay:implement` and `/relay:fix`:** skip every step that moves a ticket's status, sets its PR field, or adds a line to its page; read the ticket from the tracker as above; ask the user what the ticket leaves open (and add it to the handoff note's questions); and finish with the handoff note.
-- **Merging is the Dev Champ's.** The repo's Dev Champ (`repos[].dev_champ`, else `people.dev_champ`) reviews and merges. In `professional` mode the guard blocks Claude's merges anyway. Request their review on the PR only if the conventions file says to.
+- **Merging is the team's.** Whoever allows merges there reviews and merges: name them in the settings (`repos[].dev_champ`, else `people.dev_champ`), so that 🔒 the guard refuses a merge by Claude. Request their review on the PR only if the conventions file says to.
 - **The repo's own CLAUDE.md** often holds the team's hard-won rules (which environment is which, what a migration must be). The brief's briefer reads it and carries its rules into the brief (`relay:brief`); read it yourself where the brief leaves a rule unclear, and follow it; where it and relay differ, the stricter rule wins, and relay's rules on pushing, merging, deploying and secrets always hold.
 
 ## The handoff note
@@ -84,7 +84,7 @@ At the end of a ticket (once its PR is open and verified) or when the user asks,
 
 ```
 <KEY> · <ticket name>
-PR: <url> (into <base>, ready for <Dev Champ>'s review)
+PR: <url> (into <base>, ready for <who merges>'s review)
 Preview: <url> (or: no preview yet)
 What changed: <one to three lines, in the user's terms>
 Checked: <the project's checks, all green>; <screens compared: which sizes, which languages>; <what wasn't checked, and why>

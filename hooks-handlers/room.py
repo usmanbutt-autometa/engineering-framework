@@ -1047,7 +1047,7 @@ def about(line, who):
     if line["kind"] == "relay":
         return False
     if line["refs"].get("target") in SHARED_TARGETS and not line["to"]:
-        return True  # a deploy, a hosted write or a local database reset reaches every repo's sessions
+        return True  # what's done to a hosted environment, or a local database reset, reaches every repo's sessions
     repo, lane = line["refs"].get("repo"), line["refs"].get("lane")
     if not repo and not lane:
         return line["kind"] in ("say", "event") and not line["to"]

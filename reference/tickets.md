@@ -125,7 +125,7 @@ An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_rev
 
 ## A release
 
-Production takes only what both owners have approved. The release names one commit and everything in it, and each owner approves exactly that, so changing it, or sending back something in it, stops it until both have looked again. Where the project's app has a connector, the guard looks the release up before a production tag is made: it's refused without both approvals or for another commit, and asked about when the app can't be reached.
+Production takes only what both owners have approved. The release names one commit and everything in it, and each owner approves exactly that, so changing it, or sending back something in it, stops it until both have looked again. Where Claude may change the tickets, the guard looks the release up before a production tag is made or pushed: it's refused without both approvals or for another commit, and asked about when the app can't be reached.
 
 `move <release> released --text "<what was checked where it runs>"` takes everything in it to `released`, and each RD whose work is all out. `move <release> rolled_back --text "<what went wrong, and what runs now>"` takes it all back to `ready_for_release`, and the RDs to `in_development`. A release that's out is never changed: the next one takes its place.
 

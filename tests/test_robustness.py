@@ -68,7 +68,7 @@ class ParseFailures(unittest.TestCase):
 
     def setUp(self):
         self.repo = make_repo()
-        self.pro = make_repo("professional")
+        self.pro = make_repo("champ")
 
     def test_ansi_c_strings_are_read_as_words(self):
         self.assertEqual(run("echo $'don\\'t' && gh pr merge 3 --merge", self.pro)[0], 2)
@@ -567,7 +567,7 @@ class ConfigPrecedence(unittest.TestCase):
     def setUp(self):
         self.ctx = make_context([{"path": "repos/app", "base_branch": "develop", "release_branch": "master"}])
         self.app = init_repo(os.path.join(self.ctx, "repos", "app"), branches=("develop", "staging"))
-        add_config(self.app, "professional")  # a leftover: staging and main, professional
+        add_config(self.app, "champ")  # a leftover: staging and main, and one person who merges
 
     def test_the_context_config_wins(self):
         project = relay_config.find_project(self.app)
@@ -578,7 +578,7 @@ class ConfigPrecedence(unittest.TestCase):
         self.assertIn("'develop'", err)
         sh(self.app, "git", "switch", "-q", "staging")
         self.assertEqual(run('git commit -m "feat: x"', self.app)[0], 0)
-        self.assertEqual(run("gh pr merge 3", self.app)[0], 0)  # the context repo says mvp
+        self.assertEqual(run("gh pr merge 3", self.app)[0], 0)  # the context repo names nobody
         self.assertEqual([os.path.realpath(p) for p in relay_config.leftover_configs(relay_config.find_project(self.ctx))],
                          [os.path.realpath(os.path.join(self.app, ".claude", "relay.json"))])
 
@@ -595,10 +595,10 @@ class ConfigPrecedence(unittest.TestCase):
         text = reason("git push origin feature/x", self.app)
         self.assertIn("is invalid (line 1", text)
         self.assertIn("relay's checks may be unreliable until it's fixed", text)
-        self.assertEqual(run("gh pr merge 3", self.app)[0], 2)  # its own professional mode still holds
+        self.assertEqual(run("gh pr merge 3", self.app)[0], 2)  # who it names itself still holds
 
     def test_a_single_repo_keeps_its_own_config(self):
-        repo = make_repo("professional")
+        repo = make_repo("champ")
         self.assertEqual(relay_config.find_project(repo).kind, "code")
         self.assertEqual(run("gh pr merge 3", repo)[0], 2)
 
@@ -613,9 +613,9 @@ class ConfigPrecedence(unittest.TestCase):
     def test_the_question_says_off_only_when_the_file_cant_be_read(self):
         repo = make_repo(relay=False)
         sh(repo, "git", "switch", "-q", "-c", "feature/x")
-        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "T", "mode": "Professional"}))
+        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "T", "voice": "Normal"}))
         text = reason("git push origin feature/x", repo)
-        self.assertIn('mode: must be "mvp" or "professional", not "Professional"', text)
+        self.assertIn('voice: must be "terse" or "normal", not "Normal"', text)
         self.assertIn("relay's checks may be unreliable until it's fixed. Fix it first", text)
         write(os.path.join(repo, ".claude", "relay.json"), "[1]")
         self.assertIn("relay's checks are off until it's fixed", reason("git push origin feature/x", repo))
@@ -727,8 +727,10 @@ class SubstitutionsInWords(unittest.TestCase):
         self.assertEqual(run("echo $(cd /tmp && pwd) && git push origin main", self.repo)[0], 2)
 
     def test_pipes_keep_their_neighbours(self):
+        plain = make_repo(relay=False)  # in a relay project the change to the host is refused
+        write(os.path.join(plain, ".env"), "KEY=v\n")
         for command in ("cat .env | vercel env add KEY production", "cat .env | vercel env add KEY $(echo production)"):
-            self.assertIn("This sends .env's value to `vercel env add`", reason(command, self.repo), command)
+            self.assertIn("This sends .env's value to `vercel env add`", reason(command, plain), command)
         for command in ("cat .env | cut -d= -f1", "cat .env $(echo) | cut -d= -f1"):
             self.assertIsNone(decision(command, self.repo), command)
 
@@ -796,20 +798,6 @@ class Wrappers(unittest.TestCase):
             self.assertIsNone(decision(command, self.repo), command)
         self.assertEqual(guard.unwrap(["watch", "-n", "1", "git", "status"]), ["sh", "-c", "git status"])
         self.assertEqual(guard.unwrap(["script", "-qc", "git status", "f"]), ["sh", "-c", "git status"])
-
-
-class RelaysOwnFiles(unittest.TestCase):
-    def test_untracked_claude_settings_arent_named_in_a_deploy(self):
-        repo = app_repo()
-        write(os.path.join(repo, "app", ".claude", "settings.local.json"), "{}\n")
-        write(os.path.join(repo, ".claude", "settings.local.json"), "{}\n")
-        empty = tempfile.mkdtemp()  # no global gitignore, as on a machine without the user's
-        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, XDG_CONFIG_HOME=empty, HOME=empty)
-        for command in ("vercel --prod", "cd app && vercel --prod", "netlify deploy --prod"):
-            text = reason(command, repo, env=env)
-            self.assertNotIn("settings.local.json", text, command)
-        self.assertIn("The folder matches", reason("vercel --prod", repo, env=env))
-
 
 
 class OddLaneMarkers(unittest.TestCase):

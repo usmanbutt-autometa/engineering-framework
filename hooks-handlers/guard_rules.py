@@ -16,26 +16,27 @@ command would:
   - install a package the manifest won't record (pip install <pkg>, uv pip install <pkg>,
     npm install --no-save <pkg>)
   - open a PR that doesn't target the base branch
-  - merge a PR in professional mode (only the Dev Champ merges)
+  - merge a PR where the settings name the one person who allows merges (people.dev_champ): they do it, on GitHub
   - (tags model) create a release tag that isn't an annotated [<app>/]vX.Y.Z or [<app>/]vX.Y.Z-rc.N
     on a commit of main, re-point a tag with -f, or force-push, prune or delete a tag on a remote; a
     release made with gh release create or a tag made with gh api counts as creating and pushing the tag
-  - (tags model, professional mode) create or push a production tag, or deploy from this machine
-    with a platform CLI
-  - upload an env file or key git doesn't track with a deploy, a Vercel preview included, or run a preview in
-    the context repo, which would upload it
+  - create a production tag before both owners have approved its release; where Claude may not change the tickets and
+    the settings name who allows merges, that's theirs too
+  - change by hand what a server runs, what it's set to or what its database holds: a deploy, an image push, a rollback,
+    a change to the infrastructure or a hosted database's migrations (check_deploy), a host's config
+    (check_config_change), and SQL (supabase db query --remote; psql, pgcli or pg_restore to a host that isn't local, in
+    a container too), unless it's read-only and doesn't switch that off (check_psql, check_hosted_sql). It goes through
+    the pipeline, or a person does it
+  - upload an env file or key git doesn't track with a Vercel preview, or run a preview in the context repo, which
+    would upload that
   - pass a secret value as text to a host's config command (vercel env add, supabase secrets set, gh secret
     set, …): it would be in the conversation
-In mvp mode a deploy from this machine (an image push, docker push or pcc deploy, included), a release or host
-config change run in the context repo, a production tag on a commit with no rc tag, or a merge through the GitHub API
-(gh api …/pulls/<n>/merge, GraphQL mergePullRequest), asks the user first (permissionDecision "ask") instead. So does
+A production tag on a commit with no rc tag, or a merge through the GitHub API (gh api …/pulls/<n>/merge, GraphQL
+mergePullRequest), asks the user first (permissionDecision "ask") instead. So does
 gh pr merge from a lane whose HEAD isn't what GitHub has or doesn't hold origin/<base>, anywhere with a method
 other than the config's merge_method, or with --admin or --auto, and, under branches, into <base> while a release PR
-(<base> into <release>) is open on GitHub, or when gh can't say whether one is. SQL run by hand on a hosted database
-(supabase db query --remote; psql, pgcli or pg_restore to a host that isn't local, in a container too) asks in mvp
-mode and is blocked in professional mode, unless it's read-only and its SQL doesn't switch that off (check_psql,
-check_hosted_sql). Both modes ask before writes to GitHub's settings
-(branch protection, gh repo edit), before a Docker build whose context holds env or key files git doesn't track,
+(<base> into <release>) is open on GitHub, or when gh can't say whether one is. It also asks before writes to GitHub's
+settings (branch protection, gh repo edit), before a Docker build whose context holds env or key files git doesn't track,
 and, while the project's relay.json is invalid, before pushes, merges, tags, releases, deploys and host config
 changes. So does an install made for the whole machine
 (brew, apt, npm/pnpm/bun -g, yarn global, uv tool, pipx, cargo/go/gem install), or one run with
@@ -58,7 +59,7 @@ session's active lane at all (a file a command writes there, a git command that 
 …, read-tree, sparse-checkout and submodule changes included, an install there, gh pr checkout there, or git's own
 folder for it, .git/worktrees/<name>), or its branch on GitHub (a push to it, a gh api write of its ref). So is
 changing any lane's claim (its relay-lane marker) by hand: lane.py claims and releases. So is writing a tracked file
-in a code repo's main checkout: build in a lane. Both modes ask before hiding or discarding every uncommitted change
+in a code repo's main checkout: build in a lane. It asks before hiding or discarding every uncommitted change
 in a checkout (git stash, git clean -f, git checkout/restore ., git reset --hard, git checkout -f, git switch -f),
 before deleting a stash (git stash drop, pop, clear), before resetting or wiping the local Supabase database (one per
 machine) while another lane of the repo is open or another session holds a lane in the project or runs in it (and
@@ -81,9 +82,8 @@ the command is allowed without a question, they're recorded in this session's pr
 about a question goes with it as additionalContext, since its reason reaches only the user.
 
 The project room (room.py) hears what a command changes that other sessions care about, from the rule that recognised
-it, so no session sends it as a heads-up: a PR opened, a merge or an auto-merge, a release tag pushed, a deploy, a
-workflow run, a restart or a host config change (env var names at most, never a value), SQL run by hand on a hosted
-database, a reset, stop or migration of the local database, and a write to a main-checkout file other sessions' lanes
+it, so no session sends it as a heads-up: a PR opened, a merge or an auto-merge, a release tag pushed, a workflow run, a
+restart, a reset, stop or migration of the local database, and a write to a main-checkout file other sessions' lanes
 link to; never a dry run, a draft, the help or --disable-auto. Each line is built from IDs and names of their shapes
 only, queued for the command once it's allowed or asked about, never when it's refused (room.queue_events), and
 posted only once it has succeeded (room_events.py), which only its exit status tells: a line whose step's status
@@ -804,7 +804,10 @@ def note_assignments(words, session, exported=False):
             continue
         name, value = w.split("=", 1)
         session.loops.pop(name, None)
-        session.vars[name] = expand_word(value, session)[0] if "$" in value else value
+        value = expand_word(value, session)[0] if "$" in value else value
+        if shell_value(name, session) not in (None, value):
+            session.twice.add(name)
+        session.vars[name] = value
         session.file_vars.pop(name, None)
         if exported or session.allexport:
             session.exported.add(name)
@@ -846,6 +849,8 @@ def load_env_vars(path, session):
             value = value[1:end] if end > 0 else value[1:]
         else:
             value = re.split(r"\s+#", value, 1)[0].strip()
+        if shell_value(name, session) not in (None, value):
+            session.twice.add(name)
         session.vars.pop(name, None)  # the file's value is the one that counts now
         session.file_vars[name] = value
         if m.group(1) or session.allexport:
@@ -1057,6 +1062,7 @@ class Session:
         self.loops = {}  # a for loop's variable -> the words it goes through
         self.vars = {}  # a variable an earlier step set (F=x; export F=x) -> its value
         self.file_vars = {}  # a variable an env file an earlier step loaded sets (. .env) -> its value (load_env_vars)
+        self.twice = set()  # the names of those set more than once, each time to something else: which one counts, an if may decide
         self.exported = set()  # the names of those that are exported (export F, declare -x, set -a): env_value
         self.allexport = False  # set -a is on: each variable set from here on is exported
         self.previous = None  # (the folder the shell was in before the last cd, its guessed), for cd -
@@ -1189,14 +1195,24 @@ class Session:
                         "if the user says so.")
 
 
-def dev_champ(project):
-    """The GitHub name of the repo's Dev Champ: the repo's own dev_champ (its repos entry, or the repo's
-    settings), else the project's people.dev_champ."""
+def merger(project):
+    """The one person who allows this repo's merges, by their GitHub login, or by name where that's all there is: the repo's
+    own dev_champ (its repos entry, or the repo's settings), else the project's people.dev_champ. None when nobody is named:
+    then the engineering owner does."""
+    old = project.cfg.get("mode")  # only settings from before 0.35.0 have one, and what it said of merges goes on:
+    if old == "mvp":  # whoever built it merged, whatever name stood there
+        return None
     people = section(project.cfg, "people")
     for champ in (project.repo_setting("dev_champ", None), people.get("dev_champ")):
-        if isinstance(champ, dict) and isinstance(champ.get("github"), str) and champ["github"]:
-            return champ["github"]
-    return "the Dev Champ"
+        for who in (champ.get("github"), champ.get("name")) if isinstance(champ, dict) else ():
+            if isinstance(who, str) and who.strip() and who.strip().casefold() not in relay_config.NOT_NAMES:
+                return who.strip()
+    return "the Dev Champ" if old == "professional" else None  # one person merged, also where nobody wrote down who
+
+
+def merged_by(project):
+    """Whoever allows the merges, in words. What can't go through a pipeline on a host is theirs to do as well."""
+    return merger(project) or ("the engineering owner" if plans.applies(project) else "the user")
 
 
 class Repo:
@@ -1216,8 +1232,9 @@ class Repo:
                 if isinstance(checks, list) else []
         self.app_names = {a["name"] for a in apps if isinstance(a, dict) and isinstance(a.get("name"), str)} \
             if isinstance(apps, list) else set()
-        self.professional = self.cfg.get("mode") == "professional"
-        self.champ = dev_champ(project)
+        self.merger, self.who = merger(project), merged_by(project)
+        # Who sends out a production release: both owners' approval of it decides, where the tickets are relay's to read.
+        self.releaser = None if plans.applies(project) else self.merger
         self._real = None
         self._remotes = None
         wt = session.worktree(d)
@@ -2344,7 +2361,7 @@ def check_team_push(args, repo):
 
 def team_merge_block(keeper):
     return Block(f"Merging into {keeper}'s context repo is the user's, on GitHub, the way the team merges: relay "
-                 "never merges it, in any mode. Leave the PR open and tell the user it's ready.")
+                 "never merges it. Leave the PR open and tell the user it's ready.")
 
 
 ISSUE_READS = {"list", "view", "status", "develop"}
@@ -2784,17 +2801,15 @@ def check_tag_push(refspecs, flags, repo):
         every_tag = False
     if forced and flags & {"--tags", "--follow-tags"} and every_tag:
         raise Block(tags_never_move("a tag", repo))
-    if repo.professional and flags & {"--tags", "--follow-tags"} and (tags_model or every_tag):
-        raise Block(
-            "Professional mode: push release tags one at a time by name (git push origin vX.Y.Z-rc.N). "
-            f"--tags and --follow-tags could also push a production tag, which is {repo.champ}'s call."
-        )
     if "--prune" in flags and every_tag:
         raise Block(tags_never_move("a tag", repo) + " --prune with tags deletes remote tags you don't have locally.")
+    if flags & {"--tags", "--follow-tags"} and (tags_model or every_tag):
+        raise Block("Push release tags one at a time, by name (git push origin vX.Y.Z-rc.N): --tags and --follow-tags could also "
+                    "push a production tag, and GitHub starts no deploy for more than three at once.")
     for spec in refspecs:
         if "$" in spec:
             continue
-        plus, bare = spec.startswith("+"), spec.lstrip("+")
+        plus, bare = spec.startswith("+"), re.sub(r"(^|:)tags/", r"\1refs/tags/", spec.lstrip("+"))  # git takes tags/v1.0.0 too
         src, _, dst = bare.partition(":")
         name = (dst or src) if ":" in bare else bare
         if not is_tag_ref(name, repo):
@@ -2805,15 +2820,16 @@ def check_tag_push(refspecs, flags, repo):
             continue
         if forced or deleting or plus or (":" in bare and not src):
             raise Block(tags_never_move(short_name, repo))
-        if repo.professional and m and not m.group(5):
-            raise Block(
-                f"Professional mode: pushing {short_name} releases to Production, which is {repo.champ}'s call. "
-                "Leave production tags to them" + ("; rc tags for Staging are fine." if tags_model else ".")
-            )
+        if repo.releaser and m and not m.group(5):
+            raise Block(production_is_theirs(f"Pushing {short_name} releases to Production", repo))
         if ":" in bare and src not in (short_name, f"refs/tags/{short_name}"):
             # HEAD:refs/tags/v1.2.0 makes the tag on the remote: checked like git tag, and from a commit it's a
             # plain tag, not an annotated one
             check_release_tag(short_name, src, repo, annotated=git(repo.dir, "cat-file", "-t", src) == "tag")
+        elif m and not m.group(5) and not dry:  # the push is what releases, and something may have been sent back since it was made
+            sha = git(repo.dir, "rev-parse", "--verify", "--quiet", f"refs/tags/{short_name}^{{commit}}", strict=True)
+            if sha is not None:  # else this command makes it, and that's where it's looked up
+                check_release_approved(short_name, sha, repo)
         if not dry:
             note_release_tag(short_name, repo)
 
@@ -2990,42 +3006,59 @@ def tag_request(args):
             bool(flags & {"-f", "--force"}) or "f" in short, bool(annotated))
 
 
-RELEASE_LOOKUP_SECONDS = 9  # each of the two calls that say whether a release is approved
+RELEASE_LOOKUP_SECONDS = 9  # each of the calls that say whether a release is approved; all of them together end with git's time (relay_config.deadline)
 
 
 def check_release_approved(name, sha, repo):
     """Where the project's tickets go through the ticket actions, a production tag is made only for a release both
     owners have approved, for the commit it names (or one with exactly its files, as a release PR's merge commit has).
-    Refused when they haven't, and asked about when the tickets can't be read. Looked up only for a production tag,
+    Refused when they haven't, and asked about when the tickets can't be read in time. Looked up only for a production tag,
     whose push reaches GitHub anyway."""
-    if not repo.project.connected:
+    if not plans.applies(repo.project):  # where Claude only reads the tickets, nobody could approve one there
         return
-    try:
-        import tickets
-        tool = tickets.tool_of(repo.project)
-        tool.seconds = RELEASE_LOOKUP_SECONDS
+    import threading
+    import time
+    found = []
 
-        def same(planned, commit):
-            trees = [git(repo.dir, "rev-parse", "--verify", "--quiet", f"{c}^{{tree}}") for c in (planned, commit)]
-            return trees[0] is not None and trees[0] == trees[1]
+    def same(planned, commit):
+        trees = [git(repo.dir, "rev-parse", "--verify", "--quiet", f"{c}^{{tree}}") for c in (planned, commit)]
+        return trees[0] is not None and trees[0] == trees[1]
+
+    def look():
         try:
-            tickets.Tickets(tool, []).need_released(name, sha, same)
-        except tickets.Unreachable as e:
-            raise RuntimeError(e)
-        except tickets.Refused as e:
-            raise Block(f"{name} would release to Production, and {e}. Leave the tag until it's approved "
-                        "(/relay:release, tickets.md \"A release\").")
-    except Block:
-        raise
-    except Exception:
+            import tickets
+            tool = tickets.tool_of(repo.project)
+            tool.seconds = RELEASE_LOOKUP_SECONDS
+            try:
+                tickets.Tickets(tool, []).need_released(name, sha, same)
+                found.append(None)
+            except tickets.Unreachable:
+                pass
+            except tickets.Refused as e:
+                found.append(e)
+        except Exception:
+            pass
+    looking = threading.Thread(target=look, daemon=True)  # the hook must answer inside its timeout, or the command just runs
+    looking.start()
+    looking.join(18 if relay_config.deadline is None else max(0, relay_config.deadline - time.monotonic()))
+    if not found:
         repo.session.ask = (f"{name} would release to Production, and whether both owners approved it couldn't be checked "
                             "just now. Go ahead only if you know they did.")
+    elif found[0] is not None:
+        raise Block(f"{name} would release to Production, and {found[0]}. Leave the tag until it's approved "
+                    "(/relay:release, tickets.md \"A release\").")
+
+
+def production_is_theirs(what, repo):
+    return (f"{what}, which is {repo.releaser}'s call. Leave production tags to them" +
+            ("; rc tags for Staging are fine." if repo.release_model == "tags" else "."))
 
 
 def check_release_tag(name, target, repo, forced=False, annotated=True, on_github=False):
     """A new release tag (git tag, or one gh makes on GitHub, which on_github says): annotated, named
-    [<app>/]vX.Y.Z[-rc.N], on a commit of main, never moved, a production one left to the Dev Champ in
-    professional mode and, under tags, on a commit that has been through Staging (an rc tag)."""
+    [<app>/]vX.Y.Z[-rc.N], on a commit of main, never moved, a production one on a release that both owners have approved
+    (or left to whoever allows merges, where relay can't see that) and, under tags, on a commit that has been through
+    Staging (an rc tag)."""
     tags_model = repo.release_model == "tags"
     if "$" in name:
         return
@@ -3050,11 +3083,8 @@ def check_release_tag(name, target, repo, forced=False, annotated=True, on_githu
     if not annotated:
         raise Block(f"Release tags are annotated: git tag -a {name} -m \"{name}\" (a plain tag has no author or date).")
     production = not m.group(5)
-    if production and repo.professional:
-        raise Block(
-            f"Professional mode: {name} would release to Production, which is {repo.champ}'s call. "
-            "Leave production tags to them" + ("; rc tags for Staging are fine." if tags_model else ".")
-        )
+    if production and repo.releaser:
+        raise Block(production_is_theirs(f"{name} would release to Production", repo))
 
     if not on_github and target in ("HEAD", "@", CURRENT_BRANCH_TOKEN) and repo.branch() not in (UNKNOWN, repo.real_branch()):
         target = repo.branch()  # an earlier step of this command switched branch
@@ -3072,7 +3102,7 @@ def check_release_tag(name, target, repo, forced=False, annotated=True, on_githu
             if tags_model and on_hotfix(sha, repo):
                 repo.session.ask = (f"{name} would be a patch tag on a hotfix commit that isn't on {repo.release} yet: "
                                     f"the exception for an urgent fix; merge it forward into {repo.base} afterwards. "
-                                    "Go ahead only with the Dev Champ's say-so (the user's, when solo).")
+                                    f"Go ahead only with {repo.who}'s say-so.")
                 return
             # Tag GitHub's copy of the release branch: switching a checkout to it would take a main checkout off its
             # base (refused), and a lane can't check out a branch another worktree has.
@@ -3700,7 +3730,7 @@ def production_env_refusal(program, args, inputs, session):
         raise Block(
             f"{hit} holds Production's credentials, and this project keeps it off limits (production.env_files in "
             "relay.json): nothing here reads, loads or copies it. Run against the local database or staging instead; "
-            "anything that needs Production is the Dev Champ's."
+            "anything that needs Production goes through the pipeline."
         )
 
 
@@ -3878,7 +3908,7 @@ def check_shared_database(args, session):
         how, line = None, "up"
     else:
         return
-    where = deploy_dir("supabase", args, session.cwd)
+    where = deploy_dir("supabase", args, session.cwd, session)
     if where == UNKNOWN or session.project(where) is None:
         return
     if "--dry-run" not in args:
@@ -4313,8 +4343,8 @@ def heartbeat_named(cwd, session):
 GIT_CHECK_SECONDS = 3  # git in the main-checkout and tracked-file checks: one that takes longer asks (evaluate)
 LANE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lane.py")
 SCRIPT_REFUSAL = " If the script only reads there, use the Read tool; change project files with Edit or Write."
-HOTFIX_EXCEPTION = ("A hotfix lane off the release is the exception for an urgent Production fix: go ahead only with "
-                    "the Dev Champ's say-so (the user's, when solo).")
+HOTFIX_EXCEPTION = ("A hotfix lane off the release is the exception for an urgent Production fix: go ahead only with the say-so of "
+                    "whoever allows merges here.")
 named_paths = []  # folders and files the command names, for heartbeat_named
 
 
@@ -5741,22 +5771,33 @@ def gh_words(args):
         if a in ("-R", "--repo"):
             i += 2
             continue
-        if not a.startswith("--repo="):
+        if not a.startswith(("--repo=", "-R")):  # -Rowner/repo too
             cleaned.append(a)
         i += 1
     return cleaned
 
 
+PR_URL_RE = re.compile(r"^https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/\d+(?:[/?#]\S*)?$")
+GH_PR_VALUE_OPTIONS = {"-b", "--body", "-F", "--body-file", "-t", "--title", "--subject", "-T", "--template", "-A", "--author-email",
+                       "--match-head-commit", "-c", "--comment"}
+
+
 def gh_target(args):
-    """The OWNER/REPO a gh command names, with -R/--repo or in a `gh api repos/...` path, or None."""
+    """The OWNER/REPO a gh command names, by a PR's address (which goes before -R, as gh takes it), with -R/--repo or in a
+    `gh api repos/...` path, or None. A checkout is judged by the folder it changes, whatever its address."""
+    words = gh_words(args)
+    if words[:1] == ["pr"] and words[1:2] not in (["create"], ["new"], ["checkout"], ["co"]):
+        asked = [w for w, before in zip(words[2:], words[1:]) if before not in GH_PR_VALUE_OPTIONS]
+        found = next((m for m in map(PR_URL_RE.match, asked) if m), None)
+        if found:
+            return found.group(1)
     for i, a in enumerate(args):
         if a in ("-R", "--repo") and i + 1 < len(args):
             return args[i + 1]
-        if a.startswith("--repo="):
-            return a.split("=", 1)[1]
-    cleaned = gh_words(args)
-    if cleaned[:1] == ["api"]:
-        for a in cleaned[1:]:
+        if a.startswith("--repo=") or a.startswith("-R") and len(a) > 2:
+            return a.split("=", 1)[1] if "=" in a else a[2:]
+    if words[:1] == ["api"]:
+        for a in words[1:]:
             m = GH_REPO_PATH_RE.search(a)
             if m and not a.startswith("-"):
                 return m.group(1)
@@ -5826,8 +5867,8 @@ def is_merge(cleaned, cwd=None):
     ) or (cleaned[:2] == ["api", "graphql"] and any(m in gh_api_text(cleaned, cwd) for m in GRAPHQL_MERGES))
 
 
-def professional_merge_block(repo):
-    return Block(f"Professional mode: only {repo.champ} merges PRs. Leave the PR in review and move the ticket to in_review.")
+def merge_block(repo):
+    return Block(f"Only {repo.merger} merges this repo's PRs, on GitHub. Leave the PR in review and move the ticket to in_review.")
 
 
 GH_RELEASE_VALUE_OPTIONS = {"--target", "-t", "--title", "-n", "--notes", "-F", "--notes-file", "--notes-start-tag",
@@ -5899,9 +5940,8 @@ def check_pr_base(base, head, repo, api=False):
     head = head.rpartition(":")[2] if head else head  # owner:branch
     if base == repo.release and head == repo.base and repo.release_model != "tags":
         raise Block(
-            f"This is the release PR ({repo.base} into {repo.release}). Under the branches release model it's the "
-            f"user's to open ({repo.champ}'s in professional mode): give them this command to run, with the "
-            "release's tickets in the body."
+            f"This is the release PR ({repo.base} into {repo.release}). Under the branches release model it's "
+            f"{repo.who}'s to open: give them this command to run, with the release's tickets in the body."
         )
     if base == repo.base or base and "$" in base:
         return
@@ -6154,16 +6194,15 @@ GH_SETTINGS_RE = re.compile(r"^/?repos/[^/]+/[^/]+(/branches/.+/protection(/.*)?
 
 def ask_settings(what, repo):
     repo.session.ask = (
-        f"This changes {what}. GitHub settings are the user's (the Dev Champ's in professional mode); relay doesn't "
-        "change them. Go ahead only if the user asked for this change."
+        f"This changes {what}. GitHub settings are {repo.who}'s; relay doesn't change them. Go ahead only if the user "
+        "asked for this change."
     )
 
 
 def ask_workflow_run(repo):
     repo.session.ask = (
         "This starts a GitHub Actions run. If that workflow deploys, it's a release or a rollback (twelve-factor "
-        "V)" + (f", which in professional mode is {repo.champ}'s" if repo.professional else "") + ". Run it only "
-        "if the user asked for it."
+        "V)" + (f", which is {repo.releaser}'s" if repo.releaser else "") + ". Run it only if the user asked for it."
     )
 
 
@@ -6191,8 +6230,8 @@ def check_graphql_branch_write(text, repo):
         return re.search(r"""(["']|=)(refs/heads/)?""" + re.escape(b) + r"""(["']|$)""", text, re.M)
     for b in sorted(repo.protected):
         if named(b):
-            if repo.professional and "mergeBranch" in text:
-                raise professional_merge_block(repo)
+            if repo.merger and "mergeBranch" in text:
+                raise merge_block(repo)
             raise never_push(b, repo, f" (this GraphQL mutation writes {b} on GitHub)")
     for lane in lane_branches(repo.dir) if session_id else ():
         if lane["branch"] and named(lane["branch"]):
@@ -6359,6 +6398,12 @@ def check_pr_merge(rest, repo, target=None):
     if plans.applies(repo.project) and not (repo.base != repo.release and head in (repo.base, repo.release)):
         unclear = check_page(pr_page(pr, repo.dir, target) if not (pr and "$" in pr) else None, lane, repo, pr)
         problems += [unclear] if unclear else []
+    if plans.applies(repo.project) and repo.base != repo.release:
+        into = found or (head and head.startswith("hotfix/") and "$" not in head and pr_branches(head, repo.dir, target)) or \
+            (head, repo.release if head == repo.base else repo.base)
+        if into[1] == repo.release:
+            problems.append(f"what it takes into {repo.release} goes to Production with the merge, so see first that both owners have approved "
+                            "that release for this very commit (`tickets.py show <release>`)")
     if lane and lane["marker"] and session_id and not relay_config.is_own(lane["marker"], session_id) and \
             held(lane["marker"]):
         who = whose(lane["marker"])
@@ -6477,8 +6522,8 @@ def handle_gh(args, repo):
         ask_settings("the GitHub repo's settings" if cleaned[1] == "edit" else
                      f"the GitHub repo itself (gh repo {cleaned[1]})", repo)
 
-    if is_merge(cleaned, repo.session.cwd) and repo.professional:
-        raise professional_merge_block(repo)
+    if is_merge(cleaned, repo.session.cwd) and repo.merger:
+        raise merge_block(repo)
     if cleaned[:2] == ["pr", "merge"] or is_merge(cleaned, repo.session.cwd) and (
             cleaned[:2] == ["api", "graphql"] or gh_api_request(cleaned[1:])[0] == "PUT"):
         check_merge_role(repo)
@@ -6526,8 +6571,8 @@ def handle_gh(args, repo):
             raise never_push(fields["ref"][len("refs/heads/"):], repo, " (this gh api call creates it on GitHub)")
         elif method == "POST" and re.match(r"^/?repos/[^/]+/[^/]+/merges$", endpoint) and \
                 fields.get("base") in repo.protected:
-            if repo.professional:
-                raise professional_merge_block(repo)
+            if repo.merger:
+                raise merge_block(repo)
             raise never_push(fields["base"], repo, f" (this gh api call merges {fields.get('head') or 'a branch'} "
                                                    f"into {fields['base']} on GitHub, with no PR)")
         elif method == "POST" and re.match(r"^/?repos/[^/]+/[^/]+/merges$", endpoint) and fields.get("base"):
@@ -6553,8 +6598,7 @@ def handle_gh(args, repo):
         if config and method != "GET":
             name = config.group(2) or fields.get("name", "")
             check_config_change(f"a change to this repo's GitHub {'secrets' if config.group(1) == 'secrets' else 'variables'}",
-                                repo.project, repo.session,
-                                secret=name if config.group(1) == "secrets" and method == "PUT" else None)
+                                repo.project, secret=name if config.group(1) == "secrets" and method == "PUT" else None)
         if GH_RUN_RE.match(endpoint) and method == "POST":
             ask_workflow_run(repo)
         settings = GH_SETTINGS_RE.match(endpoint)
@@ -6569,9 +6613,8 @@ def handle_gh(args, repo):
                        ["variable", "delete"]):
         kind = "secrets" if cleaned[0] == "secret" else "variables"
         name = strip_options(cleaned[2:], GH_SECRET_VALUE_OPTIONS)[:1] if cleaned[:2] == ["secret", "set"] else None
-        check_config_change(f"a change to this repo's GitHub Actions {kind}", repo.project, repo.session,
+        check_config_change(f"a change to this repo's GitHub Actions {kind}", repo.project,
                             secret=name[0] if name else "" if name is not None else None)
-        note_actions_config(kind, cleaned, repo)
     if cleaned[:2] in (["pr", "merge"], ["pr", "checkout"]):
         repo.set_branch(UNKNOWN)  # gh may check out another branch
 
@@ -7663,7 +7706,7 @@ def uploaded_secret(sources, session, recursive, excludes=()):
 def check_secret_upload(program, args, session, own_inputs=()):
     """An env file, key or credentials file sent to another machine (curl -F file=@.env, curl -d @.env, curl -T,
     wget --post-file, scp, sftp, rsync, aws s3 cp/sync/mv, gsutil, gcloud storage, rclone) leaves this machine:
-    blocked in both modes (twelve-factor III), in relay projects."""
+    blocked (twelve-factor III), in relay projects."""
     if session.project(session.cwd if session.cwd != UNKNOWN else session.start) is None:
         return
     fed = next((p for p in (secret_operand(f, session) for kind, f in own_inputs if kind == "file") if p), None)
@@ -8061,14 +8104,13 @@ def check_production(program, args, assignments, session):
     ids = production_identifiers(project)
     if not ids:
         return
-    champ = " In professional mode, Production changes are the Dev Champ's." if project.cfg.get("mode") == "professional" else ""
     health = program in ("curl", "wget") and all(
         re.search(r"/health(\?|$)", a) for a in args if re.match(r"^https?://", a))  # reading a health report is fine
     named = first_identifier(" ".join(assignments + args), ids)
     if named and not health:
         session.ask = (
             f"This command reaches Production ({named}). Local work uses a local or test copy, and Production is "
-            f"attached only through its own environment's config (twelve-factor IV).{champ} Go ahead only if the "
+            f"attached only through its own environment's config (twelve-factor IV). Go ahead only if the "
             "user wants this run against Production."
         )
         return
@@ -8077,7 +8119,7 @@ def check_production(program, args, assignments, session):
         if named:
             session.ask = (
                 f"This runs with {session.loaded} loaded, which points at Production ({named}) (twelve-factor IV)."
-                f"{champ} Go ahead only if the user wants this run against Production."
+                f" Go ahead only if the user wants this run against Production."
             )
             return
     if runs_app(program, args):
@@ -8087,14 +8129,14 @@ def check_production(program, args, assignments, session):
                 session.ask = (
                     f"This runs with {os.path.relpath(path, session.cwd)}, which points at Production ({named}). "
                     "Local runs use a local or test copy of each service (twelve-factor IV): point that file at "
-                    f"one.{champ} Go ahead only if the user wants this run against Production."
+                    f"one. Go ahead only if the user wants this run against Production."
                 )
                 return
         named = next((n for n in (first_identifier(v, ids) for v in os.environ.values()) if n), None)
         if named:
             session.ask = (
                 f"This shell's environment points at Production ({named}), so this run would use it (twelve-factor "
-                f"IV).{champ} Go ahead only if the user wants this run against Production."
+                f"IV). Go ahead only if the user wants this run against Production."
             )
             return
     tool, tool_args = run_target(program, args)  # npx supabase …, pnpm supabase …
@@ -8104,7 +8146,7 @@ def check_production(program, args, assignments, session):
         if named:
             session.ask = (
                 f"This Supabase command works on the linked project, which is Production ({named}). Link a "
-                f"Staging or local project for this work (twelve-factor IV).{champ} Go ahead only if the user "
+                f"Staging or local project for this work (twelve-factor IV). Go ahead only if the user "
                 "wants it run against Production."
             )
 
@@ -8757,10 +8799,12 @@ DEPLOY_VALUE_OPTIONS["docker"] = DOCKER_VALUE_OPTIONS
 DEPLOY_VALUE_OPTIONS.update({
     "kubectl": {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--token",
                 "-f", "--filename", "-k", "--kustomize", "-l", "--selector", "-o", "--output", "-c", "--container",
-                "--field-manager", "--timeout", "--image", "--replicas", "--type", "-p", "--patch", "--port"},
+                "--field-manager", "--timeout", "--image", "--replicas", "--type", "-p", "--patch", "--port", "--as", "--as-group",
+                "--request-timeout", "--certificate-authority", "--client-certificate", "--client-key", "--tls-server-name", "--cache-dir"},
     "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig", "-f", "--values", "--set", "--set-string",
              "--set-file", "--set-json", "--version", "-o", "--output", "--timeout", "--description", "--repo",
-             "--post-renderer", "--registry-config", "--repository-config", "--repository-cache"},
+             "--post-renderer", "--registry-config", "--repository-config", "--repository-cache", "--kube-apiserver", "--kube-token",
+             "--kube-as-user", "--kube-as-group", "--kube-ca-file", "--kube-tls-server-name", "--burst-limit", "--qps"},
     "aws": {"--region", "--profile", "--output", "--endpoint-url", "--query", "--color", "--ca-bundle",
             "--cli-read-timeout", "--cli-connect-timeout"},
     "heroku": {"-a", "--app", "-r", "--remote"},
@@ -8796,9 +8840,9 @@ DEPLOY_DIR_FLAGS = {
 FOLDERLESS_RELEASES = {"docker", "kubectl", "helm", "aws", "podman", "buildah", "skopeo", "crane", "curl", "wget"}
 
 
-def deploy_dir(cli, args, cwd):
+def deploy_dir(cli, args, cwd, session=None):
     """The folder a deploy command acts on: its --cwd/--workdir (or fly's config file's folder), the folder it's
-    given (vercel deploy app --prod, fly deploy app), else cwd."""
+    given (vercel deploy app --prod, fly deploy app), else cwd. Variables the command sets are spelled out (session)."""
     words = deploy_words(cli, args)
     folder = []
     if cli == "vercel" and not option_value(args, "--cwd"):
@@ -8818,11 +8862,19 @@ def deploy_dir(cli, args, cwd):
             value = a.split("=", 1)[1]
         if value is None:
             continue
+        if "$" in value and session is not None and cwd != UNKNOWN:
+            value = folder_named(value, session, cwd) or value
         if "$" in value or cwd == UNKNOWN and not os.path.isabs(os.path.expanduser(value)):
             return UNKNOWN
         path = os.path.normpath(os.path.join(cwd, os.path.expanduser(value)))
         return os.path.dirname(path) if cli in ("fly", "flyctl") and not os.path.isdir(path) else path
     return cwd
+
+
+def deploy_dir_named(cli, args):
+    """The option that names the folder a deploy command acts on, as written (--cwd $APP)."""
+    flags = DEPLOY_DIR_FLAGS.get(cli, ())
+    return next(" ".join(args[i:i + 1 + (a in flags)]) for i, a in enumerate(args) if a.split("=", 1)[0] in flags)
 
 
 def deploy_words(program, args):
@@ -8851,10 +8903,21 @@ def option_value(args, *names):
     return None
 
 
+def option_values(args, *names):
+    """Every value these options are given, in their order: -t x, --tag x, --tag=x and -tx (option_value: the first one)."""
+    out = []
+    for i, a in enumerate(args):
+        if a in names:
+            out += args[i + 1:i + 2]
+        elif a.startswith("--") and "=" in a and a.split("=", 1)[0] in names:
+            out.append(a.split("=", 1)[1])
+        elif not a.startswith("--") and a[:2] in names:
+            out.append(a[2:].lstrip("="))
+    return out
+
+
 VERCEL_PULL_VALUE_OPTIONS = {"-e", "--environment", "--target", "--git-branch", "--cwd", "--scope", "-S", "--token",
                              "-t", "-A", "--local-config", "-Q", "--global-config"}
-VERCEL_SWITCHES = {"promote", "rollback", "redeploy", "rolling-release", "rr", "alias", "aliases", "ln", "remove", "rm",
-                   "project", "projects"}
 
 
 def deploy_description(program, args, target=None):
@@ -8912,9 +8975,11 @@ def deploy_description(program, args, target=None):
     if program in ("fly", "flyctl"):
         if words[:2] in (["apps", "destroy"], ["apps", "delete"]) or words[:1] == ["destroy"]:
             return "a removal of a Fly.io app" if len(words) > (1 if words[:1] == ["destroy"] else 2) else None
+        if words[:1] == ["launch"]:  # it sets the app up, and then deploys it
+            return None if "--no-deploy" in args else "a Fly.io launch, which deploys at once (--no-deploy only sets the app up)"
         return "a Fly.io deploy" if words[:1] == ["deploy"] else None
     if program == "railway":
-        return "a Railway deploy" if words[:1] == ["up"] else None
+        return {"up": "a Railway deploy", "redeploy": "a rebuild of a Railway service's latest deployment"}.get(next(iter(words), ""))
     if program == "gcloud":
         return "a Google Cloud deploy" if words[1:2] == ["deploy"] and words[:1] in (["run"], ["app"], ["functions"]) \
             or words[:3] == ["run", "jobs", "deploy"] else None
@@ -8931,11 +8996,50 @@ def deploy_description(program, args, target=None):
         if words[:3] == ["project", "env", "promote"]:
             return "a Pipecat Cloud promotion from one environment to another"
         return IMAGE_PUSH if words[:2] == ["docker", "build-push"] and "--no-push" not in args else None
+    if stays_here(program, args, words):
+        return None
     if program == "docker":
         return IMAGE_PUSH if docker_pushes(args) else None
     if program in INFRA_CLIS:
         return infra_description(program, args, words)
     return None
+
+
+LOCAL_ENDPOINT_RE = re.compile(r"^(?:(?:https?|docker)://)?(?:localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)(?=[:/]|$)")
+LOCAL_CLUSTER_RE = re.compile(r"^(?:(?:kind|k3d)-\S+|minikube|docker-desktop|rancher-desktop|orbstack|colima)$")
+LOCAL_DOCKER_RE = re.compile(r"^(?:default|desktop-linux|docker-desktop|rancher-desktop|orbstack|colima(?:-\S+)?|podman-machine-default(?:-root)?|"
+                             r"(?:unix|npipe|fd):\S*|tcp://(?:localhost|127\.0\.0\.1)(?::\d+)?)$")
+LOCAL_COPY_RE = re.compile(r"^(?:dir|oci|oci-archive|docker-archive|docker-daemon|containers-storage):")  # skopeo's, for a folder or this Docker
+COPY_RE = re.compile(r"^(?:docker|atomic|ostree|sif|tarball):|" + LOCAL_COPY_RE.pattern)  # skopeo's addresses, whatever they're for
+LOCAL_CLUSTER_OPTION = {"kubectl": "--context", "helm": "--kube-context"}
+
+
+def stays_here(program, args, words):
+    """Whether an infrastructure or image command says itself that it works on this machine, which is no server: a cluster of
+    kind, minikube or the like (--context kind-dev), an endpoint at localhost (aws --endpoint-url), an image for a registry at
+    localhost (localhost:5000/app). Not when it also says another machine: a server of its own, Docker's on another host."""
+    if program in LOCAL_CLUSTER_OPTION:
+        args = args[:args.index("--")] if "--" in args else args  # what follows is a pod's command
+        named = option_values(args, LOCAL_CLUSTER_OPTION[program])
+        return bool(named) and all(map(LOCAL_CLUSTER_RE.match, named)) and not option_values(args, "-s", "--server", "--cluster", "--kube-apiserver")
+    if program == "aws":
+        ends = option_values(args, "--endpoint-url")
+        return bool(ends) and all(map(LOCAL_ENDPOINT_RE.match, ends))
+    if program == "skopeo":  # skopeo copy <from> <to>, wherever its options stand; where relay can't tell, it's a push
+        if words[:1] == ["sync"]:
+            dest = option_value(args, "--dest", "-d")
+            return dest == "dir" or dest == "docker" and bool(LOCAL_ENDPOINT_RE.match(words[-1]))
+        ends = [w for w in words[1:] if COPY_RE.match(w)]
+        return len(ends) == {"copy": 2, "delete": 1}.get(next(iter(words), "")) and bool(
+            LOCAL_COPY_RE.match(ends[-1]) or LOCAL_ENDPOINT_RE.match(ends[-1]))
+    if program not in ("docker", "podman", "buildah", "crane"):
+        return False
+    if program in ("docker", "podman") and (  # what another machine's Docker calls localhost is that machine
+            not all(map(LOCAL_DOCKER_RE.match, option_values(args, "-H", "--host", "-c", "--context", "--connection", "--url"))) or
+            {"-r", "--remote"} & set(args)):
+        return False
+    images = option_values(args, "-t", "--tag") or words[-1:]
+    return bool(images) and all(map(LOCAL_ENDPOINT_RE.match, images))
 
 
 # Deploy hooks: a request to one starts a deploy on the host (a GET does too, on Vercel).
@@ -9054,76 +9158,12 @@ def vercel_preview(args):
         and environment in (None, "preview") and (not words or words[0] == "deploy" or words[0] not in VERCEL_COMMANDS)
 
 
-def deploy_environment(cli, args, where, project):
-    """"production" or "staging" when a deploy names the environment it goes to (vercel --prod, --target,
-    --environment or --env, or a Supabase project that is a production identifier), else None."""
-    if cli in ("vercel", "netlify") and {"--prod", "--production"} & set(args) or cli == "netlify" and "-p" in args:
-        return "production"
-    value = (option_value(args, "--target", "--environment", "-e", "--env") or "").lower()
-    if value in ("production", "prod"):
-        return "production"
-    if value in ("staging", "stage"):
-        return "staging"
-    if cli == "supabase" and production_identifiers(project) and where != UNKNOWN and first_identifier(
-            linked_project(where, args, []) + "\n" + "\n".join(supabase_named(args)), production_identifiers(project)):
-        return "production"
-    return None
-
-
-def deploy_uploads(program, args, where=None):
-    """True if a release command sends code from this machine, rather than switching an environment to a
-    deployment or image that already exists."""
-    words = deploy_words(program, args)
-    if program == "docker":
-        return False  # an image, built before or by this command (docker_context checks what goes in)
-    if program == "pcc":  # deploy builds the folder in Pipecat Cloud Build unless it names an image or a build
-        if words[:1] != ["deploy"] or len(words) > 2 or option_value(args, "--build-id", "-b", "--repo"):
-            return False
-        config = os.path.join(where, option_value(args, "--config-file") or "pcc-deploy.toml") if where else None
-        return not (config and re.search(r"(?m)^\s*image\s*=", "\n".join(read_lines(config) or [])))
-    if program == "vercel":
-        return not (words and words[0] in VERCEL_SWITCHES)
-    if program == "supabase":
-        return words[:2] not in (["functions", "delete"], ["projects", "delete"])
-    if program in INFRA_CLIS:
-        return False  # it changes the environment directly; there's no folder upload to compare with git
-    if program in ("fly", "flyctl", "gcloud"):
-        return words[:1] not in (["apps"], ["destroy"]) and option_value(args, "-i", "--image") is None
-    if program == "wrangler":
-        return words[:2] != ["versions", "deploy"]
-    return True
-
-
-# Hosted Supabase changes that stop at a prompt. CLI 3 takes their confirmation only from --yes or SUPABASE_YES.
-SUPABASE_PROMPTS = {("db", "push"), ("db", "reset"), ("migration", "up"), ("migrations", "up"), ("migration", "down"),
-                    ("migrations", "down"), ("config", "push")}
-SUPABASE_YES = (
-    "Supabase CLI 3 takes a hosted change's confirmation only from --yes (or SUPABASE_YES set in the shell), and "
-    "Claude's shell can't answer its prompt, so this would stop and fail. Run it again with --yes: the user is still "
-    "asked before it runs."
-)
-
-
-def supabase_needs_yes(args, target, major, assignments, session=None):
-    """True if a hosted Supabase change would stop at a prompt Claude's shell can't answer: no --yes, and no
-    SUPABASE_YES (the step's own assignment, one an earlier step of the command exported, or the shell's)."""
-    if target not in ("linked", "named") or major is not None and major < 3:
-        return False
-    if major is None and supabase3_target(args) not in ("linked", "named"):
-        return False  # an unknown version: only what CLI 3 itself would send to a hosted project
-    if tuple(deploy_words("supabase", args)[:2]) not in SUPABASE_PROMPTS:
-        return False
-    given = env_value("SUPABASE_YES", session, assignments) is not None if session is not None else \
-        any(a.startswith("SUPABASE_YES=") for a in assignments)
-    return not ("--yes" in args or given or os.environ.get("SUPABASE_YES"))
-
-
 # ---------------------------------------------------------------- SQL by hand on a hosted database (twelve-factor XII)
 #
 # A one-off change to a hosted database is a committed script or a migration, run from the release
 # (twelve-factor/admin-processes.md, "Admin processes"). SQL typed into supabase db query --remote, or a psql, pgcli
-# or pg_restore session on a hosted host, can change data with no review and no record, so it asks in mvp mode and
-# is blocked in professional mode, unless it's read-only: supabase db query --read-only, or psql with
+# or pg_restore session on a hosted host, can change data with no review and no record, so it's refused, unless it's
+# read-only: supabase db query --read-only, or psql with
 # default_transaction_read_only on. Those guard against accidents, not against SQL meant to write: SQL that switches
 # read-only off (read_write_sql) counts as a write even with them.
 
@@ -9165,6 +9205,11 @@ KUBECTL_VALUE_OPTIONS = {"-n", "--namespace", "--context", "--kubeconfig", "-s",
 # docker run and exec options whose value is a name, which could be psql's: docker exec --name psql …
 DOCKER_NAME_OPTIONS = {"--name", "--entrypoint", "-w", "--workdir", "-h", "--hostname", "--network", "-u", "--user",
                        "--platform", "--pull", "--label", "-l"}
+
+
+def in_container():
+    """Whether this Claude Code runs in a container itself (a dev container)."""
+    return any(map(os.path.exists, ("/.dockerenv", "/run/.containerenv")))
 
 
 def local_db_host(host):
@@ -9254,9 +9299,9 @@ def sql_host(client, args, assignments, session, shell=True):
     shell, an earlier step's: env_value), and a postgres:// URL (url_hosts) or host=/hostaddr= conninfo
     (conninfo_hosts) given as its database; $NAME and ${NAME} in them stand for what an earlier step set or loaded
     (known_word). As libpq does, PGHOST and PGHOSTADDR count only when the command line names no host. shell is False
-    inside a docker or podman container, where a host with no dot is a service beside it (compose's db), so local;
-    None inside kubectl exec, where it's a cluster's service. pg_restore connects only given -d/--dbname: without one
-    it writes a script."""
+    inside a docker or podman container, or a cluster on this machine, where a host with no dot is a service beside it
+    (compose's db), so local, as it is where Claude Code runs in a container itself; None in any other cluster (kubectl exec),
+    where it's the cluster's service. pg_restore connects only given -d/--dbname: without one it writes a script."""
     options, positionals = client_options(client, args)
     named = [value for option, value in options if option in ("-d", "--dbname") and value is not None]
     if client == "pg_restore" and not named:
@@ -9274,8 +9319,8 @@ def sql_host(client, args, assignments, session, shell=True):
             host = host.strip().strip("'\"")
             if not host or "$" in host or "`" in host or local_db_host(host):
                 continue
-            if shell is False and "." not in host and ":" not in host:
-                continue  # in a docker or podman container, a name with no dot is a service beside it (compose's db)
+            if (shell is False or shell and in_container()) and "." not in host and ":" not in host:
+                continue  # a name with no dot is a service beside it (compose's db)
             return host
     return None
 
@@ -9347,43 +9392,24 @@ def read_write_sql(texts, ends=False):
     return None
 
 
-def check_hosted_sql(where, read_only, project, session, needs_yes=False, escape=None, environment=None, named=None):
-    """SQL that can write, run by hand on a hosted database (where says which): blocked in professional mode,
-    asked about in mvp mode, and refused with how to confirm it when Supabase CLI 3 would stop at its prompt
-    (needs_yes). read_only says how to make the same command a read-only lookup; escape, for a command that is
-    read-only, what in its SQL switches that off (read_write_sql), so it can write after all. environment is
-    "production" when the database is one of the config's production identifiers: the project room's line names it,
-    and the command reaches that hold (one relay can't name may reach Production or Staging). named is how that line
-    names the database, when it isn't where (a host that isn't a host name or an address isn't repeated)."""
-    script = ("a change is a one-off task: a committed script or a migration, reviewed, run from a release lane at "
-              "the commit the environment runs, and recorded in ENVIRONMENTS.md's \"One-off tasks\" (twelve-factor "
-              "XII; release-steps.md, \"One-off tasks on a hosted environment\")")
+def check_hosted_sql(where, read_only, project, escape=None):
+    """SQL that can write, run by hand on a hosted database (where says which), is refused: a change there is a script or a
+    migration that somebody has reviewed. read_only says how to make the same command a read-only lookup; escape, for a
+    command that is read-only, what in its SQL switches that off (read_write_sql), so it can write after all."""
     why = f" Its SQL switches read-only off (`{escape}`), so it can write even so." if escape else ""
     lookup = f"leave out the SQL that switches read-only off (`{escape}`)" if escape else read_only
-    if project.cfg.get("mode") == "professional":
-        raise Block(f"Professional mode: this runs SQL that can change {where} by hand.{why} For a lookup, {lookup}; "
-                    f"{script}. On a hosted environment that's the Dev Champ's to run.")
-    if needs_yes:
-        raise Block(f"This runs SQL that can change {where}, and Supabase CLI 3 takes its confirmation only from "
-                    f"--yes, so it would stop at a prompt Claude's shell can't answer. For a lookup, {read_only}: it "
-                    f"needs no confirmation and changes nothing. Otherwise {script}. If the user wants this one run as "
-                    "it is, run it again with --yes, and they're asked first.")
-    session.ask = (f"This runs SQL by hand on {where}, which can change its data with no review and no record "
-                   f"(twelve-factor XII).{why} Go ahead only if the user agrees to this one; then record it in "
-                   f"ENVIRONMENTS.md's \"One-off tasks\".")
-    note_environment(f"ran SQL by hand on {named or where}", environment)
-    instead = lookup if escape else f"run it read-only instead ({read_only})"
-    session.context = (f"{why} If this is only a lookup, {instead}: that needs no question. A{script[1:]}. If the "
-                       "user agrees to run this one by hand, record it once it has run in ENVIRONMENTS.md's \"One-off "
-                       "tasks\" table (with no context repo, claude-context/environments/linking-map.md's).").strip()
+    raise Block(f"This runs SQL that can change {where} by hand, with no review and no record (twelve-factor XII).{why} For a lookup, {lookup}. "
+                "A change is a migration, or a one-off task: a committed script, reviewed, run from the release and recorded in "
+                "ENVIRONMENTS.md's \"One-off tasks\" (release-steps.md, \"One-off tasks on a hosted environment\"). If it can't wait for "
+                f"that, {merged_by(project)} runs it themself with `!`.")
 
 
 def sql_client(program, args, assignments, session):
     """(client, its arguments, the variables it's given, shell) when a step runs psql, pg_restore or pgcli: itself,
     with the step's own assignments and the shell's exported variables (shell True); or inside a container, with only
     the variables given it there (-e NAME=value, or -e NAME for the shell's value): docker or podman run or exec, and
-    docker compose run or exec (shell False), or kubectl exec … -- (shell None: sql_host). None for any other
-    step."""
+    docker compose run or exec, and kubectl exec … -- on a cluster on this machine (shell False), or on another (shell None:
+    sql_host). None for any other step."""
     if program in SQL_CLIENTS:
         return program, args, assignments, True
     words, i = [], 0
@@ -9404,7 +9430,7 @@ def sql_client(program, args, assignments, session):
     if program == "kubectl":
         inner = rest[rest.index("--") + 1:] if words == ["exec"] and "--" in rest else []
         if inner and os.path.basename(inner[0]) in SQL_CLIENTS:
-            return os.path.basename(inner[0]), inner[1:], [], None
+            return os.path.basename(inner[0]), inner[1:], [], False if stays_here(program, args, words) else None
         return None
     if program not in ("docker", "podman") or words[-1:] not in (["run"], ["exec"]) or \
             words[:-1] not in ([], ["container"], ["compose"]):
@@ -9443,9 +9469,7 @@ def check_psql(client, args, assignments, session, inputs=(), shell=True):
         return
     how = "set PGOPTIONS='-c default_transaction_read_only=on' before " + ("psql" if client == "pg_restore" else client)
     check_hosted_sql(f"the database at {host}", how + (" (a restore always writes)" if client == "pg_restore" else ""),
-                     project, session, escape=escape,
-                     environment="production" if first_identifier(host, production_identifiers(project)) else None,
-                     named=None if HOST_RE.match(host) else "a database host relay can't name")
+                     project, escape)
 
 
 def glob_regex(pattern):
@@ -9553,17 +9577,14 @@ VERCEL_ALWAYS_SKIPPED = (
     ".gitignore", ".*.swp", ".DS_Store", ".wafpicke-*", ".lock-wscript", ".env.local", ".env.*.local", ".venv",
     ".yarn/cache", ".pnp*", "npm-debug.log", "config.gypi", "node_modules", "__pycache__", "venv",
 )
-UPLOADER = {"vercel": "Vercel's CLI", "fly": "Fly's builder", "flyctl": "Fly's builder", "docker": "Docker's builder",
-            "pcc": "Pipecat Cloud's builder"}
-IGNORE_ADVICE = {"vercel": ".env* and then !.env.example", "fly": "**/.env* and then !**/.env.example"}
-IGNORE_ADVICE["flyctl"] = IGNORE_ADVICE["docker"] = IGNORE_ADVICE["pcc"] = IGNORE_ADVICE["fly"]
+IGNORE_ADVICE = {"vercel": ".env* and then !.env.example", "docker": "**/.env* and then !**/.env.example"}
 # Folders of installed dependencies: never config, and better installed by the build from the lockfile.
 DEPENDENCY_DIR_RE = re.compile(r"(^|/)(node_modules|\.venv|venv|site-packages|vendor|\.tox|__pycache__)/")
 
 
-def deploy_upload(cli, args, where, top):
-    """(the folder a deploy uploads from, a test for a file and one for a folder, both relative to it, and the
-    ignore file that controls what goes up), or None for a platform whose upload rules relay doesn't know."""
+def upload_rules(cli, args, where, top):
+    """(the folder a Vercel preview or a Docker build uploads from, a test for a file and one for a folder, both relative to
+    it, and the ignore file that says what goes up)."""
     if cli == "vercel":
         base = d = where
         while True:  # a repo-wide link (.vercel/repo.json) makes Vercel's CLI upload from that folder
@@ -9581,41 +9602,17 @@ def deploy_upload(cli, args, where, top):
             rust = ["/target"] if os.path.isfile(os.path.join(base, "Cargo.toml")) else []
             rules = ignore_rules(list(VERCEL_ALWAYS_SKIPPED) + rust + own)
         return base, lambda r: is_uploaded(rules, r), lambda r: folder_uploaded(rules, r), ".vercelignore"
-    if cli in ("fly", "flyctl", "docker", "pcc"):  # pcc deploy sends its build folder to Pipecat Cloud Build
-        own = read_lines(os.path.join(where, ".dockerignore"))
-        if cli == "pcc" and own is None:
-            own = []
-        if cli == "docker":  # BuildKit reads <Dockerfile>.dockerignore first
-            dockerfile = option_value(args, "-f", "--file")
-            dockerfile = dockerfile if dockerfile and os.path.isabs(dockerfile) else os.path.join(where, "Dockerfile")
-            own = next((x for x in (read_lines(dockerfile + ".dockerignore"), own) if x is not None), [])
-        rules = ignore_rules(own if own is not None else ["fly.toml"], anchored=True)  # flyctl's default
-        reincludes = any(negated for _, negated, _ in rules)
-        return where, lambda r: not docker_excluded(rules, r), \
-            lambda r: reincludes or not docker_excluded(rules, r), ".dockerignore"
-    if cli == "supabase":
-        base = where
-        while not os.path.isdir(os.path.join(base, "supabase")):
-            if base == top or os.path.dirname(base) == base:
-                return where, lambda r: False, lambda r: False, None
-            base = os.path.dirname(base)
-        words = deploy_words(cli, args)
-        if words[:2] == ["functions", "deploy"]:
-            folders, files = ["supabase/functions/"], []
-        else:  # db push, db reset, migration up and down read the migrations and config.toml
-            folders, files = ["supabase/migrations/"], ["supabase/config.toml"]
-            if words[:2] == ["db", "reset"] and "--no-seed" not in args or "--include-seed" in args:
-                folders, files = folders + ["supabase/seeds/"], files + ["supabase/seed.sql"]
-            if "--include-roles" in args:
-                files.append("supabase/roles.sql")
-        return base, lambda r: r in files or r.startswith(tuple(folders)), \
-            lambda r: any(f.startswith(r + "/") or (r + "/").startswith(f) for f in folders + files), None
-    return None
+    dockerfile = option_value(args, "-f", "--file")
+    dockerfile = dockerfile if dockerfile and os.path.isabs(dockerfile) else os.path.join(where, "Dockerfile")
+    own = (read_lines(f) for f in (dockerfile + ".dockerignore", os.path.join(where, ".dockerignore")))  # BuildKit's order
+    rules = ignore_rules(next((x for x in own if x is not None), []), anchored=True)
+    reincludes = any(negated for _, negated, _ in rules)
+    return where, lambda r: not docker_excluded(rules, r), \
+        lambda r: reincludes or not docker_excluded(rules, r), ".dockerignore"
 
 
 def uploaded_under(top, folder, base, file_test, folder_test, limit=20_000):
-    """The files a platform uploads from inside one folder git ignores (relative to top), and whether every
-    file was looked at."""
+    """The files a platform uploads from inside one folder git ignores (relative to top), as far as the limit."""
     out = []
     for d, dirs, names_ in os.walk(os.path.join(top, folder)):
         rel = os.path.relpath(d, base).replace(os.sep, "/")
@@ -9624,8 +9621,8 @@ def uploaded_under(top, folder, base, file_test, folder_test, limit=20_000):
         out += [os.path.relpath(os.path.join(d, n), top).replace(os.sep, "/") for n in sorted(names_)
                 if file_test(prefix + n)]
         if len(out) > limit:
-            return out, False
-    return out, True
+            break
+    return out
 
 
 def git_raw(d, *args):
@@ -9639,183 +9636,68 @@ def listed(items, noun):
     return f"{len(items)} {noun}{'s' if len(items) != 1 else ''} ({sample})"
 
 
-def relays_own(path):
-    """relay's and Claude Code's own files in a code repo, which a deploy may carry but no build reads."""
-    return path.split("/")[-2:] in ([".claude", "settings.local.json"], [".claude", "relay.json"])
-
-
-def deploy_state(cli, args, where, project, environment=None, secrets_only=False):
-    """How a deploy from where compares with git: {"secrets": config files it would upload that git doesn't
-    track, "problems": why it isn't a clean release, "clean": the commit and branch it matches, "note": what
-    else to know, "ignore_file": the file that controls what goes up}. Git says what changed and what it ignores;
-    the platform's own rules say which of those files go up. environment is where it goes (deploy_environment),
-    if known. secrets_only stops once the secrets are known."""
-    state = {"secrets": [], "problems": [], "clean": None, "note": None, "ignore_file": None}
+def loose_secrets(cli, args, where):
+    """(the env and key files that a Vercel preview or a Docker build from where would upload though git doesn't track them,
+    the file that says what goes up). Git says what it ignores; the platform's own rules say which of those go up."""
     top = repo_top(where)
     if not top:
-        return state
+        return [], None
     top, where = os.path.realpath(top), os.path.realpath(where)  # git reports the root with symlinks resolved
-    problems = state["problems"]
-    if cli == "vercel" and "--prebuilt" in args:
-        problems.append("--prebuilt uploads a build made earlier on this machine (.vercel/output), so nothing "
-                        "shows which commit it came from: deploy without --prebuilt.")
-    upload = deploy_upload(cli, args, where, top)
-    base = upload[0] if upload else where
+    base, file_test, folder_test, ignore_file = upload_rules(cli, args, where, top)
     out = git_raw(top, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--",
                   os.path.relpath(base, top))
-    if out is None:
-        return state
-    changed, new, ignored, entries, i = set(), set(), set(), out.split("\0"), 0
-    while i < len(entries):
-        if len(entries[i]) > 3:
-            code, path = entries[i][:2], entries[i][3:]
-            {"??": new, "!!": ignored}.get(code, changed).add(path)
-            i += code[0] in "RC"  # a rename's old path follows it
-        i += 1
+    found, entries, i = [], (out or "").split("\0"), 0
 
     def from_base(path):
         rel = os.path.relpath(os.path.join(top, path), base).replace(os.sep, "/")
         return "" if rel == "." else rel
-
-    uncommitted, ignored_up, dependencies, partial = [], [], set(), []
-    if upload is None:  # a platform whose upload rules relay doesn't know: every change in the folder counts
-        uncommitted = sorted(p for p in changed | new if not (p in new and relays_own(p)))
-        loose = sorted(p for p in ignored | new if not p.endswith("/") and is_secret(p))
-        if loose:
-            problems.append(f"relay doesn't know which files this platform uploads, and {', '.join(loose[:3])} "
-                            "isn't in git: check that no env or key file goes up with the deploy.")
-    else:
-        _, file_test, folder_test, state["ignore_file"] = upload
-        for p in sorted(changed | new):
-            if file_test(from_base(p)) and not (p in new and relays_own(p)):  # git ignored or not, relay's own
-                secret = p in new and is_secret(p) and not DEPENDENCY_DIR_RE.search(p) and state["ignore_file"]
-                (state["secrets"] if secret else uncommitted).append(p)
-        for p in sorted(ignored):
-            if p.endswith("/"):
-                rel = from_base(p.rstrip("/"))
-                if rel and not folder_test(rel):
-                    continue  # the platform skips the whole folder
-                files, complete = uploaded_under(top, p, base, file_test, folder_test)
-                if not complete:
-                    partial.append(p)
-            else:
-                files = [p] if file_test(from_base(p)) else []
-            for f in files:
-                m = DEPENDENCY_DIR_RE.search(f)
-                if m:
-                    dependencies.add(f[:m.end() - 1])
-                elif is_secret(f) and state["ignore_file"]:
-                    state["secrets"].append(f)
-                elif not relays_own(f):
-                    ignored_up.append(f)
-    ignore_file = state["ignore_file"]
-    if secrets_only:
-        return state
-    if uncommitted:
-        problems.append(f"{listed(uncommitted, 'uploaded file')} {'has' if len(uncommitted) == 1 else 'have'} "
-                        "changes that aren't committed: commit them through a PR, or stash them, so the release "
-                        "is a commit.")
-    if ignore_file and ignored_up:
-        problems.append(f"It also uploads {listed(ignored_up, 'file')} that git ignores, which no commit records: "
-                        f"add them to {ignore_file} if the build doesn't need them.")
-    if ignore_file and dependencies:
-        folders = sorted(dependencies)
-        problems.append(f"It uploads {', '.join(folders[:3])}, dependencies installed on this machine: add "
-                        f"{'it' if len(folders) == 1 else 'them'} to {ignore_file}, so the build installs from the "
-                        "lockfile (twelve-factor II).")
-    if partial:
-        problems.append(f"{', '.join(partial[:3])}, which git ignores, holds more than 20,000 files that would go up, "
-                        "so relay didn't check them all" + (f": add it to {ignore_file} if the build doesn't need it." if ignore_file else "."))
-    if cli == "supabase" and deploy_words(cli, args)[:2] == ["db", "push"] and "--skip-vault" not in args and \
-            re.search(r"(?m)^\s*\[db\.vault\]", "\n".join(read_lines(os.path.join(base, "supabase", "config.toml")) or [])):
-        problems.append("It also writes the Vault secrets supabase/config.toml declares, with values from this "
-                        "machine's environment, which is a config change (twelve-factor V): add --skip-vault "
-                        "unless the user means to change them.")
-    sha = git(top, "rev-parse", "--short", "HEAD")
-    if not sha:
-        return state
-    # Under branches each environment runs its own branch; a deploy that doesn't say where it goes may match either.
-    wanted = {"production": {project.release}, "staging": {project.base}}.get(environment, project.protected) \
-        if project.release_model == "branches" else project.protected
-    refs = [(r, b) for r in (git(top, "remote") or "").split() for b in sorted(project.protected)
-            if git(top, "rev-parse", "--verify", "--quiet", f"refs/remotes/{r}/{b}") is not None]
-    on = [(r, b) for r, b in refs if git(top, "merge-base", "--is-ancestor", "HEAD", f"{r}/{b}") is not None]
-    good = [f"{r}/{b}" for r, b in on if b in wanted]
-    migrations = cli == "supabase" and tuple(deploy_words(cli, args)[:2]) in (
-        ("db", "push"), ("migration", "up"), ("migrations", "up"))
-    if not any(b in wanted for _, b in refs):
-        problems.append(f"There's no copy of {names(wanted)} from GitHub here to compare HEAD ({sha}) with: run git fetch first.")
-    elif not good and on and environment == "production" and migrations and project.release_model == "branches":
-        # Migrations go to Production before the release PR merges, so the release's code finds its schema.
-        good = [f"{r}/{b}" for r, b in on]
-        state["note"] = (f"HEAD is on {project.base} and the release PR to {project.release} hasn't merged yet: "
-                         "expected for migrations, which go first.")
-    elif not good and on and environment == "production":
-        problems.append(f"HEAD ({sha}) is on {project.base}, not yet released to {project.release}: Production runs "
-                        f"{project.release} after the release PR.")
-    elif not good and on:
-        problems.append(f"HEAD ({sha}) isn't on GitHub's {names(wanted)}: {names(wanted)} is the branch that environment runs.")
-    elif not good:
-        problems.append(f"HEAD ({sha}) isn't on GitHub's {names(project.protected)}: this would deploy code nobody has "
-                        "reviewed or merged.")
-    if project.release_model == "tags" and not any(TAG_RE.match(t) for t in (git(top, "tag", "--points-at", "HEAD") or "").split()):
-        problems.append("HEAD has no release tag: under the tags model, Staging runs a vX.Y.Z-rc.N and Production a vX.Y.Z.")
-    if not problems and good:
-        state["clean"] = f"{sha}, which is on {good[0]}"
-    return state
+    while i < len(entries):
+        code, path = entries[i][:2], entries[i][3:]
+        i += 1 + (code[:1] in ("R", "C"))  # a rename's old path follows it
+        if code not in ("??", "!!"):
+            continue
+        if path.endswith("/"):
+            rel = from_base(path.rstrip("/"))
+            if not rel or folder_test(rel):  # else the platform skips the whole folder
+                found += uploaded_under(top, path, base, file_test, folder_test)
+        elif file_test(from_base(path)):
+            found.append(path)
+    return sorted(f for f in found if is_secret(f) and not DEPENDENCY_DIR_RE.search(f)), ignore_file
 
 
-def check_uploaded_secrets(cli, state):
-    """Blocked in either mode, and for a preview too: env or key files git doesn't track would go up."""
-    if state["secrets"]:
-        one = len(state["secrets"]) == 1
+def check_preview_secrets(args, where):
+    """Env or key files git doesn't track would go up with a Vercel preview: refused."""
+    found, ignore_file = loose_secrets("vercel", args, where)
+    if found:
+        one = len(found) == 1
         raise Block(
-            f"This would upload {listed(state['secrets'], 'file')} that git doesn't track: {UPLOADER[cli]} doesn't "
+            f"This would upload {listed(found, 'file')} that git doesn't track: Vercel's CLI doesn't "
             f"follow .gitignore, so {'it' if one else 'they'}'d go up with the deploy. Config comes from the host's own "
             f"settings, never from files on this machine (twelve-factors III and V). Add {'it' if one else 'them'} to "
-            f"{state['ignore_file']} (for example {IGNORE_ADVICE[cli]}), then deploy."
+            f"{ignore_file} (for example {IGNORE_ADVICE['vercel']}), then deploy."
         )
 
 
 def release_source(project):
+    """Where a repo's releases come from, as a refusal says it."""
+    if project.kind == "context":  # each of its code repos has its own
+        return "the pipeline of the code repo it's meant for"
     if project.release_model == "tags":
         return f"CI on {project.release} and its release tags"
     return f"the platform's git integration or CI on {names(project.protected, ' and ')}"
 
 
-def check_deploy(what, project, session, cli=None, args=(), where=None, needs_yes=False):
-    """A release from this machine (twelve-factor V): blocked in professional mode and asked about in mvp. A
-    deploy that uploads code is compared with git first, and blocked in either mode if it would upload config
-    files git doesn't track."""
+def check_deploy(what, project):
+    """What runs on a server changes only through the pipeline (twelve-factor V), so a release from this machine is refused:
+    a deploy, a rollback or a promotion, a change to the infrastructure, a hosted database's migrations."""
     if plans.product_reads(project):
         raise Block(plans.product_refusal("deploy anything"))
-    source = release_source(project)
-    if project.cfg.get("mode") == "professional":
-        raise Block(
-            f"Professional mode: this would be {what} from this machine. Releases come from {source}, so every "
-            "release is built from a known commit: merge through a PR and let the pipeline deploy. Manual "
-            "releases and rollbacks belong to the Dev Champ."
-        )
-    if needs_yes:
-        raise Block(SUPABASE_YES)
-    if what == IMAGE_PUSH:
-        session.ask = (f"This is {what}: a host that runs that image may pick it up, so it's a release from this "
-                       f"machine (twelve-factor V). Releases should come from {source}, so each one is built from a "
-                       "pushed commit. Run it only if the user has agreed to it.")
-        return
-    if cli is None or where is None or not deploy_uploads(cli, args, where):
-        session.ask = (f"This is {what}, which changes what an environment runs (twelve-factor V). Run it only "
-                       "if the user has agreed to it.")
-        return
-    state = deploy_state(cli, args, where, project, deploy_environment(cli, args, where, project))
-    check_uploaded_secrets(cli, state)
-    detail = " Before deploying: " + " ".join(state["problems"]) if state["problems"] else \
-        f" The folder matches {state['clean']}." if state["clean"] else ""
-    detail += f" {state['note']}" if state["note"] else ""
-    session.ask = (
-        f"This is {what} from this machine. Releases should come from {source}, so each one is a pushed "
-        f"commit (twelve-factor V).{detail} Run it only if the user has agreed to this deploy."
-    )
+    here = " A cluster on this machine is no server: name it in the command (kubectl --context kind-dev, helm --kube-context kind-dev)." \
+        if "Kubernetes" in what else ""
+    raise Block(f"This would be {what} from this machine. What runs on a server changes only through {release_source(project)}, so that every "
+                "release is a commit somebody has reviewed (twelve-factor V): merge it through a PR and let the pipeline take it there. No "
+                "pipeline yet? Then that's the next ticket (rules.md, \"Going online\"). What can't wait for it, such as a rollback, "
+                f"{merged_by(project)} does themself, in the host's dashboard or with `!`.{here}")
 
 
 def help_only(cli, args):
@@ -9859,6 +9741,10 @@ def config_change(program, args, target=None):
         return "a change to a Fly app's secrets"
     if program == "netlify" and words[:1] in (["env:set"], ["env:unset"], ["env:import"], ["env:clone"]):
         return "a change to a Netlify site's environment variables"
+    if program == "heroku" and words[:1] in (["config:set"], ["config:add"], ["config:unset"], ["config:remove"]):
+        return "a change to a Heroku app's config vars"
+    if program == "wrangler" and words[:1] == ["secret"] and words[1:2] in (["put"], ["delete"], ["bulk"]):
+        return "a change to a Cloudflare Worker's secrets"
     if program == "pcc" and words[:1] == ["secrets"] and words[1:2] in (["set"], ["unset"], ["delete"]):
         return "a change to a Pipecat Cloud secret set"
     if program == "pcc" and words[:2] == ["secrets", "image-pull-secret"]:
@@ -9885,12 +9771,17 @@ def secret_var(program, args):
             ["secrets", "set"], ["secrets", "import"]) or program == "pcc" and words[:2] == ["secrets", "set"]:
         pairs = [w.split("=", 1)[0] for w in words[2:] if "=" in w]
         return pairs[0] if pairs else ""
+    if program == "heroku" and words[:1] in (["config:set"], ["config:add"]):
+        named = [w.split("=", 1)[0] for w in words[1:] if "=" in w]
+        return next((n for n in named if SECRET_NAME_RE.search(n) and not PUBLIC_NAME_RE.match(n)), None)
+    if program == "wrangler" and words[:1] == ["secret"] and words[1:2] in (["put"], ["bulk"]):
+        return words[2] if words[1] == "put" and len(words) > 2 else ""
     return "" if program == "pcc" and words[:2] == ["secrets", "image-pull-secret"] else None
 
 
 def check_literal_secret(what, args, inputs, session):
     """A secret value written into a host config command (or piped or fed into it as text) is in this
-    conversation already: blocked in both modes (twelve-factor III)."""
+    conversation already: blocked (twelve-factor III)."""
     tokens = [HEREDOC_TOKEN_RE.match(a) for a in args]
     texts = [" ".join(args)] + [t for kind, t in inputs if kind == "text"] + [
         session.bodies[int(m.group(1))] for m in tokens if m and int(m.group(1)) < len(session.bodies)]
@@ -9903,43 +9794,28 @@ def check_literal_secret(what, args, inputs, session):
         )
 
 
-def check_config_change(what, project, session, needs_yes=False, secret=None):
-    """A host config change (twelve-factor V). secret is the name of a secret it sets ("" when unnamed), whose
-    value must never pass through the conversation."""
+def check_config_change(what, project, secret=None):
+    """What a host is set to is set there by a person (twelve-factor V), so a change from here is refused. secret is the name
+    of a secret it sets ("" when unnamed), whose value must never pass through the conversation."""
     if plans.product_reads(project):
         raise Block(plans.product_refusal("change an environment"))
-    if project.cfg.get("mode") == "professional":
-        raise Block(
-            f"Professional mode: this would be {what}. Each environment's config is set in its host by {dev_champ(project)} "
-            "(twelve-factors III and V)."
-        )
-    if needs_yes:
-        raise Block(SUPABASE_YES)
-    value = "" if secret is None else (
-        f" {secret}'s value is a secret, and it must not pass through this conversation: give the user the command "
-        "to run themselves with `!`, or ask them to set it in the host's dashboard." if secret else
-        " The value is a secret, and it must not pass through this conversation: give the user the command to run "
-        "themselves with `!`, or ask them to set it in the host's dashboard.")
-    session.ask = (
-        f"This is {what}. A config change makes a new release of that environment (twelve-factor V): it takes "
-        f"effect on the next deploy, or at once on some hosts.{value} Keep the var's name in .env.example and where "
-        "it's set in ENVIRONMENTS.md. Run it only if the user asked for this change."
-    )
+    value = "" if secret is None else (f" {secret}'s value is a secret" if secret else " The value is a secret") + \
+        ", and it must not pass through this conversation."
+    raise Block(f"This is {what}, which makes a new release of that environment (twelve-factors III and V). It's {merged_by(project)}'s to do: give "
+                f"them the command to run themselves with `!`, or ask them to set it in the host's dashboard.{value} What a file of the "
+                "repo can say (fly.toml, vercel.json) goes there instead, through a PR. Keep a var's name in .env.example, and where "
+                "it's set in ENVIRONMENTS.md.")
 
 
 def check_docker_build(cli, args, context, cwd, session):
     """Env or key files git doesn't track, inside a Docker build's context and not excluded by .dockerignore,
-    may end up in the image (twelve-factor III): asked about in both modes."""
+    may end up in the image (twelve-factor III): asked about."""
     dockerfile = option_value(args, "-f", "--file")
     if dockerfile and "$" not in dockerfile and cwd != UNKNOWN:  # relative to where docker runs, not the context
         args = ["-f", os.path.join(cwd, os.path.expanduser(dockerfile))] + list(args)
-    project = session.project(context)
-    if project is None:
+    if session.project(context) is None:
         return
-    state = deploy_state("docker", args, context, project, secrets_only=True)
-    if deploy_description(cli, args) == IMAGE_PUSH:  # built and pushed: the image takes them to the registry
-        check_uploaded_secrets("docker", state)
-    found = state["secrets"]
+    found, _ = loose_secrets("docker", args, context)
     if found:
         one = len(found) == 1
         session.ask = (
@@ -9951,35 +9827,19 @@ def check_docker_build(cli, args, context, cwd, session):
         )
 
 
-def check_context_release(what, preview, cli, args, project, session):
-    """A release, host config change or preview run in the context repo can't be checked against the rules of
-    the code repo it's meant for, and a CLI that works from its folder would act on (or upload) the context
-    repo: blocked in professional mode, asked about in mvp, and a preview blocked in both."""
+def check_context_release(what, change, preview, project):
+    """A release, a change of a host's config or a preview run in the context repo: a CLI that works from its folder would act
+    on (or upload) the context repo, so what's refused in the code repo it's meant for is refused here too, and a preview."""
+    if not preview:
+        return check_deploy(what, project) if what else check_config_change(change, project)
     if plans.product_reads(project):
         raise Block(plans.product_refusal("release anything"))
     repos = project.cfg.get("repos")
     paths = [e["path"] for e in repos if isinstance(e, dict) and isinstance(e.get("path"), str)] \
         if isinstance(repos, list) else []
     repo = paths[0] if len(paths) == 1 else "repos/<repo>" + (f" ({', '.join(paths[:4])})" if paths else "")
-    flag = {"vercel": "--cwd", "netlify": "--cwd", "supabase": "--workdir"}.get(cli) or \
-        ("--build-dir" if cli == "pcc" and deploy_words(cli, args)[:1] == ["deploy"] else None)
-    how = f"cd {repo} first" + (f", or point {flag} at it" if flag else "")
-    if preview:
-        raise Block(
-            "This Vercel preview deploy runs in the context repo, so Vercel's CLI would upload the context repo "
-            f"(its docs and notes) as the app. Run it from the code repo it's meant for: {how}."
-        )
-    if project.cfg.get("mode") == "professional":
-        raise Block(
-            f"Professional mode: this would be {what} from this machine, run in the context repo, where a CLI that "
-            f"works from its folder would act on (or upload) the context repo. Releases and each environment's "
-            f"config are {dev_champ(project)}'s: they come from the code repo's CI ({repo}) and the host's own settings."
-        )
-    session.ask = (
-        f"This is {what}, run in the context repo: relay can't check it against the rules of the code repo it's "
-        "meant for, and a CLI that works from its folder would act on (or upload) the context repo instead. Run it "
-        f"from that code repo: {how}. Go ahead from here only if the user says so."
-    )
+    raise Block("This Vercel preview deploy runs in the context repo, so Vercel's CLI would upload the context repo (its docs and "
+                f"notes) as the app. Run it from the code repo it's meant for: cd {repo} first, or point --cwd at it.")
 
 
 # ---------------------------------------------------------------- the project room (room.py)
@@ -10004,64 +9864,18 @@ room_hint = None  # UNSURE_HINT, once a session, for this command's hook output 
 ROOM_HINTS = ("relay-room-", "relay-roster")  # the path of every one of the room's own files has one (room.own_file)
 ROOM_COMMANDS = ("room", "hold", "stage")  # lane.py's commands that post to the room as this session
 ENVIRONMENTS = {"production": "Production", "staging": "Staging"}
-PAST = (("a change to ", "changed "), ("a push of ", "pushed "), ("a removal of ", "removed "),
-        ("a rollback of ", "rolled back "), ("a reset of ", "reset "), ("a deletion of ", "deleted "),
-        ("a rebuild of ", "rebuilt "), ("a restart of ", "restarted "), ("a redeploy of ", "redeployed "))
-# Commands that change what a hosted environment runs or its config that the guard lets through without a question,
-# which other sessions care about all the same: a room line (note_release) and the environment's hold, nothing more.
-ROOM_ONLY = {
-    ("railway", ("redeploy",)): "a redeploy of a Railway service's latest deployment",
-    ("fly", ("apps", "restart")): "a restart of a Fly app's Machines",
-    ("fly", ("machine", "restart")): "a restart of a Fly app's Machines",
-    ("fly", ("machines", "restart")): "a restart of a Fly app's Machines",
-    ("heroku", ("config:set",)): "a change to a Heroku app's config vars",
-    ("heroku", ("config:add",)): "a change to a Heroku app's config vars",
-    ("heroku", ("config:unset",)): "a change to a Heroku app's config vars",
-    ("heroku", ("config:remove",)): "a change to a Heroku app's config vars",
-    ("wrangler", ("secret", "put")): "a change to a Cloudflare Worker's secrets",
-    ("wrangler", ("secret", "delete")): "a change to a Cloudflare Worker's secrets",
-    ("wrangler", ("secret", "bulk")): "a change to a Cloudflare Worker's secrets",
-}
-ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,79}$")
-APP_OPTIONS = {"fly": ("-a", "--app"), "flyctl": ("-a", "--app"), "railway": ("-s", "--service"),
-               "wrangler": ("--name",), "heroku": ("-a", "--app")}  # the option that names the app a deploy goes to
 # A word a room line takes from a command (an environment, a branch, a host, a repo, a workflow) is one only when it
 # has this shape; otherwise the line says what it is without naming it.
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
-HOST_RE = re.compile(r"^(?=[^ ]{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"  # a host name, an IPv4
-                     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$"  # address, or an IPv6 one
-                     r"|^\[?[0-9A-Fa-f]*:[0-9A-Fa-f:.]*\]?$")
 SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")  # OWNER/REPO
-# A host config command's options that take a value, besides DEPLOY_VALUE_OPTIONS', and its flags (no value), for
-# config_words: a word right after an option it knows as neither may be that option's value.
-CONFIG_VALUE_OPTIONS = {"vercel": {"--team", "-T"}, "netlify": {"--context", "--scope", "--filter"},
-                        "supabase": {"--project-ref", "--env-file", "--project-id"}, "heroku": {"--team", "-t"},
-                        "wrangler": {"--env-file", "--persist-to"}, "gh": GH_SECRET_VALUE_OPTIONS}
-CONFIG_FLAGS = {
-    "vercel": {"--sensitive", "--no-sensitive", "--force", "--yes", "-y", "--debug", "-d", "--no-color",
-               "--non-interactive", "--prod", "--production"},
-    "netlify": {"--secret", "--force", "--debug", "--json", "--offline"},
-    "supabase": {"--linked", "--local", "--debug", "--experimental", "--yes", "--create-ticket", "--no-verify-jwt",
-                 "--use-api", "--use-docker", "--prune", "--legacy-bundle"},
-    "fly": {"--stage", "--detach", "--yes", "-y", "--json", "-j", "--verbose", "--debug", "--force"},
-    "heroku": {"--json"},
-    "wrangler": {"--json", "--remote", "--local", "--minify", "--dry-run"},
-    "gcloud": {"--quiet", "-q", "--async", "--allow-unauthenticated", "--no-allow-unauthenticated", "--no-traffic",
-               "--execute-now", "--wait"},
-    "pcc": {"--force", "--yes", "-y", "--skip", "--no-credentials"},
-    "railway": {"--yes", "-y", "--detach", "-d", "--ci", "--json"},
-    "gh": {"--no-repos-selected", "--no-store", "-u", "--user"},  # gh secret and gh variable
-}
-CONFIG_FLAGS["flyctl"] = CONFIG_FLAGS["fly"]
 
 
 def note_event(text, target=None, pr=None, pr_from_stdout=False, repo=None):
     """Note a line for the project room about what this command does (room.queue_events' event): one line built from
-    IDs (a PR number, a tag, a branch, an environment, an app, a host, env var names, each of its shape: TAG_RE,
-    NAME_RE, APP_NAME_RE, HOST_RE, ENV_KEY_RE; never a value, nor a word an option may have taken, nor tool output),
-    refs.target the hold target it reaches, refs.pr its PR, refs.repo the repo it's about when that isn't the lane's
-    it runs in. evaluate gives it the number of the step that noted it, by which settle_events places it; queue_room
+    IDs (a PR number, a tag, a branch, an environment, an app, each of its shape: TAG_RE, NAME_RE, APP_NAME_RE; never a
+    value, nor tool output), refs.target the hold target it reaches, refs.pr its PR, refs.repo the repo it's about when that
+    isn't the lane's it runs in. evaluate gives it the number of the step that noted it, by which settle_events places it; queue_room
     queues them once the command is allowed or asked about, never when it's refused, and room_events.py posts them
     once it has succeeded."""
     event = {"text": text, "refs": {k: v for k, v in (("target", target), ("pr", pr), ("repo", repo)) if v}}
@@ -10087,15 +9901,6 @@ def reach(target, maybe=False):
     room_targets[target] = room_targets.get(target, True) and maybe
 
 
-def done(what):
-    """A rule's description of a release or a change ("a push of local migrations to …", "a change to a Fly app's
-    secrets") as a room line says it was done ("pushed local migrations to …", "changed a Fly app's secrets")."""
-    for noun, verb in PAST:
-        if what.startswith(noun):
-            return verb + what[len(noun):]
-    return "ran " + what
-
-
 def repo_label(project, d):
     """How a room line names the repo at d: its main checkout's folder name, in a project of several repos (a code
     repo its context repo lists); "" in a single repo, where it goes without saying."""
@@ -10111,121 +9916,36 @@ def environment_named(value):
     return "production" if value in ("production", "prod") else "staging" if value in ("staging", "stage") else None
 
 
-def deployed_app(cli, args, where, project):
-    """The app or service a deploy goes to, as far as relay knows it: the one the command names (fly -a, railway
-    --service, wrangler --name, gcloud run deploy <service>, supabase functions deploy <name>, pcc deploy <agent>),
-    else the config's app (apps[].name) whose folder (apps[].dir) it deploys. None otherwise, or for a name that
-    isn't plain."""
-    words, sure = config_words(cli, args)
-    words = words[:sure]  # a word an unknown option may have taken as its value is no name
-    name = option_value(args, *APP_OPTIONS[cli]) if cli in APP_OPTIONS else None
-    if name is None and cli == "gcloud" and words[:3] == ["run", "jobs", "deploy"]:
-        name = words[3] if len(words) > 3 else None
-    elif name is None and cli == "gcloud" and words[:1] in (["run"], ["functions"]) and words[1:2] == ["deploy"] or \
-            name is None and cli == "supabase" and words[:2] == ["functions", "deploy"] or \
-            name is None and cli in ("fly", "flyctl") and words[:2] == ["apps", "restart"]:
-        name = words[2] if len(words) > 2 else None
-    elif name is None and cli == "pcc" and words[:1] == ["deploy"]:
-        name = words[1] if len(words) > 1 else None
-    if name is None and where != UNKNOWN:
-        rel = os.path.relpath(os.path.realpath(where), os.path.realpath(project.repo_root)).replace(os.sep, "/")
-        apps = project.repo_setting("apps", [])
-        name = next((a["name"] for a in apps if isinstance(a, dict) and isinstance(a.get("name"), str) and
-                     isinstance(a.get("dir"), str) and posixpath.normpath(a["dir"]) == rel), None) \
-            if isinstance(apps, list) else None
-    return name if isinstance(name, str) and APP_NAME_RE.match(name) else None
+def fly_restart(cli, args):
+    """Whether a command restarts a Fly app's Machines: what runs there stays the same, so it's no release."""
+    return cli in ("fly", "flyctl") and deploy_words(cli, args)[:2] in (["apps", "restart"], ["machine", "restart"], ["machines", "restart"])
 
 
-def config_words(cli, args):
-    """(words, sure): a host config or deploy command's positional words, without its options and the values of
-    those it knows to take one (DEPLOY_VALUE_OPTIONS, CONFIG_VALUE_OPTIONS: vercel env add --value <value>), and how
-    many of them come before an option it knows neither as taking a value nor as a flag (CONFIG_FLAGS) that a word
-    follows: that word may be the option's value, so no name is taken from it or after it. Never raises."""
-    first = next((a for a in args if not a.startswith("-")), None)
-    values = (PCC_VALUE_OPTIONS | ({"-s"} if first == "deploy" else {"-f"} if first == "secrets" else set())
-              if cli == "pcc" else DEPLOY_VALUE_OPTIONS.get(cli, set())) | CONFIG_VALUE_OPTIONS.get(cli, set())
-    flags = CONFIG_FLAGS.get(cli, set())
-    words, sure, i = [], None, 0
-    while i < len(args):
-        a = args[i]
-        if a in values:
-            i += 2
-            continue
-        if not a.startswith("-"):
-            words.append(a)
-        elif sure is None and "=" not in a and a not in flags and i + 1 < len(args) and not args[i + 1].startswith("-"):
-            sure = len(words)
-        i += 1
-    return words, len(words) if sure is None else sure
-
-
-def config_keys(cli, args):
-    """The env var names a host config command sets or removes, as its room line names them, five at most: never a
-    value (what follows an =, the word a CLI takes as one: netlify env:set KEY VALUE, nor an option's: vercel env add
-    --value <value> KEY). Only from the positional words no option before them may have taken (config_words)."""
-    words, sure = config_words(cli, args)
-    words = words[:sure]
-    if cli == "vercel" and words[:1] == ["env"]:
-        names = words[2:3]  # vercel env add NAME [environment]: the value comes from stdin or --value
-    elif cli == "netlify" and words[:1] in (["env:set"], ["env:unset"]):
-        names = words[1:2]
-    elif cli in ("supabase", "fly", "flyctl") and words[1:2] == ["unset"]:
-        names = [w for w in words[2:] if w.isupper()]  # env var names are written in capitals
-    elif cli == "heroku" and words[:1] in (["config:unset"], ["config:remove"]):
-        names = [w for w in words[1:] if w.isupper()]
-    elif cli == "heroku":
-        names = [w.split("=", 1)[0] for w in words[1:] if "=" in w]  # heroku config:set KEY=value
-    elif cli == "wrangler" and words[:1] == ["secret"]:
-        names = words[2:3]  # wrangler secret put KEY: the value comes from stdin or a prompt
-    else:
-        names = [w.split("=", 1)[0] for w in words[2:] if "=" in w]
-    out = []
-    for name in names:
-        if ENV_KEY_RE.match(name) and name not in out:
-            out.append(name)
-    return out[:5]
-
-
-def room_only(cli, args):
-    """What a command in ROOM_ONLY does (its description there), or None: not for a dry run."""
-    words = deploy_words(cli, args)
-    cli = "fly" if cli == "flyctl" else cli
-    if "--dry-run" in args:
-        return None
-    return next((what for (c, start), what in ROOM_ONLY.items() if c == cli and tuple(words[:len(start)]) == start),
-                None)
+def note_restart(cli, args, where, project):
+    """The room line for a restart (fly_restart), which other sessions care about all the same: with the app the command names,
+    else the config's (apps[].name) whose folder (apps[].dir) it's run in, else the repo in a project of several. Never raises: a
+    line it can't make is left out, and the command's checks stand."""
+    try:
+        words = deploy_words(cli, args)
+        name = option_value(args, "-a", "--app") or (words[2] if words[0] == "apps" and len(words) > 2 else None)
+        if name is None:
+            rel = os.path.relpath(os.path.realpath(where), os.path.realpath(project.repo_root)).replace(os.sep, "/")
+            apps = project.repo_setting("apps", [])
+            name = next((a["name"] for a in apps if isinstance(a, dict) and isinstance(a.get("name"), str) and
+                         isinstance(a.get("dir"), str) and posixpath.normpath(a["dir"]) == rel), None) if isinstance(apps, list) else None
+        repo = repo_label(project, where)
+        note_environment("restarted a Fly app's Machines" + (f" for {name}" if name and APP_NAME_RE.match(name) else f" from {repo}" if repo else ""), None)
+    except Exception:
+        pass
 
 
 def note_environment(text, environment):
-    """Note a line about a change to a hosted environment, with the environment when the command names it
-    (deploy_environment: "production" or "staging"), whose hold it then reaches; one relay can't name may reach
-    Production or Staging."""
+    """Note a line about something done to a hosted environment, with its name when that's known ("production" or
+    "staging"), whose hold it then reaches; one relay can't name may reach Production or Staging."""
     note_event(text + (f" ({ENVIRONMENTS[environment]})" if environment in ENVIRONMENTS else ""),
                target=environment if environment in ENVIRONMENTS else None)
     for target in [environment] if environment in ENVIRONMENTS else ENVIRONMENTS:
         reach(target, maybe=environment not in ENVIRONMENTS)
-
-
-def note_release(cli, args, where, project, what=None, change=None):
-    """The room line for a release or a host config change the guard let through (check_deploy, check_config_change,
-    check_context_release): what was done, the app it went to (deployed_app; else, in a project of several repos, the
-    repo), a config change's env var names (never a value), and the environment (note_environment). Never raises: a
-    line it can't make is left out, and the command's checks stand. A --dry-run gets none."""
-    try:
-        if "--dry-run" in args:
-            return
-        words = config_words(cli, args)[0]
-        environment = deploy_environment(cli, args, where, project) or environment_named(
-            words[3] if cli == "vercel" and words[:1] == ["env"] and len(words) > 3 else
-            option_value(args, "--context") if cli == "netlify" else None) or \
-            ("production" if what and "production" in what.lower() else None)  # vercel promote, a rolling release
-        app = deployed_app(cli, args, where, project) if what else None
-        repo = repo_label(project, where) if not app else ""
-        keys = config_keys(cli, args) if change else []
-        note_environment(done(what or change) + (f" for {app}" if app else f" from {repo}" if repo else "") +
-                         (f": {', '.join(keys)}" if keys else ""), environment)
-    except Exception:
-        pass
 
 
 def in_repo(repo):
@@ -10282,25 +10002,6 @@ def note_api_merge(cleaned, repo):
         endpoint = gh_api_request(cleaned[1:])[1] if cleaned[:2] != ["api", "graphql"] else None
         m = re.search(r"/pulls/(\d+)/merge", endpoint or "")
         note_merge(f"#{m.group(1)}" if m else None, None, None, False, repo)
-    except Exception:
-        pass
-
-
-def note_actions_config(kind, cleaned, repo):
-    """gh secret or gh variable set or delete: the room line names the secret or variable (never its value, nor a
-    word an option may have taken: config_words) and the environment --env gives, whose hold it then reaches. Never
-    raises."""
-    try:
-        words, sure = config_words("gh", cleaned[2:])
-        named = words[:min(sure, 1)]
-        environment = environment_named(option_value(cleaned, "--env", "-e"))
-        label = repo_label(repo.project, repo.dir)
-        text = f"changed GitHub Actions {kind}{' of ' + label if label else ''}" + (
-            f": {named[0]}" if named and ENV_KEY_RE.match(named[0]) else "")
-        if environment:
-            note_environment(text, environment)
-        else:
-            note_event(text)  # the repo's own: no environment's hold
     except Exception:
         pass
 
@@ -11039,6 +10740,8 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
 
         if program == "git":
             sub, rest, d = split_git(args, session.cwd, words[:at], session)
+            if sub in ("push", "tag"):
+                rest = [known_word(a, session) for a in rest]  # TAG=v1.0.0; git push origin "$TAG"
         guess = session.guessed or session.step_guess  # judged where the shell was, which it may not be
         if guess and guessed_risky(program, args, sub if program == "git" else None):
             session.risky = " ".join(words[at:])[:80]
@@ -11073,6 +10776,8 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
             if help_only("gh", args):
                 return  # gh secret set --help, gh pr merge -h: only the help
             check_issue_write(args, session)
+            if gh_words(args)[:1] in (["pr"], ["release"]):  # PR=https://…/pull/3; gh pr merge "$PR"
+                args = [known_word(a, session) for a in args]
             sub, rest, d = "gh", args, session.cwd
             cleaned = gh_words(args)
             source = option_value(cleaned, "--source", "-s") if cleaned[:2] == ["repo", "create"] else None
@@ -11082,7 +10787,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
                 session.check_config(d)
             check_gh_checkout_lane(cleaned, session)
             check_gh_secrets(args, session, inputs)
-            target = gh_target(args)
+            target = gh_target(args) or env_value("GH_REPO", session, [w for w in words[:at] if ASSIGNMENT_RE.match(w)])
             if target and "$" not in target and session.cwd != UNKNOWN:
                 here = session.project(session.cwd)
                 if here is not None and here.shared and \
@@ -11169,8 +10874,17 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
             cli, cli_args = deploy_program(program, args)
             if cli in DEPLOY_CLIS and help_only(cli, cli_args):
                 cli = None  # vercel env add --help, pipecat cloud project delete -h: it only prints the help
+            as_given = cli_args
+            if cli == "supabase":  # DB=postgresql://…@127.0.0.1/x; supabase db push --db-url "$DB"
+                cli_args = [a if {m.group(1) or m.group(2) for m in VAR_RE.finditer(a)} & session.twice else known_word(a, session) for a in cli_args]
+            if cli in ("docker", "podman"):  # another machine's Docker, named by a variable instead of an option
+                elsewhere = next(filter(None, (env_value(n, session, [w for w in words[:at] if ASSIGNMENT_RE.match(w)]) or os.environ.get(n)
+                                               for n in ("DOCKER_HOST", "DOCKER_CONTEXT", "CONTAINER_HOST"))), None)
+                cli_args = ["--context" if cli == "docker" else "--connection", elsewhere] + cli_args if elsewhere else cli_args
             # supabase --version takes about 120 ms: only for a command in a relay project, which needs the answer
-            supabase_where = deploy_dir("supabase", cli_args, session.cwd) if cli == "supabase" else UNKNOWN
+            supabase_where = deploy_dir("supabase", cli_args, session.cwd, session) if cli == "supabase" else UNKNOWN
+            if cli == "supabase" and supabase_where == UNKNOWN and session.cwd != UNKNOWN:  # --workdir "$APP": judged as after a cd there
+                supabase_where, session.step_guess = session.cwd, deploy_dir_named(cli, cli_args)
             major = supabase_major(session.word, args, session.cwd) \
                 if supabase_where != UNKNOWN and session.project(supabase_where) is not None else None
             target = supabase_target(cli_args, major) if cli == "supabase" else None
@@ -11178,32 +10892,28 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
                 check_shared_database(cli_args, session)
             if cli == "supabase":
                 check_supabase_link(cli_args, supabase_where, session)
-            # An unknown CLI version: only what CLI 3 itself sends to a hosted database (supabase_needs_yes does too)
+            # An unknown CLI version: only what CLI 3 itself sends to a hosted database
             sql_target = supabase3_target(cli_args) if major is None else target
             sql_project = session.project(supabase_where) \
                 if cli == "supabase" and supabase_where != UNKNOWN and hosted_sql(cli_args, sql_target) else None
             read_only = "--read-only" in cli_args
             escape = read_write_sql(supabase_sql(cli_args, session, inputs), ends=True) if sql_project and read_only else None
             if sql_project is not None and (escape or not read_only):
-                assigned = [w for w in words[:at] if ASSIGNMENT_RE.match(w)]
-                confirmed = "--yes" in cli_args or env_value("SUPABASE_YES", session, assigned) is not None or \
-                    os.environ.get("SUPABASE_YES")
                 check_hosted_sql("the linked Supabase project" if sql_target == "linked" else
-                                 "a hosted Supabase database", "add --read-only", sql_project, session,
-                                 needs_yes=(major is None or major >= 3) and not confirmed and not read_only,
-                                 escape=escape,
-                                 environment=deploy_environment("supabase", cli_args, supabase_where, sql_project))
+                                 "a hosted Supabase database", "add --read-only", sql_project, escape)
             what = deploy_description(cli, cli_args, target) if cli in DEPLOY_CLIS else None
+            if what and cli == "supabase" and major is None and supabase3_target(cli_args) != target:  # CLI 2's default, not CLI 3's
+                what += " (relay can't tell which version this CLI is; if it's the local database you mean, add --local)"
             preview = cli == "vercel" and not what and vercel_preview(cli_args)
             change = config_change(cli, cli_args, target) if cli in DEPLOY_CLIS and not what and not preview else None
-            quiet = room_only(cli, cli_args) if cli in DEPLOY_CLIS and not (what or change or preview) else None
-            if quiet:  # a room line only, in a code repo of a relay project: no question, as before
+            if fly_restart(cli, cli_args):  # a room line only, in a code repo of a relay project: no question
                 where = deploy_dir(cli, cli_args, session.cwd)
                 project = session.project(where) if where != UNKNOWN else None
                 if project is not None and project.kind != "context":
-                    note_release(cli, cli_args, where, project, **{"change" if quiet.startswith("a change to ")
-                                                                   else "what": quiet})
-            where = deploy_dir(cli, cli_args, session.cwd) if what or change or preview else UNKNOWN
+                    note_restart(cli, cli_args, where, project)
+            where = deploy_dir(cli, cli_args, session.cwd, session) if what or change or preview else UNKNOWN
+            if where == UNKNOWN and session.cwd != UNKNOWN and (what or change):  # --cwd "$APP": judged as after a cd there
+                where, session.step_guess = session.cwd, deploy_dir_named(cli, cli_args)
             built = docker_context(cli, cli_args, session.cwd) if cli in ("docker", "pcc") else None
             if built:
                 check_docker_build(cli, cli_args, built, session.cwd, session)
@@ -11211,21 +10921,17 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
                 session.check_config(where)
                 project = session.project(where)
                 if change and (project is not None or session.problem(where)):
-                    check_literal_secret(f"`{cli} {' '.join(deploy_words(cli, cli_args)[:2])}`", cli_args, inputs, session)
-                if project is not None and project.kind == "context" and (built or cli not in FOLDERLESS_RELEASES):
-                    check_context_release(what or change, preview, cli, cli_args, project, session)
-                    note_release(cli, cli_args, where, project, what, change)
-                elif project is not None:
-                    needs_yes = cli == "supabase" and supabase_needs_yes(
-                        cli_args, target, major, [w for w in words[:at] if ASSIGNMENT_RE.match(w)], session)
-                    if preview:  # not a release, so no question; but an untracked env file still mustn't go up
-                        check_uploaded_secrets(cli, deploy_state(cli, cli_args, where, project))
-                    elif what:
-                        check_deploy(what, project, session, cli, cli_args, where, needs_yes)
-                        note_release(cli, cli_args, where, project, what=what)
-                    else:
-                        check_config_change(change, project, session, needs_yes, secret_var(cli, cli_args))
-                        note_release(cli, cli_args, where, project, change=change)
+                    check_literal_secret(f"`{cli} {' '.join(deploy_words(cli, cli_args)[:2])}`", as_given, inputs, session)
+                if project is None:
+                    pass
+                elif project.kind == "context" and (built or cli not in FOLDERLESS_RELEASES):
+                    check_context_release(what, change, preview, project)
+                elif preview:  # not a release; but an untracked env file still mustn't go up
+                    check_preview_secrets(cli_args, where)
+                elif what:
+                    check_deploy(what, project)
+                else:
+                    check_config_change(change, project, secret_var(cli, cli_args))
             workspaces = workspace_scripts(program, args, session.cwd)  # npm run deploy -w app, turbo run deploy
             for scripts in workspaces if workspaces is not None else [package_scripts(program, args, session.cwd)]:
                 if not scripts:
@@ -11254,11 +10960,15 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
             check_team_push(rest, repo)  # a team's own context repo: a draft's branch, on the user's yes
         if repo.kind == "context" and sub not in ("commit", "add", "stage", "update-index"):
             # relay's own context repo is docs, straight to main with no PRs, so a merge run here is for a code repo;
-            # a team's own takes PRs, which the user merges on GitHub (check_team_pr refuses one, in any mode).
+            # a team's own takes PRs, which the user merges on GitHub (check_team_pr refuses one).
             if sub == "gh":
                 check_team_pr(rest, repo)
-            if sub == "gh" and repo.professional and is_merge(gh_words(rest), session.cwd):
-                raise professional_merge_block(repo)
+            if sub == "gh" and is_merge(gh_words(rest), session.cwd):
+                if repo.merger:
+                    raise merge_block(repo)
+                if gh_words(rest)[:2] == ["api", "graphql"]:  # the PR's ID says nothing of its repo, nor of who merges there
+                    raise Block("relay can't tell from this call which repo's PR it merges, so it can't look up who allows that: merge "
+                                "with `gh pr merge <n> -R <owner/repo>` (merge-steps.md, step 10).")
             return
         if sub == "gh":
             handle_gh(rest, repo)

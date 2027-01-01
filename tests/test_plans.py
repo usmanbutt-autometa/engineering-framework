@@ -228,7 +228,7 @@ class NoCodeBeforeThePlan(Case):
     def test_nowhere_to_keep_a_plan(self):
         folder = tempfile.mkdtemp()  # a product's folder that isn't under git, with its repos in it
         app = init_repo(os.path.join(folder, "repos", "app"), branches=())
-        write(os.path.join(folder, ".claude", "relay.json"), json.dumps(dict(GITHUB, project="Test", mode="mvp", repos=[{"path": "repos/app"}])))
+        write(os.path.join(folder, ".claude", "relay.json"), json.dumps(dict(GITHUB, project="Test", repos=[{"path": "repos/app"}])))
         lane = os.path.join(folder, "repos", "app.worktrees", "14")
         sh(app, "git", "worktree", "add", "-q", "-b", "feature/14-x", lane)
         relay_config.write_marker(relay_config.marker_path(lane), {"session": ME, "kind": "ticket", "ticket": "14"})
@@ -502,6 +502,28 @@ class OlderProjects(Case):
         self.assertNotEqual(self.bash("gh pr merge 3 --squash", role="")[0], "deny")
 
 
+class WhatsAPersonsToDo(Case):
+    """What Claude doesn't do is the engineering owner's here, or it's the one person's whom the settings name for merges."""
+    CHAMP = {"people": {"dev_champ": {"github": "champ"}}}
+
+    def test_what_cant_go_through_the_pipeline(self):
+        for settings, who in (({}, "the engineering owner"), (self.CHAMP, "champ")):
+            self.settings(**settings)
+            for command, said in (("vercel --prod", f"such as a rollback, {who} does themself"),
+                                  ("vercel env add API_URL production", f"It's {who}'s to do: give them the command"),
+                                  ("psql -h db.example.com -c 'delete from x'", f"If it can't wait for that, {who} runs it themself")):
+                decided, why, _ = self.bash(command)
+                self.assertEqual(decided, "deny", command)
+                self.assertIn(said, why)
+
+    def test_one_person_who_merges_does_it_on_github(self):
+        self.settings(**self.CHAMP)
+        for role in ("engineering_owner", "principal_engineer", ""):
+            decided, why, _ = self.bash("gh pr merge 3 --squash", role=role)
+            self.assertEqual(decided, "deny", role)
+            self.assertIn("Only champ merges this repo's PRs, on GitHub.", why)
+
+
 class ProductReadsTheCode(Case):
     ROLE = "product_owner"
 
@@ -643,7 +665,8 @@ class ThePullRequest(Case):
         self.assertNotEqual(self.bash(merge)[0], "deny")
         self.page(reviews=[REVIEW])
         self.assertNotIn("couldn't read this PR", self.bash(merge)[1])
-        self.assertIn("relay couldn't read this PR on GitHub", self.bash("N=3; gh pr merge $N --squash")[1])  # which one?
+        self.assertIn("relay couldn't read this PR on GitHub", self.bash("gh pr merge $N --squash")[1])  # which one?
+        self.assertNotIn("relay couldn't read this PR on GitHub", self.bash("N=3; gh pr merge $N --squash")[1])
         self.answer(None)  # GitHub doesn't answer
         said, why, _ = self.bash(merge)
         self.assertEqual(said, "ask")
@@ -739,10 +762,17 @@ class ThePullRequest(Case):
     def test_a_release_needs_no_review_of_its_own(self):
         """Every change between the two long-lived branches had its own pull request, and its own review."""
         add_config(self.repo, extra=dict(GITHUB, repo={"base_branch": "staging", "release_branch": "main", "release_model": "branches"}))
-        for head, base, want in (("staging", "main", False), ("main", "staging", False), ("feature/14-link", "staging", True)):
+        for head, base, want in (("staging", "main", False), ("main", "staging", False), ("feature/14-link", "staging", True), ("staging", "feature/x", False)):
             self.page(headRefName=head, baseRefName=base)
             said, why, _ = self.bash("gh pr merge 3 --merge", cwd=self.repo)
             self.assertEqual("has no independent review" in why, want, (head, base, said, why))
+            self.assertEqual("see first that both owners have approved that release" in why, base == "main", (head, base, said, why))
+            self.assertEqual(said == "deny", want, (head, base, why))
+        for base in ("main", "staging"):  # a hotfix goes into both, and the first is Production
+            self.page(headRefName="hotfix/login", baseRefName=base, reviews=[REVIEW])
+            for command in ("gh pr merge 3 --merge", "gh pr merge hotfix/login --merge"):
+                said, why, _ = self.bash(command, cwd=self.repo)
+                self.assertEqual("see first that both owners have approved that release" in why, base == "main", (base, command, said, why))
 
     def test_a_merge_takes_an_engineering_role(self):
         self.seen("in_review", record=ROWS)

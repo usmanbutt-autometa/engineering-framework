@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PostToolUse and PostToolUseFailure hook for Bash: posts to the project room what the guard noted about a command it
-let run (a deploy, a merge, a PR opened: room.queue_events), once the command has succeeded, and drops it when the
+let run (a merge, a workflow run, a PR opened: room.queue_events), once the command has succeeded, and drops it when the
 command failed. hooks.json runs Python only while the session's pending file (<TMPDIR or /tmp>/relay-room-<session>)
 exists, so every other Bash call costs a shell test and nothing more; the file goes when its last entry is taken.
 

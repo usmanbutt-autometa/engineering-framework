@@ -694,12 +694,13 @@ class Tickets:
 
     def need_released(self, title, commit=None, same=None):
         """The approved release with this version, or Refused: every owner has approved it as it is now, all that's in it
-        is still passed, and commit (when given) is the one it names, or same(its commit, commit) says it holds the same."""
+        is still passed (or out already: its tag is pushed again, or its notes are published after it), and commit (when given)
+        is the one it names, or same(its commit, commit) says it holds the same."""
         release = next((i for i in self.tool.find("release") if i.title == title and i.stage != "cancelled"), None)
         if release is None:
             raise Refused(f"there's no release {title}: both owners approve one before it goes out (create release)")
         release = self.tool.get(release.id)  # as it is now: a list may give a text that was read before
-        self.need_approved_release(release)
+        self.need_approved_release(release, out=True)
         planned = COMMIT_RE.search(plain(release.body)).group(1)
         if commit and commit != planned and not (same and same(planned, commit)):
             raise Refused(f"{release} was approved for commit {planned[:7]}, and this is {commit[:7]}")

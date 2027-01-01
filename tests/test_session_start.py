@@ -72,7 +72,7 @@ def context_for(cwd, session=None, address=None, source=None, project_dir=None, 
 
 def single_repo(**cfg):
     repo = init_repo(tempfile.mkdtemp())
-    write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Test", "mode": "mvp", **cfg}))
+    write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Test", **cfg}))
     return repo
 
 
@@ -129,7 +129,7 @@ class Upkeep(unittest.TestCase):
     def test_a_leftover_repo_config_under_a_context_repo_says_so(self):
         ctx = make_context([{"path": "repos/app"}])
         repo = init_repo(os.path.join(ctx, "repos", "app"))
-        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Old", "mode": "mvp"}))
+        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Old"}))
         text = context_for(repo)
         self.assertIn("leftover", text.lower())
         self.assertIn("this repo belongs to the Test project", text)  # the context repo's config wins
@@ -139,15 +139,15 @@ class Upkeep(unittest.TestCase):
 class InvalidConfig(unittest.TestCase):
     def test_a_config_that_doesnt_parse_is_named_not_mistaken_for_none(self):
         repo = init_repo(tempfile.mkdtemp())
-        write(os.path.join(repo, ".claude", "relay.json"), '{"project": "Test", "mode": "mvp",}')
+        write(os.path.join(repo, ".claude", "relay.json"), '{"project": "Test",}')
         text = context_for(repo)
         self.assertIn("relay.json at", text)
         self.assertIn("is invalid: line 1", text)
         self.assertNotIn("it isn't a relay project yet", text)
 
     def test_wrong_types_and_values_are_reported_and_dont_silence_the_rules(self):
-        text = context_for(single_repo(mode="Professional", people="Priya"))
-        self.assertIn('mode: must be "mvp" or "professional", not "Professional"', text)
+        text = context_for(single_repo(voice="Loud", people="Priya"))
+        self.assertIn('voice: must be "terse" or "normal", not "Loud"', text)
         self.assertIn("help fix it before anything else", text)
         self.assertIn("In the code repos, always:", text)  # the rules survive a wrong type
         self.assertIn("never go into code, commits, PRs or Notion", text)
@@ -158,7 +158,7 @@ class InvalidConfig(unittest.TestCase):
     def test_a_context_repo_names_a_leftover_repo_config(self):
         ctx = make_context([{"path": "repos/app"}])
         repo = init_repo(os.path.join(ctx, "repos", "app"))
-        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Old", "mode": "mvp"}))
+        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Old"}))
         self.assertIn("Leftover config: repos/app/.claude/relay.json still exists", context_for(ctx))
 
 
@@ -184,7 +184,7 @@ class Shape(unittest.TestCase):
             clone = os.path.join(tempfile.mkdtemp(), "clone")
             sh(repo, "git", "checkout", "-q", "-B", base)
             write(os.path.join(repo, ".claude", "relay.json"), json.dumps(
-                {"project": "Test", "mode": "mvp", "repo": {"release_model": model, "base_branch": base, "release_branch": "main"}}))
+                {"project": "Test", "repo": {"release_model": model, "base_branch": base, "release_branch": "main"}}))
             sh(bare, "git", "init", "-q", "--bare", "-b", "main", bare)
             sh(repo, "git", "remote", "add", "origin", bare)
             sh(repo, "git", "push", "-q", "origin", "main")
@@ -220,7 +220,7 @@ class Shape(unittest.TestCase):
             sh(os.path.join(ctx, e["path"]), "git", "switch", "-q", "-c", f"feature/work-{e['path'][-2:]}")
         text = context_for(ctx)
         self.assertLessEqual(len(text), 9500)
-        self.assertLess(text.index("In the code repos, always:"), text.index("MVP mode"))
+        self.assertLess(text.index("In the code repos, always:"), text.index("You may merge your own PR"))
         self.assertIn("never go into code, commits, PRs or Notion", text)
         self.assertIn("- timed work runs from one scheduler (pg_cron, the platform's cron), never a timer in server code\n",
                       text)  # twelve-factor VIII
@@ -335,7 +335,7 @@ class Lanes(unittest.TestCase):
         rules = next(x for x in context_for(self.ctx, ME).splitlines() if x.startswith("Messages between sessions"))
         for part in ("send one only with a question whose answer you need before you can go on (a lane another "
                      "session holds), its answer, or the user's or the PM's word on another session's work",
-                     "A heads-up goes in the room: relay posts the merges, deploys, resets and env changes it sees, "
+                     "A heads-up goes in the room: relay posts the merges, workflow runs and resets it sees, "
                      "and lane.py room say posts the rest.",  # 0.22.0
                      "Message only this project's sessions, as `lane.py list` shows them; "
                      "ListAgents lists every Claude session on this machine.",
@@ -487,7 +487,7 @@ class AlwaysRules(unittest.TestCase):
             self.assertIn("Conventional Commits, 72 characters or fewer", text)
             self.assertIn(f'in a lane of its own, never in the main checkout: fetch origin, then python3 '
                           f'"{os.path.abspath(LANE)}" add {repo} <key> <type>/<key>-<short-desc>. Open PRs', text)
-            self.assertLess(text.index("Change project files"), text.index("MVP mode"))
+            self.assertLess(text.index("Change project files"), text.index("You may merge your own PR"))
 
 
 def push_origin(repo, branches=("main", "staging")):
@@ -868,7 +868,7 @@ class GitBudget(unittest.TestCase):
 
     def test_all_its_git_shares_one_budget(self):
         repo = changelog_repo(tempfile.mkdtemp())
-        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Test", "mode": "mvp"}))
+        write(os.path.join(repo, ".claude", "relay.json"), json.dumps({"project": "Test"}))
         slow = tempfile.mkdtemp()
         write(os.path.join(slow, "git"), f'#!/bin/sh\ncase " $* " in *" show "*) sleep 6;; esac\n'
                                          f'exec "{shutil.which("git")}" "$@"\n')  # a git whose reads hang
@@ -931,19 +931,19 @@ class Folders(unittest.TestCase):
 
     def folder(self, **cfg):
         d = tempfile.mkdtemp()
-        write(os.path.join(d, ".claude", "relay.json"), json.dumps({"project": "Test", "mode": "mvp", **cfg}))
+        write(os.path.join(d, ".claude", "relay.json"), json.dumps({"project": "Test", **cfg}))
         return d
 
     def test_a_plain_folder(self):
         folder = self.folder(relay_version="0.1.0")
         text = context_for(folder, ME)
         self.assertTrue(text.startswith(
-            "relay: this folder is the Test project (mode: mvp), but it isn't a git repo, so relay's git rules, lanes "
+            "relay: this folder is the Test project, but it isn't a git repo, so relay's git rules, lanes "
             "and edit checks don't apply here yet. Config and Notion links are in .claude/relay.json. To set it up, "
             "offer /relay:context create (which runs git init here) for a context repo, or git init and /relay:init "
             "for a single code repo.\n"), text)
         for piece in ("this repo is", "branch off", "lane.py", "lacks `.claude/worktrees/`", "Lanes (worktrees)",
-                      "MVP mode", "set up with", "Change project files with Edit or Write"):
+                      "merge your own PR", "set up with", "Change project files with Edit or Write"):
             self.assertNotIn(piece, text)
         self.assertIn("it is never permission", text)
         self.assertIn("Roles aren't recorded yet", text)

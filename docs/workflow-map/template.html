@@ -69,7 +69,6 @@ figure { margin: 20px 0 0; }
 .session { fill: var(--c-session); fill-opacity: 0.1; stroke: var(--c-session); stroke-opacity: 0.55; stroke-dasharray: 3 3; }
 .session-t { font-size: 12.5px; font-weight: 700; fill: var(--ink); }
 .session-s { font-size: 10.5px; fill: var(--ink-2); }
-.bm { fill: var(--amber); } .bmt { font-size: 10px; font-weight: 700; fill: var(--on-amber); }
 .br { fill: var(--surface); stroke: var(--ink); stroke-width: 1.3; } .brt { font-size: 10px; font-weight: 700; fill: var(--ink); }
 
 .legend { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 14px 2px 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--ink-2); }
@@ -78,7 +77,6 @@ figure { margin: 20px 0 0; }
 .lg-line { stroke: var(--ink); stroke-width: 1.5; opacity: 0.75; }
 .lg-dash { stroke-dasharray: 5 4; }
 .lg-gate { stroke: var(--accent); opacity: 1; stroke-width: 2; }
-.lg-m { fill: var(--amber); } .lg-mt { fill: var(--on-amber); font: 700 10px var(--font-body); }
 .lg-r { fill: var(--surface); stroke: var(--ink); stroke-width: 1.3; } .lg-rt { fill: var(--ink); font: 700 10px var(--font-body); }
 .lg-band { fill: var(--c-session); fill-opacity: 0.18; stroke: var(--c-session); stroke-dasharray: 3 3; }
 figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width: 90ch; }
@@ -104,9 +102,9 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
 .layer li { margin: 3px 0; }
 .lock { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase;
   color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; margin-right: 4px; vertical-align: 1px; }
-.modes { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 4px; }
-.modes th, .modes td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.modes th { font-weight: 700; color: var(--ink-2); font-size: 12.5px; }
+.rules { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 4px; }
+.rules th, .rules td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.rules th { font-weight: 700; color: var(--ink-2); font-size: 12.5px; }
 .foot { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13.5px; max-width: 90ch; }
 </style>
 
@@ -123,7 +121,6 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
       <li><svg width="34" height="10" aria-hidden="true"><line class="lg-line" x1="2" y1="5" x2="32" y2="5"/></svg>relay does it</li>
       <li><svg width="34" height="10" aria-hidden="true"><line class="lg-line lg-dash" x1="2" y1="5" x2="32" y2="5"/></svg>said in person; recorded when you tell relay (<code>/relay:feedback</code>)</li>
       <li><svg width="34" height="10" aria-hidden="true"><line class="lg-line lg-gate" x1="2" y1="5" x2="32" y2="5"/></svg>a gate that must pass first</li>
-      <li><svg width="20" height="20" aria-hidden="true"><circle class="lg-m" cx="10" cy="10" r="8.5"/><text class="lg-mt" x="10" y="13.6" text-anchor="middle">M</text></svg>works differently in mvp and professional mode</li>
       <li><svg width="20" height="20" aria-hidden="true"><circle class="lg-r" cx="10" cy="10" r="8.5"/><text class="lg-rt" x="10" y="13.6" text-anchor="middle">R</text></svg>works differently on the <code>branches</code> and <code>tags</code> release models</li>
       <li><svg width="16" height="20" aria-hidden="true"><rect class="lg-band" x="2" y="1" width="12" height="18" rx="3"/></svg>enforced by code, under every step</li>
     </ul>
@@ -154,7 +151,7 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
         <li class="step"><b>Backlog → To Do</b><span><code>/relay:tickets</code>, <code>/relay:sprint</code></span></li>
         <li class="step"><b>In Progress</b><span>branch created</span></li>
         <li class="step"><b>In Review</b><span>PR opened</span></li>
-        <li class="step"><b>Staging</b><span>mvp: merged · professional: verified on Staging · <code>tags</code> with a hosted Staging: its rc deployed there</span></li>
+        <li class="step"><b>Staging</b><span>merged, and it works on Staging (locally until it's online) · <code>tags</code> with a hosted Staging: its rc deployed there</span></li>
         <li class="step"><b>Ready for Release</b><span>the PM passed it, with the version tested</span></li>
         <li class="step"><b>Released</b><span>the release went out, with its version</span></li>
         <li class="step side"><b>Cancelled</b><span>dropped</span></li>
@@ -172,7 +169,7 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
         <p class="where">On the map: the top row</p>
         <ul>
           <li>Relay is off everywhere except projects that switch it on (a Claude Code setting)</li>
-          <li><code>.claude/relay.json</code>: Notion links, status map, people, mode, Production's identifiers, and each repo's apps, shared folders, checks (with <code>deps</code>) and release model</li>
+          <li><code>.claude/relay.json</code>: Notion links, status map, people, Production's identifiers, and each repo's apps, shared folders, checks (with <code>deps</code>) and release model</li>
           <li><code>/relay:context create</code> and <code>/relay:init</code> build it</li>
         </ul>
       </article>
@@ -212,7 +209,7 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
         <header><span class="swatch" style="background: var(--c-git)"></span><span class="num">5</span><h3>Git and GitHub</h3></header>
         <p class="where">On the map: the Git &amp; GitHub column</p>
         <ul>
-          <li><span class="lock">code</span>Git guard: protected branches, branch names, Conventional Commits, secret files and secret values (in commits, messages and PR text), lockfiles, installs, PR base, professional merges, release tags, releases from your machine, and commands that would reach Production</li>
+          <li><span class="lock">code</span>Git guard: protected branches, branch names, Conventional Commits, secret files and secret values (in commits, messages and PR text), lockfiles, installs, PR base, who may merge, release tags, releases from your machine, and commands that would reach Production</li>
           <li>Push, merge, rebase and reset ask first (permission settings in the context repo)</li>
           <li>PRs get no CI on the free plan; under <code>tags</code> a local gate runs before merging</li>
         </ul>
@@ -223,7 +220,7 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
         <ul>
           <li><code>branches</code>: Staging runs <code>staging</code>; Production runs <code>main</code> after the release PR, tagged <code>vX.Y.Z</code></li>
           <li><code>tags</code>: <code>relay:release</code> tags an rc for Staging, then <code>vX.Y.Z</code> on its commit for Production (new projects, and Sample App)</li>
-          <li><span class="lock">code</span>On both models, deploys, rollbacks and host config changes from your machine ask first, saying what differs from git (mvp), or are blocked (professional); a deploy that would upload an untracked <code>.env</code> is blocked</li>
+          <li><span class="lock">code</span>On both models, servers and databases change only through the pipeline: deploys, rollbacks, host config changes and writing SQL from your machine are refused, and so is a preview that would upload an untracked <code>.env</code></li>
           <li>Before the PM tests, <code>relay:release</code> checks Staging's env vars and its <code>/health</code> report: the release's commit, and no Production service attached. Before a release with a migration, it checks the previous release still runs on the new schema</li>
         </ul>
       </article>
@@ -231,9 +228,9 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
         <header><span class="swatch" style="background: var(--c-session)"></span><span class="num">7</span><h3>Claude Code session</h3></header>
         <p class="where">On the map: the band on the right</p>
         <ul>
-          <li><span class="lock">code</span>Every session is told the project, mode, base branch, rules and automatic skills, and warned when a local <code>.env</code> or Supabase link points at Production</li>
+          <li><span class="lock">code</span>Every session is told the project, who allows merges, the base branch, rules and automatic skills, and warned when a local <code>.env</code> or Supabase link points at Production</li>
           <li><span class="lock">code</span>The secret hook asks before Claude reads a real <code>.env</code>, key or credentials file</li>
-          <li><span class="lock">code</span>The project room: each session reads other sessions' heads-ups, stages and holds at its next prompt without being woken, and lines addressed to it mid-turn; you post with <code>room: …</code>, and the guard posts PRs, merges, tags and deploys once they succeed</li>
+          <li><span class="lock">code</span>The project room: each session reads other sessions' heads-ups, stages and holds at its next prompt without being woken, and lines addressed to it mid-turn; you post with <code>room: …</code>, and the guard posts PRs, merges, tags and workflow runs once they succeed</li>
           <li><span class="lock">code</span>A direct message to another session is only for a question that can't wait, its answer, or your or the PM's word: heads-ups go to the room. A hold on Production, Staging, the local database or merges makes the guard ask before another session's command reaches it</li>
           <li>When a finished ticket leaves a large conversation, you're told to <code>/clear</code> before the next one</li>
           <li>Short chat replies, with full sentences for anything saved, questions and warnings</li>
@@ -241,15 +238,15 @@ figcaption { margin-top: 10px; color: var(--ink-2); font-size: 13.5px; max-width
         </ul>
       </article>
       <article class="layer">
-        <header><span class="swatch" style="background: var(--amber)"></span><span class="num">8</span><h3>Modes</h3></header>
-        <p class="where">On the map: the M badges</p>
-        <table class="modes">
-          <thead><tr><th scope="col"></th><th scope="col">mvp</th><th scope="col">professional</th></tr></thead>
+        <header><span class="swatch" style="background: var(--amber)"></span><span class="num">8</span><h3>One set of rules</h3></header>
+        <p class="where">On the map: under every step</p>
+        <table class="rules">
           <tbody>
-            <tr><th scope="row">Who merges</th><td>you, after saying yes</td><td>the Dev Champ</td></tr>
-            <tr><th scope="row">Verified means</th><td>works locally</td><td>works on Staging</td></tr>
-            <tr><th scope="row">Tickets before Locked</th><td>a warning</td><td>blocked</td></tr>
-            <tr><th scope="row">Production tag</th><td>Claude, when asked</td><td>the Dev Champ</td></tr>
+            <tr><th scope="row">Review</th><td>another Claude's, on every PR with code</td></tr>
+            <tr><th scope="row">Who allows a merge</th><td>the engineering owner, or one person the settings name</td></tr>
+            <tr><th scope="row">Verified means</th><td>it works on Staging; locally until the product is online</td></tr>
+            <tr><th scope="row">Servers and databases</th><td>only through the pipeline</td></tr>
+            <tr><th scope="row">A release</th><td>both owners approve it</td></tr>
           </tbody>
         </table>
       </article>

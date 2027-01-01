@@ -25,7 +25,7 @@ The report is a sub-page of the active sprint. If no sprint is active, say so an
 
 ## 4. Stay honest
 - Don't count anything as shipped unless it's `ready_for_release` or `released`. That's the template's rule. Tickets that reached `staging` in the period still go in §5, marked "reached Staging (not shipped)".
-- In `mvp` mode, say what "Staging" means for each repo, from `ENVIRONMENTS.md`: with no hosted Staging, merged into the base branch and verified locally, not deployed; under `branches` with a hosted Staging, merged into `staging`, which deploys it there; under `tags` with a hosted Staging, deployed there in an rc.
+- Say what "Staging" means for each repo, from `ENVIRONMENTS.md`: with no hosted Staging, merged into the base branch and verified on its preview, or locally while nothing is online, not deployed; under `branches` with a hosted Staging, merged into `staging`, which deploys it there; under `tags` with a hosted Staging, deployed there in an rc.
 - If there's no previous report to diff against, say the period's changes are estimated from last-edited times. Tickets have no such property: fetch each ticket in scope for its last-edited time. For §6, find the bugs created in the period with SQL on `createdTime` (`notion.md`, "Created and edited times").
 
 ## 5. Create it

@@ -183,9 +183,11 @@ class Events(Base):
     def test_a_merge_and_an_auto_merge(self):
         self.assertEqual(self.events("gh pr merge 12 --squash"),
                          [{"text": "merged PR #12 into staging", "refs": {"target": "merges", "pr": 12}}])
-        events = self.events("gh pr merge https://github.com/o/r/pull/12 --squash --auto")  # it asks: queued anyway
-        self.assertEqual(events, [{"text": "set PR #12 to merge into staging when its checks pass",
-                                   "refs": {"target": "merges", "pr": 12}}])
+        merge = "gh pr merge https://github.com/o/r/pull/12 --squash --auto"  # it asks: queued anyway
+        self.assertEqual(self.texts(merge), ["set PR #12 of o/r to merge into staging when its checks pass"])  # is this o/r? Nothing says so
+        sh(self.repo, "git", "remote", "add", "origin", "https://github.com/o/r.git")
+        self.assertEqual(self.events(merge), [{"text": "set PR #12 to merge into staging when its checks pass",
+                                               "refs": {"target": "merges", "pr": 12}}])
         self.env["RELAY_TEST_GH_PR"] = json.dumps({"headRefName": "staging", "baseRefName": "main"})
         self.assertEqual(self.texts("gh pr merge 13 --merge"), ["merged PR #13 into main"])  # the release PR
         self.env["RELAY_TEST_GH_PR"] = json.dumps({"headRefName": "feature/y", "baseRefName": "feature/x"})
@@ -203,33 +205,17 @@ class Events(Base):
         self.assertEqual(self.events("git push origin refs/tags/v1.2.0", cwd=tags),
                          [{"text": "pushed release tag v1.2.0", "refs": {"target": "production"}}])
 
-    def test_deploys_name_the_app_and_the_environment(self):
-        self.assertEqual(self.events("vercel --prod"),
-                         [{"text": "ran a Vercel production deploy (Production)", "refs": {"target": "production"}}])
-        self.assertEqual(self.events("fly deploy -a bot-api"), [{"text": "ran a Fly.io deploy for bot-api", "refs": {}}])
-        add_config(self.repo, extra={"apps": [{"name": "web", "dir": "app"}]})
-        os.makedirs(os.path.join(self.repo, "app"))
-        self.assertEqual(self.texts("vercel --prod --cwd app"), ["ran a Vercel production deploy for web (Production)"])
-        self.assertEqual(self.texts("cd app && vercel deploy --target staging"),
-                         ["ran a Vercel deploy to its staging environment for web (Staging)"])
-        self.assertEqual(self.texts("supabase db push --linked --yes"),
-                         ["pushed local migrations to the linked Supabase project"])
-        self.assertEqual(self.texts("supabase functions deploy notify"), ["ran a Supabase Edge Functions deploy for notify"])
-        self.assertEqual(self.events("vercel promote https://app-abc.vercel.app"),
-                         [{"text": "ran a Vercel promotion to production (Production)", "refs": {"target": "production"}}])
-        self.assertEqual(self.texts("vercel"), [])  # a preview isn't a release
-
-    def test_hosted_sql_and_production_identifiers(self):
-        self.assertEqual(self.events("psql -h db.example.com -c 'delete from t'"),
-                         [{"text": "ran SQL by hand on the database at db.example.com", "refs": {}}])
-        self.assertEqual(self.texts("supabase db query --linked --yes 'delete from t'"),
-                         ["ran SQL by hand on the linked Supabase project"])
-        self.assertEqual(self.texts("PGOPTIONS='-c default_transaction_read_only=on' psql -h db.example.com -c "
-                                    "'select 1'"), [])  # read-only: no line, no question
-        add_config(self.repo, extra={"production": {"identifiers": ["db.prod-example.com"]}})
-        self.assertEqual(self.events("psql -h db.prod-example.com -c 'delete from t'"),
-                         [{"text": "ran SQL by hand on the database at db.prod-example.com (Production)",
-                           "refs": {"target": "production"}}])
+    def test_a_restart_names_the_app(self):
+        """What runs there stays the same, so it's no release: a line, and no question."""
+        self.allowed("fly apps restart bot")
+        self.assertEqual(self.events("fly apps restart bot"), [{"text": "restarted a Fly app's Machines for bot", "refs": {}}])
+        self.assertEqual(self.texts("fly machine restart 148e -a bot"), ["restarted a Fly app's Machines for bot"])
+        self.assertEqual(self.texts("flyctl machines restart 148e"), ["restarted a Fly app's Machines"])
+        add_config(self.repo, extra={"apps": [{"name": "web", "dir": "app"}, {"name": "voice", "dir": "bot"}]})
+        os.makedirs(os.path.join(self.repo, "bot"))
+        self.assertEqual(self.texts("cd bot && fly machine restart 148e"), ["restarted a Fly app's Machines for voice"])
+        self.assertEqual(self.texts("fly machine restart 148e"), ["restarted a Fly app's Machines"])
+        self.assertEqual(self.texts("vercel"), [])  # a preview changes no server
 
     def test_an_older_hook_list_queues_nothing(self):
         """A session that hasn't reloaded relay's hooks since before 0.22.0 has no hook to post its lines after the
@@ -258,35 +244,18 @@ class Events(Base):
         self.assertEqual(self.texts("supabase stop"), ["stopped the local database"])
         self.assertEqual(self.texts("supabase stop --no-backup"), ["stopped the local database and deleted its data"])
         self.assertEqual(self.texts("supabase migration down"), ["migrated the local database down"])
-        self.assertEqual(self.texts("supabase db reset --linked --yes"), ["reset the linked Supabase project"])
-
-    def test_host_config_changes_name_keys_never_values(self):
-        self.assertEqual(self.events("vercel env add BOT_URL production < url.txt"),
-                         [{"text": "changed a Vercel environment's variables: BOT_URL (Production)",
-                           "refs": {"target": "production"}}])
-        texts = self.texts("fly secrets set BOT_URL=https://bot.example.com LOG_LEVEL=debug -a bot")
-        self.assertEqual(texts, ["changed a Fly app's secrets: BOT_URL, LOG_LEVEL"])
-        texts += self.texts("netlify env:set API_URL https://api.example.com --context production")
-        self.assertEqual(texts[-1], "changed a Netlify site's environment variables: API_URL (Production)")
-        texts += self.texts("supabase secrets unset OLD_KEY --project-ref abcdefghijklmnopqrst")
-        self.assertEqual(texts[-1], "changed a hosted Supabase project's secrets: OLD_KEY")
-        texts += self.texts("gh secret set DEPLOY_HOOK --env production < hook.txt")
-        self.assertEqual(texts[-1], "changed GitHub Actions secrets: DEPLOY_HOOK (Production)")
-        self.assertFalse([t for t in texts if "example.com" in t or "debug" in t], texts)
 
     def test_nothing_is_queued_for_a_refused_command(self):
-        for command in ("vercel --prod && git push origin main", "supabase db reset; git push origin staging",
-                        "gh pr merge 3 --merge --delete-branch"):
+        for command in ("fly apps restart bot && git push origin main", "supabase db reset; git push origin staging",
+                        "gh pr merge 3 --merge --delete-branch", "supabase db reset && vercel --prod", "vercel env add BOT_URL production",
+                        "supabase db reset && psql -h db.example.com -c 'delete from t'"):
             self.refused(command)
             self.assertFalse(os.path.exists(self.pending_file()), command)
-        pro = make_repo(mode="professional")
-        self.refused("vercel --prod", cwd=pro)
-        self.assertFalse(os.path.exists(self.pending_file()))
 
     def test_each_command_by_its_own_id_and_nested_ones_too(self):
-        self.guard("bash -c 'vercel --prod'", tool_use_id="toolu_B")
-        self.assertEqual([e["text"] for e in self.queued("toolu_B")], ["ran a Vercel production deploy (Production)"])
-        self.after("toolu_B", event="PostToolUseFailure")  # a deploy that failed posts nothing
+        self.guard("bash -c 'fly apps restart bot'", tool_use_id="toolu_B")
+        self.assertEqual([e["text"] for e in self.queued("toolu_B")], ["restarted a Fly app's Machines for bot"])
+        self.after("toolu_B", event="PostToolUseFailure")  # one that failed posts nothing
         self.guard("supabase db reset", tool_use_id="toolu_A")
         self.assertEqual([e["text"] for e in self.queued("toolu_A")], ["reset the local database"])
         self.after("toolu_A")
@@ -296,7 +265,8 @@ class Events(Base):
     def test_a_declined_commands_lines_go_at_the_next_bash_call(self):
         """A command the user declines at its question never gets a PostToolUse: the next Bash call of the same
         conversation takes its entry away, so the hook stops running Python, and a subagent's stay its own."""
-        self.asked("vercel --prod", tool_use_id="toolu_declined")
+        self.asked("gh workflow run deploy.yml", tool_use_id="toolu_declined")
+        self.assertEqual(len(self.queued("toolu_declined")), 1)
         self.guard("supabase db reset", tool_use_id="toolu_sub", agent="agent-1")  # a subagent's, still running
         self.assertEqual(self.after("toolu_ls")[:3], (0, {}, ""))  # the main conversation's next call: ls
         self.assertEqual(self.queued("toolu_declined"), [])
@@ -321,38 +291,10 @@ class Events(Base):
 
 
 class NoValues(Base):
-    """A line names IDs, names and keys of their shapes, never a value: not an option's value (vercel env add --value),
-    not a word an option relay doesn't know may have taken, not a database host that isn't a host's name."""
-
-    def test_an_options_value_is_no_key(self):
-        self.assertEqual(self.events("vercel env add --value hunter2pass MY_KEY production"),
-                         [{"text": "changed a Vercel environment's variables: MY_KEY (Production)",
-                           "refs": {"target": "production"}}])
-        self.assertEqual(self.texts("vercel env update --value s3cr3t_v4lue API_TOKEN production --yes"),
-                         ["changed a Vercel environment's variables: API_TOKEN (Production)"])
-        self.assertEqual(self.texts("netlify env:set --context production API_URL https://api.example.com"),
-                         ["changed a Netlify site's environment variables: API_URL (Production)"])
-        self.assertEqual(self.texts("supabase secrets set --project-ref abcdefghijklmnopqrst BOT_URL=x --linked"),
-                         ["changed a hosted Supabase project's secrets: BOT_URL"])
-
-    def test_a_word_an_unknown_option_may_take_is_no_key(self):
-        for command in ("vercel env add --frobnicate hunter2pass MY_KEY production",
-                        "netlify env:set --frobnicate hunter2pass API_URL x",
-                        "gh secret set --frobnicate hunter2pass DEPLOY_HOOK"):
-            texts = self.texts(command)
-            self.assertEqual(len(texts), 1, command)
-            self.assertNotIn("hunter2pass", texts[0], command)
-            self.assertNotIn(":", texts[0], command)  # no key named
-
-    def test_a_host_that_isnt_one_isnt_repeated(self):
-        self.assertEqual(self.texts("psql -h 'db.example.com password=hunter2' -c 'delete from t'"),
-                         ["ran SQL by hand on a database host relay can't name"])
-        self.assertEqual(self.texts("psql -h 10.1.2.3 -c 'delete from t'"),
-                         ["ran SQL by hand on the database at 10.1.2.3"])
+    """A line names IDs and names of their shapes, never a value."""
 
     def test_other_names_of_another_shape_arent_repeated(self):
-        self.assertEqual(self.texts("vercel deploy --target 'staging password=x'"),
-                         ["ran a Vercel deploy to a custom environment"])
+        self.assertEqual(self.texts("fly machine restart 148e -a 'bot password=x'"), ["restarted a Fly app's Machines"])
         self.assertEqual(self.texts("gh workflow run 'Deploy all; x=1' -f environment=staging"),
                          ["started a GitHub Actions workflow (Staging)"])
 
@@ -477,8 +419,8 @@ class NotEvents(Base):
 
 
 class MoreEvents(Base):
-    """A workflow run is a deploy's line; a redeploy, a restart, a Heroku or Workers config change and migrations
-    applied to the local database get one too, with no question of their own."""
+    """A workflow run is a deploy's line; migrations applied to the local database get one too, with no question of their
+    own."""
 
     def test_a_workflow_run_reaches_its_environments_hold(self):
         self.assertEqual(self.events("gh workflow run deploy.yml -f environment=production"),
@@ -491,21 +433,6 @@ class MoreEvents(Base):
         self.assertIn("This starts a GitHub Actions run", reason)
         self.assertIn("Production is held by Frontend", reason)
         self.assertNotIn("Production is held", self.asked("gh workflow run deploy.yml -f environment=staging")[3])
-
-    def test_host_commands_that_ask_nothing(self):
-        for command, text in (
-                ("railway redeploy -s api -y", "redeployed a Railway service's latest deployment for api"),
-                ("fly apps restart bot", "restarted a Fly app's Machines for bot"),
-                ("fly machine restart 148e -a bot", "restarted a Fly app's Machines for bot"),
-                ("heroku config:set FOO=hunter2 BAR=x -a app", "changed a Heroku app's config vars: FOO, BAR"),
-                ("heroku config:unset FOO -a app", "changed a Heroku app's config vars: FOO"),
-                ("wrangler secret put API_KEY --env production",
-                 "changed a Cloudflare Worker's secrets: API_KEY (Production)")):
-            self.assertEqual(self.texts(command), [text], command)
-            self.allowed(command)
-        room.hold(self.found, OTHER, "staging", "testing", name="Frontend")
-        self.assertIn("relay can't tell whether this goes to Staging or Production",
-                      self.asked("fly apps restart bot")[3])
 
     def test_migrations_applied_to_the_local_database(self):
         for command in ("supabase db push --local", "supabase migration up", "supabase migration up --local"):
@@ -554,14 +481,15 @@ class Holds(Base):
         self.assertTrue(reason.endswith('("release week"). Run this anyway?'), reason)
         self.assertIn("merges by the user since", self.guard("gh pr merge 12 --squash")[4])
 
-    def test_a_deploy_to_an_environment_relay_cant_name_may_reach_either(self):
+    def test_an_environment_relay_cant_name_may_be_either(self):
         room.hold(self.found, OTHER, "staging", "running the migration", name="Frontend")
-        reason = self.asked("fly deploy -a bot-api")[3]
+        reason = self.asked("fly apps restart bot-api")[3]
         self.assertIn('Staging is held by Frontend since ', reason)
         self.assertIn('("running the migration"), and relay can\'t tell whether this goes to Staging or Production. '
                       'Run this anyway?', reason)
-        self.assertNotIn("Staging is held", self.asked("vercel --prod")[3])  # Production: Staging's hold isn't asked
-        self.assertIn("Staging is held", self.asked("vercel deploy --target staging")[3])
+        deploy = "gh workflow run deploy.yml -f environment="
+        self.assertNotIn("Staging is held", self.asked(deploy + "production")[3])  # Production: Staging's hold isn't asked
+        self.assertIn("Staging is held", self.asked(deploy + "staging")[3])
 
     def test_this_sessions_own_hold_doesnt_ask_nor_after_a_clear(self):
         sock = socket_file()

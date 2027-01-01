@@ -289,7 +289,7 @@ class Size(unittest.TestCase):
 
     def test_a_project_folder_outside_git(self):
         folder = tempfile.mkdtemp()
-        write(os.path.join(folder, ".claude", "relay.json"), json.dumps({"project": "Test", "mode": "mvp"}))
+        write(os.path.join(folder, ".claude", "relay.json"), json.dumps({"project": "Test"}))
         env = dict(os.environ, TMPDIR=tempfile.mkdtemp())  # note_once's folder
         self.assertIn("450k", turn_end(folder, 450_000, env=env))
         self.assertIsNone(turn_end(folder, 460_000, env=env))

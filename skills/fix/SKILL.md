@@ -35,7 +35,7 @@ In a single repo, run `lane.py add . <key> …` from its root. Set it up and mar
 
 ## 4. Reproduce
 Steps 4 and 5 follow `relay:debugging`.
-Reproduce it locally, or on the staging deployment in `professional` mode. If you can't, note on the bug what you tried and ask the user for more detail. Never fix blind. Every lane shares the local database: a `supabase db reset` or `supabase stop --no-backup` there asks while other lanes exist, and is posted to the project room once it's done (lanes.md, "The room and messages").
+Reproduce it locally, or where it was found: on Staging, once there's one. If you can't, note on the bug what you tried and ask the user for more detail. Never fix blind. Every lane shares the local database: a `supabase db reset` or `supabase stop --no-backup` there asks while other lanes exist, and is posted to the project room once it's done (lanes.md, "The room and messages").
 
 ## 5. Find the root cause
 Start from a hypothesis and confirm it. A change that helps to find it, such as an extra log line, is fine in the bug's lane; relay lets nothing be committed before the fix is approved, so take it out again before you show the fix.
@@ -63,7 +63,7 @@ Mark the lane's stage (`lane.py stage building`) and follow `relay:test-first`.
 Commit and push as `/relay:implement` step 5 says: push at the first commit, then only when the PR opens and after merging the base in before the merge.
 
 ## 8. Ship
-Follow `/relay:implement` steps 6 to 8 (checks, docs, self-verify and review), then read `${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md` with the Read tool and follow it: the PR, the ticket's moves, the merge rules for the mode, and the lane's clean-up. The PR title is `fix(<scope>): …`. When it goes to `staging`, the note to the product owner has the exact steps that used to fail.
+Follow `/relay:implement` steps 6 to 8 (checks, docs, self-verify and review), then read `${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md` with the Read tool and follow it: the PR, the ticket's moves, the merge, and the lane's clean-up. The PR title is `fix(<scope>): …`. When it goes to `staging`, the note to the product owner has the exact steps that used to fail.
 
 ## 9. Report
 - the root cause in one line

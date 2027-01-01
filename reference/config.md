@@ -2,7 +2,7 @@
 
 A project's settings, one file, the same for everyone who works on it. It's committed at the code repo's root, or in the context repo when the product has several code repos (context-repo.md), and it changes like code does: in a PR that somebody reads (`/relay:init`, "Change a setting"). Whoever pulls has it.
 
-The hooks read it to decide whether a repo is a relay project, which rules apply, and which mode it's in.
+The hooks read it to decide whether a repo is a relay project, and which rules apply.
 
 - **The base branch's copy decides.** In a lane, the hooks go by the main checkout's file, not the lane's own, so a branch can't loosen the rules it's checked by, and a change counts once it's merged and pulled. Only while the main checkout has none, as when a project is being set up, does the lane's own count.
 - **Nothing personal goes in.** One person's role is kept on their own machine (tickets.md, "Who's acting"), and their own Claude Code settings in `.claude/settings.local.json`, which git ignores.
@@ -18,8 +18,7 @@ Sections: "Shape" · "Fields" · "Tickets on a board" · "The team's chat" · "I
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.31.0",
-  "mode": "mvp",
+  "relay_version": "0.35.0",
   "tracker": { "kind": "github", "repo": "your-org/sample-app" },
   "repo": {
     "github": "your-org/sample-app",
@@ -43,16 +42,15 @@ Sections: "Shape" · "Fields" · "Tickets on a board" · "The team's chat" · "I
 
 ## Fields
 
-`project`, `mode`, `tracker` and `repo` are what every project needs; the rest is there when the project has something to say.
+`project`, `tracker` and `repo` are what every project needs; the rest is there when the project has something to say.
 
 | Field | Meaning |
 |---|---|
 | `project` | The project's name, as session start and the skills show it |
 | `relay_version` | The relay version that last wrote or upgraded this config (`version` in relay's `.claude-plugin/plugin.json`), as N.N.N (`0.15.2`). `/relay:init` writes it. Session start compares it with the relay on this machine: an older project is offered the changes it missed, and a person whose relay is older than the project is told to update it |
-| `mode` | `mvp` or `professional`; see modes.md |
 | `tracker` | Where the tickets live. `kind` names the app, one that has a connector (`connectors/tickets/<kind>.py`), with what that one needs. `github`: issues in the repo that `repo` names (`"owner/name"`). `plane`: the project whose items' numbers start with `project`, up to 9 capitals and not ending in DOC (`"SHOP"` for SHOP-14; relay makes a second project beside it, SHOPDOC), in `workspace`, as in its address (`"acme"` for app.plane.so/acme); `url` only when the team runs Plane itself, its address (`"https://plane.example.com"`); and `keys`, the short names the project had before, if any. `notion`: the databases on the page at `page` (its address, from "Copy link"), whose items' numbers start with `project`, 2 to 6 capitals or digits (`"SHOP"` for SHOP-14 and SHOP-RD-3; not `RD`, `TAD`, `SPR`, `REL` or `MTG`, which relay puts after it), and `keys` as in Plane. They're read and changed only with the ticket actions (tickets.md), and what has to be right in the app is in "Tickets on a board". For the older ways, see "Projects without a connector" |
 | `chat` | Where relay tells the others when it's their turn. `kind` names the app, one that has a connector (`connectors/chat/<kind>.py`), with what that one needs. `slack`: the team's own app there by its Client ID, `app` (`"1234567890.1234567890"`), and the `channel`, by its link (`"https://acme.slack.com/archives/C0123456789"`). None of it is secret. How both are got is in "The team's chat". Missing means relay writes in no chat |
-| `people.dev_champ` | Who approves and merges every PR in `professional` mode, `{"name", "github"}`: relay calls them the Dev Champ. Not needed in `mvp` |
+| `people.dev_champ` | The one person who allows this project's merges, where that isn't the engineering owner: `{"name", "github"}`, their GitHub login. They look at every PR and merge it on GitHub, and relay refuses a merge by Claude (rules.md). Missing means that the engineering owner allows them, in their own session. Settings from before 0.35.0 may still have a `mode`: until it's taken out, who allows merges stays as it was (upgrades.md) |
 | `repo.github` | The code repo on GitHub, as `<owner>/<repo>`: what `gh -R`, `gh api repos/…` and the deployments lookups name |
 | `repo.release_model` | `tags` (main only; release tags mark what Staging and Production run) or `branches` (work merges into `staging`, then `main`). Missing means `branches`, so write it. See release-models.md, "Release models" |
 | `repo.base_branch` / `release_branch` | The branch work merges into, and the production branch. Under `tags`, `base_branch` is ignored: work branches off and merges into `release_branch` |
@@ -70,7 +68,7 @@ Sections: "Shape" · "Fields" · "Tickets on a board" · "The team's chat" · "I
 | `screens` | For comparing pages with their designs (screens.md): `references` (the site the designs are published at), `profiles` (each `{name, width, height, scale, engine, mobile, compare}`: `engine` `chromium` or `webkit`; `compare` false for a size the designs don't cover), `languages` (each `{code, dir, suffix}`, the first being the references' own), `language_cookie` (the cookie the app reads its language from) and `pairs_dir` (the folder, from the config's root, for each UI ticket's before/after pairs, such as `.relay/screenshots`: git-ignored, never committed; missing means no pairs; screens.md, "Before and after pairs") |
 | `voice` | `terse` (default): short chat replies, with full sentences for anything saved, questions, warnings and analysis. `normal` turns that off |
 
-**Checked, not trusted.** The hooks check this file's shape: bad JSON, a field of the wrong type, or a value outside its list (`mode` other than `mvp` or `professional`, `release_model` other than `branches` or `tags`, a production identifier shorter than 6 characters) is named at session start, with its line or field, and the guard asks before every push, merge, tag and deploy until it's fixed.
+**Checked, not trusted.** The hooks check this file's shape: bad JSON, a field of the wrong type, or a value outside its list (`release_model` other than `branches` or `tags`, a production identifier shorter than 6 characters) is named at session start, with its line or field, and the guard asks before every push, merge, tag and deploy until it's fixed.
 
 ## Tickets on a board
 
@@ -160,8 +158,7 @@ The same file, committed at `.claude/relay.json` in the context repo. Repo-speci
 ```json
 {
   "project": "Sample App",
-  "relay_version": "0.31.0",
-  "mode": "mvp",
+  "relay_version": "0.35.0",
   "tracker": { "kind": "github", "repo": "your-org/sampleapp-context" },
   "context": { "github": "your-org/sampleapp-context" },
   "repos": [
@@ -186,7 +183,7 @@ The same file, committed at `.claude/relay.json` in the context repo. Repo-speci
 | `context.github` | The context repo on GitHub, in the team's organisation |
 | `repos[].path` | Where the code repo sits, relative to the context repo |
 | `repos[].github`, `release_model`, `base_branch`, `release_branch`, `merge_method`, `apps`, `shared`, `checks` | As `repo`, `apps`, `shared` and `checks` above, per repo. Each repo has its own release model, so a new repo can start on `tags` while an older one stays on `branches` |
-| `repos[].dev_champ` | Optional `{ "name", "github" }`: this repo's Dev Champ, when it isn't `people.dev_champ`. The guard's professional-mode messages and the skills use it for that repo |
+| `repos[].dev_champ` | Optional `{ "name", "github" }`: who allows this repo's merges, when it isn't `people.dev_champ` |
 
 ## Projects without a connector
 
