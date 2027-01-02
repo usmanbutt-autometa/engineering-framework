@@ -1,7 +1,7 @@
 """relay's ticket actions on Notion, through its REST API.
 
 setup() makes a database for each sort of thing on the page the team keeps its tickets on (tracker.page), and links them: tickets, requirements,
-designs, sprints, releases, meetings and roadmaps (PARTS). An item is a page in one of them. Its stage, number, person and what it belongs to are
+designs, sprints, releases, meetings, roadmaps and reports (PARTS). An item is a page in one of them. Its stage, number, person and what it belongs to are
 properties, and so is what relay's texts say in a line of their own, such as a size, or in a list, such as what's in a sprint: apart() takes that
 out of a text, and joined() puts it back. The rest of the text is the page's own (notiontext.py). What relay says on an item is a row in one more
 database, Notes: an app isn't given a comment that somebody has resolved, and no approval may go with a click. What people write in Notion's own
@@ -46,7 +46,7 @@ KEY_VAR = "RELAY_NOTION_KEY"  # where a session nobody sits at has its key
 KEPT = plans.SEEN_FILE
 
 ITEMS, RDS, TADS, SPRINTS, RELEASES, MEETINGS, NOTES = "Tickets", "Requirements", "Designs", "Sprints", "Releases", "Meetings", "Notes"
-ROADMAPS = "Roadmaps"
+ROADMAPS, REPORTS = "Roadmaps", "Reports"
 TODO, DOING, OVER = "To-do", "In progress", "Complete"  # what a column means to Notion; the last is what's finished
 # {a database: (its picture, the kinds in it, what stands between the project's short name and the number in its items' numbers, its columns)}.
 PARTS = {
@@ -66,9 +66,10 @@ PARTS = {
     MEETINGS: ("\U0001f4ac", ("meeting",), "MTG", (("Expected", TODO, "default"), ("To Do Left", DOING, "yellow"), ("Done", OVER, "green"))),
     ROADMAPS: ("\U0001f5fa\ufe0f", ("roadmap",), "ROAD", (
         ("Draft", TODO, "default"), ("In Review", DOING, "purple"), ("Approved", DOING, "green"), ("Closed", OVER, "gray"), ("Cancelled", OVER, "red"))),
+    REPORTS: ("\U0001f4ca", ("report",), "RPT", (("Done", OVER, "green"),)),
 }
 # Those that came with a newer relay. A project set up before has none of them, and goes on without until somebody runs setup() or needs one.
-LATER = (ROADMAPS,)
+LATER = (ROADMAPS, REPORTS)
 IN = {kind: name for name, (_, kinds, _, _) in PARTS.items() for kind in kinds}
 MARKS = {**{name: mark for name, (_, _, mark, _) in PARTS.items()}, NOTES: "N"}
 STAGES = {**board.STAGES,  # the column of each stage, where it has another name than on one board for all
@@ -86,7 +87,7 @@ UNDER, SPRINT, RELEASE, FIRST, HAS, NEXT, DESIGN = "Requirement", "Sprint", "Rel
 SAID, TEXT, OWN, ROW = "Note", "Text", "relay", "No."
 LINK = {ITEMS: FIRST, SPRINTS: HAS, RELEASES: HAS}  # {a database: the property with the tickets that its items' texts name}
 ON = {ITEMS: "Ticket", RDS: "Requirement", TADS: "Design", SPRINTS: "Sprint", RELEASES: "Release", MEETINGS: "Meeting",
-      ROADMAPS: "Roadmap"}  # which a note is on
+      ROADMAPS: "Roadmap", REPORTS: "Report"}  # which a note is on
 NOW, SHARE = "This sprint", "Finished"  # what Notion works out: whether a ticket is in the running sprint, and how many of some tickets are out
 COLOURS = {"ticket": "green", "bug": "red", "ui": "yellow", "chore": "gray", "spike": "purple"}
 SIZES, PRIORITIES = (("small", "gray"), ("medium", "blue"), ("large", "purple")), (("urgent", "red"), ("high", "orange"), ("medium", "yellow"), ("low", "gray"))
@@ -115,7 +116,7 @@ VIEWS = {ITEMS: (("Board", "board", _CARD, None, STAGE), ("Mine", "board", _CARD
                  ("Bugs", "table", _LINE, {"property": KIND, "select": {"equals": board.KINDS["bug"]}}, None), ("All", "table", _LINE, None, None)),
          **{part: (("All", "table", shown, None, None),) for part, shown in (
              (RDS, (ID, STAGE, PRIORITY, DESIGN, HAS, SHARE, BY)), (TADS, (ID, STAGE, UNDER, BY)), (SPRINTS, (STAGE, DATES, GOAL, HAS, SHARE)),
-             (RELEASES, (STAGE, OUT, HAS, SHARE)), (MEETINGS, (DAY, STAGE, BY)), (ROADMAPS, (STAGE, BY)), (NOTES, (TEXT, *ON.values(), BY)))}}
+             (RELEASES, (STAGE, OUT, HAS, SHARE)), (MEETINGS, (DAY, STAGE, BY)), (ROADMAPS, (STAGE, BY)), (REPORTS, (BY,)), (NOTES, (TEXT, *ON.values(), BY)))}}
 ITS_OWN = "Default view"  # what Notion calls the view that it makes by itself
 HELLO = "relay keeps this page up to date. Drag a card, change a field or leave a comment, and relay sees it."
 
@@ -154,6 +155,14 @@ def connect(settings):
     if not page:
         raise Refused(f"tracker.page isn't the address of a page in Notion: {NEEDS['page']}")
     return Notion(page, settings["project"], settings.get("keys"), settings.get("kept_in"))
+
+
+def for_the_timer(settings):
+    """(what whoever sets up relay's timer does to give it a token of its own, the page where one is made): tickets.py's `timer`."""
+    return ("relay's timer reads the tickets on GitHub's own computers, so it needs a token there. Best is one of a member that's only for relay, and only on this "
+            "page: whoever may change this repo's workflows could use it. Yours will do as well, and then what it writes has your name.\n\n1. Open Notion, signed in as "
+            "that member, and press \u201cNew token\u201d. Name it \u201crelay's timer\u201d, choose your team's workspace, tick \u201cNotion API\u201d, and let it last a "
+            "year.\n2. Create it, copy it, and paste it here."), TOKENS
 
 
 def sign_in(settings):

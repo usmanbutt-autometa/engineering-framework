@@ -398,7 +398,7 @@ TRACKER_NAMES = {"notion": "Notion", "plane": "Plane", "github": "GitHub Issues"
 # The ones tickets.py has a connector for, and the setting in `tracker` that their items' numbers start with (SHOP-14), if any.
 ITEM_IDS = {"github": None, "plane": "project", "notion": "project"}
 # What stands between that and the number, where an app counts some kinds by themselves: a requirement is SHOP-RD-3 there.
-ITEM_MARKS = {"notion": ("RD", "TAD", "SPR", "REL", "MTG", "ROAD")}
+ITEM_MARKS = {"notion": ("RD", "TAD", "SPR", "REL", "MTG", "ROAD", "RPT")}
 ITEM_DOCS = {"plane": "DOC"}  # and what stands after the project's short name in the numbers of what people read, where that's a project of its own
 _MARKS, _DOCS = "|".join(m for marks in ITEM_MARKS.values() for m in marks), "|".join(ITEM_DOCS.values())
 ITEM_RE = re.compile(rf"([^\W_]+?)({_DOCS})?-(?:({_MARKS})-)?(\d+)", re.I)
@@ -427,6 +427,7 @@ FOUND_BY = {"plane": (("workspace", r"[\w.-]+", 'the workspace as in its address
                         'the project\'s short name in 2 to 6 capitals or digits, "SHOP" for SHOP-14'))}
 # The variable a session nobody sits at has its key in, for each app that needs one: Claude doesn't read those (guard_rules.KEY_VAR_RE).
 KEY_VARS = ("RELAY_PLANE_KEY", "RELAY_NOTION_KEY", "RELAY_SLACK_KEY")
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 # The apps for a team's chat that have a connector (connectors/chat/), and what each needs in `chat`: the setting, what it looks like, what that is.
 CHATS = {"slack": (("app", r"\d+\.\d+", 'the Client ID of the team\'s app there, two numbers with a dot between them, "1234567890.1234567890"'),
                    ("channel", r"(?:https?://[^/\s]+/(?:\S+/)?archives/)?[CG][A-Z0-9]{6,}(?:[/?#]\S*)?",
@@ -582,7 +583,7 @@ def _lists(out, d, prefix):
             return
         if item.get("dir") is None:
             out.append(f"{label}.dir: missing")
-        for key in ("dir", "lint", "typecheck", "test", "deps", "build", "secrets", "audit", "integration", "e2e",
+        for key in ("dir", "lint", "typecheck", "test", "deps", "build", "docs", "secrets", "audit", "integration", "e2e",
                     "node"):
             _typed(out, item, key, str, label + ".")
 
@@ -641,12 +642,25 @@ def validate(cfg):
         if chat.get("kind") is None:
             out.append("chat.kind: missing; it needs the app: " + " or ".join(f'"{k}"' for k in CHATS))
         _choice(out, chat, "kind", tuple(CHATS), "chat.")
+        _typed(out, chat, "reads", bool, "chat.")
         for key, like, what in CHATS.get(chat.get("kind"), ()) if isinstance(chat.get("kind"), str) else ():
             value = chat.get(key)
             if value is None:
                 out.append(f"chat.{key}: missing; it needs {what}")
             elif not isinstance(value, str) or not re.fullmatch(like, value.strip()):
                 out.append(f"chat.{key}: must be {what}, not {_shown(value)}")
+    _typed(out, cfg, "updates_without_review", bool)
+    if _typed(out, cfg, "reports", dict):
+        _choice(out, cfg["reports"], "day", DAYS, "reports.")
+        where = cfg["reports"].get("channel")
+        kind = cfg["chat"].get("kind") if isinstance(cfg.get("chat"), dict) else None
+        like = next((like for key, like, _ in CHATS.get(kind, ()) if key == "channel"), None) if isinstance(kind, str) else None
+        if where is not None and not (isinstance(where, str) and like and re.fullmatch(like, where.strip())):
+            out.append("reports.channel: must be a channel of the team's chat (`chat`), by its link, where whoever looks after several products reads the report of "
+                       f"each, not {_shown(where)}")
+    if _typed(out, cfg, "meetings", dict) | (cfg.get("working_days") is not None):
+        import rhythm  # here: most projects have neither
+        out += rhythm.problems(cfg)
     if _typed(out, cfg, "handoff", dict):
         for key in ("channel", "to"):
             _typed(out, cfg["handoff"], key, str, "handoff.")
@@ -1747,6 +1761,20 @@ def pid_start(pid):
                 out = None
         _starts[pid] = out or None
     return _starts[pid]
+
+
+def pid_args(pid):
+    """How the process pid was started: its program and what it was given, in a line, or None when that can't be told."""
+    try:
+        with open(f"/proc/{pid}/cmdline", encoding="utf-8", errors="replace") as f:  # Linux, where a small image may have no ps
+            return f.read().replace("\0", " ").strip() or None
+    except (OSError, ValueError):
+        pass
+    try:
+        p = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, encoding="utf-8", errors="replace", timeout=2) if pid_alive(pid) else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return p.stdout.strip() or None if p and p.returncode == 0 else None
 
 
 def pid_fields():

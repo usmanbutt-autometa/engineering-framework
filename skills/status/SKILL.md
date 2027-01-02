@@ -27,12 +27,15 @@ End with the one you'd start with, and why, and ask if you should. On their yes,
 ## 3. A question somebody asked them
 For one with no command, `show <id> --notes`, and put it to them with the answer you'd suggest. Then leave their answer where it was asked, on their yes: `note <id> --to <who asked> --text "<the answer>"`. An answer from the product owner that changes what people get changes the RD too: `/relay:rd`. A comment somebody wrote by hand is read out the same way, and answered, or taken to where it belongs.
 
+When `waiting` says that the answer came in the team's chat, read it to them, and on their yes `bring <id>` puts it where it was asked, as it was said.
+
 ## 4. Is git in step?
 Only in the engineering owner's session, when the project's code is here, and not when they asked about something narrower. Read, change nothing, and tell only what's off, a line each, after step 2. Anything that needs them now (a red base branch, Staging attached to Production) goes above everything else.
 
 From a context root, name each code repo (`git -C repos/<repo> …`, `gh … -R <owner/repo>`); in a single repo, run them bare from its root. First `git fetch origin --tags`, which changes only the local copies of GitHub's branches and tags. Then look at:
 
 - **The base branch's checks:** `gh run list --branch <base> --limit 1 --json status,conclusion,displayTitle,url`. Red comes before any new work.
+- **Newer versions that wait:** `gh pr list --author app/dependabot --json number,title,createdAt,url`. One that closes a known hole comes before new work; the rest is a quarter of an hour once a week (`${CLAUDE_PLUGIN_ROOT}/reference/twelve-factor/dependencies.md`, "Newer versions come by themselves").
 - **The lanes:** `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/lane.py" list .` (or `repos/<repo>`), and `gh pr list --state open --json number,title,headRefName,url,reviewDecision`. A branch starts with its ticket's number, so hold each against the stages above:
   - a ticket at `in_progress` with no lane, branch or PR, or whose lane is stale (its session closed, nothing run in it for over 30 minutes)
   - a lane or an open PR for a ticket nobody has started, or one that's cancelled or released

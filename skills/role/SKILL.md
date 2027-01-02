@@ -14,4 +14,11 @@ What a role decides is recorded in its name. So whose it is, the user says, and 
 
 It prints what the role means from here on, and what waits for it. Tell them in a line or two: their role, for good or for this session, and the first thing that waits.
 
+## Somebody new
+When they say they're new here, give them a way in, a step at a time, and let them stop after any:
+1. **What this is.** In a few sentences from the README and `claude-context/INDEX.md`: what people do with the product, and what it's made of. Then what the team is at now: `status`, in three lines.
+2. **How the work goes here,** for their role alone: what comes to them, what they decide, and who has the step before and after. Who that is, the team's chat has pinned in its channel, when there is one. relay tells them when it's their turn, so there's nothing to learn by heart.
+3. **Their computer.** For engineering: get it running, by `claude-context/environments/local.md`, each step tried. What's wrong or missing in there is worth a line in a pull request, and a good first one. For the product side: where they can open it.
+4. **Something to begin with.** For engineering, the small ticket that `role` named, with `/relay:implement`. Nothing small there? Ask who's been here longest. For a product owner, something that waits to be tried (`/relay:test`): nothing shows the product better. For the others, what waits for them, or last week's report (`list --kind report --all`).
+
 Each session keeps the role it opened with. So two can be open side by side with different ones, and a change for good reaches another when it's opened again. One that was started with `RELAY_ROLE` keeps that one whatever is picked: the user takes it out of how they start Claude Code, or out of `env` in `.claude/settings.local.json`, where an older set-up kept it, and starts again.

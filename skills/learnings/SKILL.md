@@ -10,6 +10,8 @@ A mistake one session makes is made again by the next, which never saw it. A les
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/notes.md` with the Read tool ("Lessons" has the rules). The actions below are `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>`. After a compaction, re-read this from the step you were on.
 
+**When.** After a sprint, when the technical meeting brings something up, and when relay's timer says that something came back this week (config.md, "What runs by itself"). A quarter of an hour each week is enough.
+
 **Whose it is.** The engineering owner's, or the principal engineer's: a lesson goes in through a pull request, and merging it is their yes to it. In a product owner's session, say so in one line, and leave it for them as a box in the meeting's record (`/relay:meeting`) or a note on the ticket it came from.
 
 ## 1. What came back

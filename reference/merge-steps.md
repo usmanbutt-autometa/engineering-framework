@@ -21,6 +21,7 @@ Sections: "9. Open the PR" · "10. Merge" · "Clean up the lane" · "11. Report"
 - A ticket in two repos has a PR in each; merge the shared or database side first (lanes.md, "A ticket in two repos").
   - Link the ticket as "Ticket: <its number, and its link>", never with a closing word (Closes, Fixes, Resolves), here or in a commit: a ticket is closed when it's released, not when it's merged.
 - **Put its independent review on it** (`relay:review`, "Put it on the PR"): what the reviewer found, and what was done about each point. 🔒 A PR that changes code isn't merged without it.
+- **When it changes protected code** (relay says so as the PR is opened; rules.md, "Protected code") that isn't the user's own, ask one of those who know it for a review: `gh pr edit <n> --add-reviewer <one of them>`, with what changes there, and why, in the PR's text.
 - **When it changes how the product is deployed** (relay says so as the PR is opened; tickets.md, "How it's deployed"), ask the principal engineer now, so that nobody waits for it later: `ask-approval <ticket> --text "<the PR's link, what changes there, and why>"`. Not when the TAD they approved names those files. And say in the PR that it waits for their yes, for whoever merges it on GitHub.
 - Move the ticket, with the PR on it: `move <ticket> in_review --text "PR: <url>. <what was checked, in a line>"` (tickets.md). It follows from the PR the user just had you open, so it needs no question of its own.
 

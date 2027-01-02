@@ -20,7 +20,7 @@ Every meeting leaves one record, in one place. What to look for, besides what wa
 | A call with the client | what they want, what they'll send and by when, what they were promised | its own |
 | Demo | what they said about each thing shown; what broke, what they missed | its own |
 | Retro | what to do differently, what gets in the way, work that keeps being put off | its own; one waits already after each sprint. What came up in it is on the list for the next roadmap |
-| A technical one | which way was chosen, and what else was on the table | its own; the choice itself goes with the code that builds on it (notes.md, "A decision") |
+| A technical one (rules.md, "The technical meeting") | which way was chosen, and what else was on the table; which code is protected from now on | its own; the choice itself goes with the code that builds on it (notes.md, "A decision") |
 | Roadmap | what comes now, next and later, what's off, and what the client may hear of each | the next roadmap (`/relay:roadmap`, step 3) |
 | Stand-up | who's stuck, and on what; a promise. Not who did what: the tickets say that | a few lines in the sprint's own for them, every time |
 

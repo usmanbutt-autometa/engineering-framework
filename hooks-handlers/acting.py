@@ -87,6 +87,13 @@ def attended(environ=os.environ):
     return environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "0"
 
 
+def alone(environ=os.environ):
+    """Whether nobody can ever answer in this session: `claude -p "…"` ends with its first reply. Claude Code marks one that a program talks to the same way
+    (--input-format stream-json), and behind that program somebody may sit. False when it can't be told."""
+    how = None if attended(environ) else relay_config.pid_args(relay_config.own_pid())
+    return bool(how) and not re.search(r"--input-format[= ]stream-json\b", how)
+
+
 def kept_in(project):
     """The file with the roles picked in a project, or None where there are none to pick: its tickets don't go through
     tickets.py, or it isn't under git yet."""

@@ -43,6 +43,15 @@ Where each environment's logs are, how long they're kept, who can read them, and
 | local | <app> | the terminal (and `<LOG_FILE>`, if set) | until closed | you | — |
 | <Staging> | <app> | <the platform's runtime logs, or the log service> | <the plan's retention> | <people or roles> | `<vercel logs …>`, `<pipecat cloud project logs … --session-id <id>>` |
 
+## Alerts
+
+Who hears when something goes wrong, before the people who use it say so. All of them go to one channel of the team's, which the engineering owner and the principal engineer are both in.
+
+| What's watched | Environment | It says so when | By | Where it's told | Last tried |
+| --- | --- | --- | --- | --- | --- |
+| <errors people run into> | <Production> | <more than 5 in 10 minutes> | <the host, or the error service> | <the channel> | <YYYY-MM-DD, by setting one off on purpose> |
+| <the database's connections> | <Production> | <above 80% of what the plan has> | <the host> | <the channel> | <YYYY-MM-DD> |
+
 ## One-off tasks
 
 Every one-off task run on a shared environment: a backfill, a data fix, a re-send (twelve-factor XII). Each is a script committed in the app, run from a release lane at the commit the environment runs, dry run first. SQL that a person typed by hand, since it couldn't wait, gets a row too, with "SQL by hand" as its Script.

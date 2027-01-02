@@ -28,6 +28,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/init-steps.md` with the Read tool, and go 
 - **Chat,** when they named an app: run `tickets.py chat-app`, which opens the page where they make the app that relay writes through, and says what they do there. They give you what it names, none of it secret, and the channel's link. Somebody on the team may have made the app already, for another project: then it's the same one.
 - **Merging,** when it's one person they name: who, and their GitHub account. What the two answers mean is in `${CLAUDE_PLUGIN_ROOT}/reference/rules.md`, "The rules".
 - **Testing,** when there's to be no staging: why, in a few words, for the notes. Nobody is asked it again: a release goes by what the notes say.
+- **Reports and meetings,** when they want either by itself: the day of the first technical or roadmap meeting, the time zone, and a channel where somebody reads the reports of several products, if there is one. What it does, and what it takes, is in config.md, "What runs by itself".
 - **Online:** the addresses of staging and production, which the notes remember from then on, and what identifies production (its database's project, its API's host), so that relay asks before anything reaches it.
 
 ## 3. Write it, in a lane
@@ -41,6 +42,8 @@ From here on, everything is written in that lane, from `${CLAUDE_PLUGIN_ROOT}/te
 - **`.claude/settings.json`:** Claude Code's settings for everyone here. Fill in the repo's name, and show the user the rules it adds: what runs without asking, and what always asks. (The two `python3 * *hooks-handlers/…` rules only catch some other script passed off as relay's.)
 - **`.gitignore`, `.gitattributes`, `.github/pull_request_template.md`:** the lines and the file that are missing. A line that ignores `.claude/` as a whole would keep the settings from the team: narrow it to `.claude/settings.local.json`.
 - **CI, when the repo has none:** `.github/workflows/ci.yml`, which runs the config's `checks` on every PR and on `<base>`, on the versions the repo pins, installing only from the lockfile. Every project has one (rules.md), and it uses the team's GitHub Actions minutes, so say that.
+- **Newer versions of packages:** `.github/dependabot.yml`, when the repo has no such thing (init-steps.md). It opens pull requests by itself, so say so first.
+- **relay's timer, when they want it:** `.github/workflows/relay.yml`, with their time zone in both places (config.md, "What runs by itself").
 - **The shared notes:** `/relay:context create`, in this lane.
 
 Once `relay.json` is there, the project has roles, and merging takes the engineering owner's. When this session has none, have the user pick theirs now, from the lane, since the main checkout isn't a relay project until the pull: `relay:role`.
@@ -51,6 +54,8 @@ Show what's in it in a few lines, with the gaps you found. On the user's yes: co
 ## 5. Get the ticket app ready
 From the main checkout, once it's merged: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" setup`. If it says they aren't signed in, `sign-in` first, as `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md`, "Signing in", says. If it's refused, say what's missing, usually the right to change the project or repo that holds them. With a chat in the settings, `sign-in chat` next (tell them that a page is coming in their browser, if they haven't signed in there before): it says whether relay can write in the channel.
 
+With relay's timer, then `timer`, which whoever is an admin of the repo runs on their own computer: give it ten minutes, and tell them first that a window is coming for each key it needs. Then try it once: `gh workflow run relay.yml`, on their yes, since it may write to the team.
+
 ## 6. This machine
 For each person, on their own computer. Check it yourself, and tell them only what's missing:
 - **It's up to date:** the main checkout is on the base branch, with the latest settings. Claude Code uses the shared ones only once they've said yes to "Do you trust this folder?", which it asks the first time it's opened there.
@@ -58,6 +63,7 @@ For each person, on their own computer. Check it yourself, and tell them only wh
 - **The team's chat knows them,** when the settings name one: they're in the channel, and `tickets.py sign-in chat` has been run here, once for each person. After that the others are told when it's their turn, and they are too.
 - **They can run the product,** if their role does: what `claude-context/environments/local.md` says it needs is installed.
 - **They can build,** if they're engineering: the lanes' folder, `../<this folder's name>.worktrees`, is there (`mkdir -p`). The shared settings open it to Claude only when it's there as a session starts, and only under the repo's own name: somebody whose clone is called something else adds theirs to `.claude/settings.local.json`, under `permissions.additionalDirectories`.
+- **On GitHub, somebody on the product side can't change the code:** `gh api repos/<owner/repo> --jq .permissions.push` says `false` for them. Otherwise whoever runs the repo gives them the role Read, or Triage where the tickets are its issues (`${CLAUDE_PLUGIN_ROOT}/reference/rules.md`, "Protected code").
 - **Their role in this project:** relay asks it the first time they open it, and remembers. In this session, `relay:role` does.
 
 ## 7. Change a setting
@@ -66,6 +72,8 @@ It's everyone's, so it goes the same way: a docs lane, the change in `.claude/re
 - **Who allows merges:** `people.dev_champ`, or a repo's own; taken out, it's the engineering owner again. Settings from before 0.35.0 also have a `mode`, which goes out with it.
 - **From `branches` to `tags`:** "Switching a repo to `tags`" in `${CLAUDE_PLUGIN_ROOT}/reference/release-models.md`, one step at a time, with the setting last, by the user.
 - **Staging or production has come, or moved:** the environments in the notes, and what identifies production in the settings.
+- **Claude inside GitHub,** a second look at each pull request or a first look at what's broken: only when they ask for it, since it costs something for each run and somebody in the company has to allow it. `${CLAUDE_PLUGIN_ROOT}/reference/rules.md`, "Claude inside GitHub", has what it does and what it takes.
+- **The week's report by itself, or a reminder of what left no record:** config.md, "What runs by itself", has the four steps. The settings and the workflow come in with one PR, and then `timer` gives it its keys.
 - **relay is newer than the project** (`relay_version`): `/relay:context check` shows what its files lack, and `${CLAUDE_PLUGIN_ROOT}/reference/upgrades.md` what each version changed. Offer it as one PR, with the new version in it.
 
 ## 8. Report

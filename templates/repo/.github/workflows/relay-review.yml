@@ -1,0 +1,44 @@
+# A second look at each pull request, inside GitHub's own checks: another Claude reads the change by the list relay's reviewer has, relay says on the
+# pull request what it found, and the check fails while something serious is left. That Claude only reads: it gets none of your keys, changes nothing
+# and merges nothing. Each look costs something: it needs a key for Claude in the repo's secrets, ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN.
+name: relay review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: read # only where the tickets are this repo's issues; otherwise this line goes
+
+concurrency:
+  group: relay-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  relay-review:
+    # Not a draft, not one from outside the repo, whose text nobody here has read, and not a bot's.
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: usmanbutt-autometa/engineering-framework
+          path: .relay-itself
+          persist-credentials: false
+      - run: curl -fsSL https://claude.ai/install.sh | bash
+      - run: python3 -I .relay-itself/hooks-handlers/by_claude.py review "$NUMBER"
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          RELAY_PLANE_KEY: ${{ secrets.RELAY_PLANE_KEY }}
+          RELAY_NOTION_KEY: ${{ secrets.RELAY_NOTION_KEY }}

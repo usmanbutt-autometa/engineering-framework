@@ -499,7 +499,7 @@ class Process(unittest.TestCase):
         self.act(EO).start(bug.id, "x")
         self.refused("goes from there to in_review or todo", self.act(EO).move, bug.id, "staging")
         self.act(EO).move(bug.id, "in_review", "PR: https://example.com/7")
-        self.assertEqual(self.tool.notes(bug.id)[-1].text, "**Engineering owner:** PR: https://example.com/7")
+        self.assertEqual(self.tool.notes(bug.id)[-1].text, "**Engineering owner:** PR: https://example.com/7\n\n<!-- relay:at in_review -->")
         self.act(EO).move(bug.id, "staging", "Open the link.", to="product_owner")
         self.assertIn("**Engineering owner to Product owner:** Open the link.", self.tool.notes(bug.id)[-1].text)
         self.refused("only the Product owner moves", self.act(EO).move, bug.id, "ready_for_release")
@@ -1037,7 +1037,7 @@ class OnGitHub(RealCommand):
         self.assertNotIn("P3", self.go("", "show", "1")[1])
 
     def test_an_rd_to_its_first_ticket(self):
-        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 36 labels made, 1 were there"))
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 37 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
         code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
                              text=ready_rd())
@@ -1077,7 +1077,7 @@ class OnGitHub(RealCommand):
         """Many repos have some by such names, and GitHub takes them for the same whatever their capitals are."""
         with open(self.db, "w") as f:
             json.dump({"issues": [], "labels": ["bug", "Priority: High", "Priority: Low"], "comments": {}}, f)
-        self.assertIn("34 labels made, 3 were there", self.go("", "setup")[1])
+        self.assertIn("35 labels made, 3 were there", self.go("", "setup")[1])
         self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug())
         for priority, labels in (("high", ["Priority: High"]), ("low", ["Priority: Low"]), ("urgent", ["priority: urgent"]), ("none", [])):
             self.assertEqual(self.go("product_owner", "priority", "1", priority)[0], 0)
@@ -1533,7 +1533,7 @@ class ReleaseTag(GuardCase):
 TOOLS = re.compile(r"\b(Notion|Plane|GitHub Issues|gh issue|Jira|Linear|Trello|Asana|Slack|Discord|Microsoft Teams|"
                    r"Telegram)\b")
 # Skills written before the actions, which still name a tool. Take one off when it's moved over; never add one.
-NOT_YET = {"weekly-report"}
+NOT_YET = set()
 # What the skills that are moved over send Claude to read, which names no tool either.
 MOVED = ("hooks-handlers/acting.py", "hooks-handlers/menus.py", "hooks-handlers/tickets.py", "hooks-handlers/turns.py", "hooks-handlers/plans.py", "hooks-handlers/sprints.py",
          "hooks-handlers/lessons.py", "hooks-handlers/telling.py", "agents/briefer.md", "agents/reviewer.md", *(

@@ -23,6 +23,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `sign-in` | Where everybody needs a key of their own, asks for it in a window on their screen, and keeps it on their computer ("Signing in"). |
 | `sign-in chat [--again]` | The same for the team's chat, where the project has one ("Telling the others"): they press a button on a page of the chat's own. Somebody who's signed in there already is told so, and sees no page. `--again` is for being somebody else there. |
 | `chat-app` | Opens the page where one person makes the app that relay writes in that chat through, once for the team, and says what to do there. |
+| `timer [--again]` | Gives relay's timer on GitHub the keys it needs, each asked for in a window on the screen ("What runs by itself", config.md). `--again` is for another key in place of one that's there. |
 | `setup` | Gets the app ready for the kinds and stages below. Once per project; running it again changes nothing. |
 | `create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]` | Makes one item, with the text its template asks for (`templates/`). Refused when the same title is already open there. |
 | `show <id> [--notes]` | One item: stage, parent, what's under it, its approval and the version to approve, what it still needs, the requirements no ticket covers, its text, and with `--notes` its comments. |
@@ -33,12 +34,16 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `got <id> --what <words>` | Ticks off something the item waited for from outside the team, or something somebody promised in a meeting. |
 | `search <words>` | Where all these words are said, with the lines that say them: titles and texts, finished items too, and the comments of open ones. "What did we decide about…?" |
 | `lessons [--since <day>]` | What went wrong since somebody last looked: what tests sent back, what reviews found, why bugs were there, and the team's lessons as they are (notes.md, "Lessons"). |
+| `report [--save]` | The week's report ("The week's report"). With `--save` it's kept as an item, and those it's for are told. |
+| `agenda` | What there is to talk about in the engineers' next technical meeting (rules.md, "The technical meeting"). |
 | `people`, `assign <id> <account>` | Who can be given work in the app; and puts somebody's name on an item, or takes it off (`nobody`). |
 | `priority <id> <urgent\|high\|medium\|low\|none>` | Says what goes first, of an RD and of whatever can be planned. The lists, `waiting` and `sprint` go by it. What has none counts as medium, and a ticket without one goes by its RD's. |
 | `revise <id> --file <f> --why <t> [--to <role>] [--title <t>]` | Replaces the whole text, and the title when one is given, and notes why, to somebody when `--to` names their role. Prints the lines that changed: check that they're the ones you meant, and that no other did. |
 | `start <id> --file <f>` | Begins a ticket, bug, UI change or chore with the coding plan the user approved, or a spike with the plan of its checks. Keeps the plan as a comment, and moves the item to `in_progress`; building also moves its RD to `in_development`. |
+| `propose <id> --file <f>` | Leaves a plan on one of those for the engineering owner to say yes to, from a session in which nobody can (`/relay:fix`, "In a session nobody sits at"). It starts nothing: it waits on their list, and `start` takes the plan they say yes to. |
 | `record <id> …` | Who asked for a ticket that's being built, who approved it and who built it, read from the items themselves: the "Who decided" section of its pull request. |
 | `move <id> <stage> [--text <t>] [--to <role>]` | Changes the stage, with a comment when there's one to leave. |
+| `bring <id>` | Puts on an item what the team has said about it in its chat and isn't here yet, each in the name of whoever said it. Only where the settings let relay read that (`chat.reads`, "Telling the others"). |
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. On something that's finished nobody is told, and it says so. |
 | `standup --text <t> [--day <day>]` | Writes down a stand-up: a few lines in the running sprint's record of them, which is made with the first one ("A meeting"). |
 | `approve <id> --version <v> [--text <t>] [--point <t>]…`, `send-back <id> --text <why>` | The two answers to a request for approval. A TAD's approval can leave points for its tickets ("Approval"). |
@@ -71,6 +76,7 @@ The team's chat has a sign-in of its own, `sign-in chat`, by the same rules: ten
 | `sprint` | what the team chose to get done between two days | nothing | `planning` → `active` → `closed`, or `cancelled`; `planned` in between while the one before it still runs |
 | `meeting` | what was decided in a meeting, and what somebody took on | nothing | `expected` while it's still to come or to be written down, then `open` until everything promised in it is done, then `closed` |
 | `roadmap` | what the product gets now, next and later | nothing | `draft` → `in_review` → `approved` → `closed` once the next one is approved, or `cancelled` before that |
+| `report` | a week's report, which relay makes ("The week's report") | nothing | `closed` |
 
 A bug, UI change, chore or spike needs no TAD. An RD, a bug, a UI change or a chore may start at its first or second stage, and nothing starts further on.
 
@@ -177,6 +183,18 @@ What was decided stays with the tickets, whatever the meeting was about (meeting
 - **Stand-ups have one record for each sprint,** "Stand-ups of Sprint 4", or for each month in a team without sprints. `standup` adds the day with a few lines, also when nobody was stuck. What somebody took on in one is a box there like any other. It stays open with nothing left to do, and closes with its sprint: what's still open in it then goes on in the retro.
 - **It decides nothing by itself.** An RD, a ticket or a sprint changes where it is, by whoever may change it, and an approval is given by the one whose it is.
 
+## The week's report
+
+What people got, what's coming, what's wrong, what the team needs from others, how the building went, what was decided, and what left no record. relay works it out from the items, what was said on them and GitHub (`hooks-handlers/weeks.py`), so nobody writes it. It's for whoever looks after the product from further away: the client expectation manager, the chief product officer, the principal engineer, and whoever looks after several products.
+
+- **Each goes on from the moment the last one was made,** however long ago that is: what happens in the afternoon of a report's day is in the next one. A report leaves a note on itself with where every piece of work stood and which meetings it had, and the next one compares. So what somebody only dragged in the app counts as well, and a meeting that's written down late isn't lost. The first one goes back a week.
+- **What counts as out** went out in a release. What was passed and hasn't gone out works. What was taken back is neither, until it's been built and tried anew.
+- **What's held up** has waited three working days or more for an approval, an answer, a yes to a plan, a test, a merge or a release. It names the role it waits for, and counts from when it was asked for: asking again begins nothing anew.
+- **How the work flows** is of about four weeks, with the four before them: how much of what was tested came back, how much went in without an independent review, and how long it took from a plan to something that works. It's there from the second report on.
+- 🔒 **It names nobody,** and no count in it is of a person. It's for seeing where the work gets stuck, and what could be different.
+- **What it couldn't read, it says,** such as a repo that GitHub didn't let it see.
+- **It changes nothing and decides nothing.** It's made by `report --save`, or by relay's timer on the day the settings name (config.md, "What runs by itself"), and never by hand.
+
 ## Approval
 
 A roadmap's approval is the chief product officer's ("A roadmap"), a release's both owners' ("A release"). A TAD is approved by the principal engineer, and tickets can't be made under its RD before that. The approval is kept as a comment with the role, the date and a fingerprint of the exact texts, the TAD's and its RD's. (Where an app can't hide that, it's the line of code under the comment: it belongs there. Where an app keeps a comment from other programs once it's resolved, the approval stands in a list of its own.) So:
@@ -228,6 +246,7 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 | an RD handed over, taken off hold, or changed after that; a TAD approved, or sent back | the engineering owner |
 | a TAD handed on, or changed after that; a pull request that changes how the product is deployed | the principal engineer |
 | work at `staging` | the product owner |
+| a sprint's list is there for its planning, and holds something large or something that changes how the product is deployed; a release that does waits for both owners | the principal engineer, who needn't be at either |
 | work passed, or sent back by a test; a new bug or UI change; something it waited for has come; a sprint has begun | the engineering owner |
 | a release handed on, or changed after that | the owner who still has to approve it |
 | a release approved by both, or sent back | the engineering owner |
@@ -239,6 +258,9 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 | somebody's name put on an item | them |
 | work at `in_review`, where the settings name one person for merges | that person, also when they have no role here; nobody when it's their own |
 | a release that's out, or was taken back | everybody |
+| the week's report is made | the client expectation manager, the chief product officer and the principal engineer, in the channel the settings name for reports, or else the project's own |
+
+What relay's timer says by itself is in config.md, "What runs by itself".
 
 - **One thread for each thing.** The first message about an RD, a ticket, a bug, a sprint, a release, a roadmap or a meeting is a new one in the channel. What's said about it after that is an answer in that message's thread, as people do it, and a TAD is talked about in its RD's. What's for everybody, or mentions nobody, is shown in the channel as well. A new thread begins after two months, or where the first message was deleted or its thread is locked. When the ticket app doesn't say within seconds where the thread is, that one message stands in the channel by itself.
 - **An item says where it's talked about:** once the first message is out, relay leaves a note on the item with the link to it, and another when a new thread begins. By the team's newest one everybody's relay finds the thread, and so does whoever reads the item: when the user wants to know what was said, `show <id> --notes` has the link, for a TAD on its RD. Only a message in the project's own channel counts. That note asks nothing, answers nothing and is no test, so `waiting` and `search` leave it out.
@@ -246,6 +268,7 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 - **The action prints whom it told.** Say so in a few words, so that the user doesn't tell them again. Write nothing in the chat yourself: what a session has to say to somebody is a note `--to` them, and the chat follows.
 - **When it can't be sent,** the action is done all the same, and relay says why nobody was told. Tell the user, and don't run the action again. An item that got no note of its thread needs nothing done.
 - **What's written in the chat decides nothing.** An answer, a yes or a new wish there is only talk until somebody brings it here: the approval with `approve`, an answer as a note, a wish as an RD. A message that asks for an approval says so, next to its command.
+- **Answers that come there:** where the team has chosen that relay may read them (`chat.reads`, config.md), it reads the answers in the threads it began, and nothing else. `show <id> --notes` has those that aren't on the item yet, and `waiting` says when somebody has answered a question there: to whoever asked, and to whoever was asked. On the user's yes, `bring <id>` puts them on the item in the words they were said, and only then do they count as an answer. They never approve, pass or decide anything. Without that choice, an answer there reaches the item when somebody says it here.
 - **It goes by the team's channel,** so what's said below under "What goes in" holds for every text: the whole channel may read it.
 
 ## What goes in
@@ -257,7 +280,7 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 
 ## Adding an app
 
-One file, `connectors/tickets/<kind>.py`. What it says of itself puts it in the menu a project is set up with: `NAME`, `ABOUT` (a line in plain words) and `NEEDS` (each setting it takes in `tracker`, and what that is). An app for the team's chat goes the same way ("A chat", below). And it has `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. `kept_in` among the settings is a folder on this machine where it may keep what it has read, None when there's none. What several of them need is there already: `connectors/webapi.py` for an app that's reached through its web API with a person's own key (its class builds on `App`: asking for the key, waiting when the app takes no more calls, what's kept), `connectors/board.py` for one with boards, `connectors/parts.py` for one that has fields or links for what relay's texts say in a line or a list, and `connectors/richtext.py` for relay's texts as HTML and back. Where a person needs a key of their own, `sign_in(settings)` asks for it, tries it and keeps it. Items and notes are `tickets.Item` and `tickets.Note`, each with the account that wrote it (`author`), an item also with the account of whoever takes it (`person`), how urgent it is (`priority`) and, where the app shows something in a text otherwise later on, such as what somebody is called now, its text without that (`exact`), which an approval is for. A failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take. It has half a minute for all it asks, so with a short one a connector that needs several calls gives up in time (`Unreachable`): a guard that's still reading is stopped, and then nobody was asked.
+One file, `connectors/tickets/<kind>.py`. What it says of itself puts it in the menu a project is set up with: `NAME`, `ABOUT` (a line in plain words) and `NEEDS` (each setting it takes in `tracker`, and what that is). An app for the team's chat goes the same way ("A chat", below). And it has `connect(settings)`, which gets the project's `tracker` settings and returns an object with these. `kept_in` among the settings is a folder on this machine where it may keep what it has read, None when there's none. What several of them need is there already: `connectors/webapi.py` for an app that's reached through its web API with a person's own key (its class builds on `App`: asking for the key, waiting when the app takes no more calls, what's kept), `connectors/board.py` for one with boards, `connectors/parts.py` for one that has fields or links for what relay's texts say in a line or a list, and `connectors/richtext.py` for relay's texts as HTML and back. Where a person needs a key of their own, `sign_in(settings)` asks for it, tries it and keeps it, and `for_the_timer(settings)` says how somebody gets one for relay's timer, and on which page. Items and notes are `tickets.Item` and `tickets.Note`, each with the account that wrote it (`author`), an item also with the account of whoever takes it (`person`), how urgent it is (`priority`) and, where the app shows something in a text otherwise later on, such as what somebody is called now, its text without that (`exact`), which an approval is for. A failure is `tickets.Refused` with a reason a person can act on, or `tickets.Unreachable` when the app didn't answer, so that nobody takes silence for a no. The guard sets `seconds`, how long one call may take. It has half a minute for all it asks, so with a short one a connector that needs several calls gives up in time (`Unreachable`): a guard that's still reading is stopped, and then nobody was asked.
 
 | Operation | What it does |
 |---|---|
@@ -291,7 +314,7 @@ A session nobody sits at has its key in `RELAY_<APP>_KEY`. Then, in `relay_confi
 
 ### A chat
 
-One file, `connectors/chat/<kind>.py`, with `NAME`, `ABOUT` and `NEEDS` as above (its settings are in `chat`), and three functions: `connect(settings)`, which returns an object with what's below; `sign_in(settings)`, which has whoever sits here sign in as themselves (`signin.allow` opens a page of the app's and waits for its answer) and returns that object and what to tell them; and `make()`, the page where the team's own app is made and what somebody does there. What it says is decided in `telling.py`, and never in the connector. A failure is `tickets.Refused`, with a reason a person can act on, and it comes within seconds: nobody waits for a message.
+One file, `connectors/chat/<kind>.py`, with `NAME`, `ABOUT` and `NEEDS` as above (its settings are in `chat`), and four functions: `connect(settings)`, which returns an object with what's below; `sign_in(settings)`, which has whoever sits here sign in as themselves (`signin.allow` opens a page of the app's and waits for its answer) and returns that object and what to tell them; `make(reads=False)`, the page where the team's own app is made and what somebody does there; and `for_the_timer()`, the same for what relay says by itself (`tickets.py timer`). What it says is decided in `telling.py`, and never in the connector. A failure is `tickets.Refused`, with a reason a person can act on, and it comes within seconds: nobody waits for a message.
 
 | Operation | What it does |
 |---|---|
@@ -299,6 +322,9 @@ One file, `connectors/chat/<kind>.py`, with `NAME`, `ABOUT` and `NEEDS` as above
 | `people()` | who has said there what they do, each by their own word alone: `[(member, roles, what they're called on the tickets)]` |
 | `introduced(does)`, `introduce(does, account)` | whether they've said just these roles of themselves lately; and says them, in place of what they said before |
 | `say(to, words, quote, run, number, under)` | writes a message: the members it mentions, its words in pieces (a pair is a link), what was said about it, and in small print the command to go on with, or else its number. Nothing that stands in a title or a comment may mention anybody. `under` is the address of the first message about the same thing, or "": it's written as an answer to that one, and one that mentions nobody is shown in the channel as well. Returns the address of the first one from then on: that, or its own where there's none, or it's in another channel, deleted, locked, or too old to be seen |
+| `reads`, `answers(address)` | whether the team lets relay read there, and what people have answered in the thread of this message: `[(member, words, when)]`, without what relay wrote |
+| `listed(head, lines)` | writes one message with a line for each of several things: the words above them, and for each the members it's for and its words |
+| `bot()` | the name of the bot whose key this is, once it can write in the channel, for what relay says by itself |
 | `holds(address)` | whether this is the address of a message in the project's own channel, without asking the chat |
 
 Then, in `relay_config.py`, add the kind to `CHATS` with what `validate` checks of its settings, and the variable a session nobody sits at has its key in to `KEY_VARS`; and what its keys look like to `secret_scan.py`.

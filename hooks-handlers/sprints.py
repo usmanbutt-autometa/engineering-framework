@@ -80,7 +80,7 @@ def obstacle(board, item, among, every):
     """Why something can't be planned yet in a sprint with these others in it (among), or None when it can."""
     if item.kind == "tad":
         return f"name its RD, {item.parent}, instead"
-    if item.kind in ("release", "sprint", "meeting", "roadmap"):
+    if item.kind in ("release", "sprint", "meeting", "roadmap", "report"):
         return "that isn't work for a sprint"
     if item.stage in DROPPED:
         return f"it's {item.stage}"
@@ -417,6 +417,24 @@ def report(tool, today):
     return out + choices(board, every, waits, before, earlier(sprints, today))
 
 
+def weighs(item, every):
+    """Why the principal engineer may want a say in something before it's planned or goes out: it's large, or its design changes how the product is deployed.
+    Otherwise they needn't be there: nobody can sit in every meeting."""
+    design = next((i for i in every.values() if i.kind == "tad" and i.parent and i.parent in (item.parent, item.id)), None) if item.kind in ("ticket", "rd") else None
+    return [why for why, so in (("it's large", size(item.body) == "large"),
+                                ("its design changes how the product is deployed", bool(design and " ".join(tickets.changes_there(design.body)).strip()))) if so]
+
+
+def worth_a_word(ids, every):
+    """[(an item, why)] of what the principal engineer may want a say in, among these. One requirement's tickets are named once for what its design changes."""
+    found, said = [], set()
+    for item in (every[i] for i in ids if i in every and not finished(every[i], every)):
+        why = [x for x in weighs(item, every) if (x, item.parent or item.id) not in said]
+        said |= {(x, item.parent or item.id) for x in why if "design" in x}
+        found += [(item, " and ".join(why))] if why else []
+    return found
+
+
 def choices(board, every, waits, before, ahead):
     """What a sprint could take now, and what it can't yet. before is (the last one's title, what it held or left), and ahead
     what that one still has days to finish. What the roadmap has under "Now" comes first, after what's urgent."""
@@ -462,7 +480,8 @@ def choices(board, every, waits, before, ahead):
     for head, more, found in (("Goes on by itself, being built or tested", " (name it in the next one too, since it's finished there)", going),
                               ("Can be planned", "", can), ("Can't be planned yet", "", cannot)):
         out += [f"{head}{more}:", *cut(found, before[1])] if found else [f"{head}: nothing"]
-    return out
+    word = worth_a_word([i.id for i, _ in can], every)
+    return out + ([f"Worth the {ROLES['principal_engineer']}'s word before it's planned:"] + [f"  - {item}: {why}" for item, why in word[:MOST]] if word else [])
 
 
 def cut(found, left):

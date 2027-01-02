@@ -23,7 +23,7 @@ import test_plans  # noqa: E402
 import test_tickets  # noqa: E402
 import tickets  # noqa: E402
 from test_guard import WIRED, add_config, sh, write  # noqa: E402
-from test_plans import GITHUB, ME, OTHER, TICKETS  # noqa: E402
+from test_plans import GITHUB, ME, OTHER, TAGS, TICKETS  # noqa: E402
 
 PO, EO, PE = "product_owner", "engineering_owner", "principal_engineer"
 THIRD = "33333333-cccc-4ccc-8ccc-333333333333"
@@ -85,7 +85,8 @@ class TheMenus(unittest.TestCase):
         code = subprocess.run([sys.executable, "-I", SCRIPT, "menu"], cwd=tempfile.mkdtemp(), capture_output=True, encoding="utf-8")
         self.assertEqual(code.returncode, 0, code.stderr)  # it's asked before there is a project
         calls = shown(code.stdout)
-        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Testing", "Online"]])
+        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Testing", "Online", "Reports", "Meetings"]])
+        self.assertEqual([q["header"] for c in calls for q in c["questions"] if q["multiSelect"]], ["Meetings"])  # a team holds several
         self.assertEqual([o["label"] for o in calls[0]["questions"][1]["options"]], ["Slack", "Nowhere yet"])
         for call in calls:
             self.fits(call)
@@ -103,6 +104,13 @@ class TheMenus(unittest.TestCase):
         self.assertEqual(sorted(re.findall(r'repo\.release_model "(\w+)"', said)), sorted(relay_config.RELEASE_MODELS))
         for kind in re.findall(r'tracker\.kind "(\w+)"', said):
             self.assertIn(kind, relay_config.TRACKERS)
+        meetings, held = {}, re.sub(r'meetings\.(\w+)', r'meetings["\1"]', said).split("\n")
+        for line in (x for x in held if 'meetings["' in x):
+            rule = json.loads(re.search(r"\{.*?\}", line).group(0).replace("…", "2027-01-13"))
+            meetings.update(dict.fromkeys(re.findall(r'meetings\["([\w-]+)"\]', line), rule))
+        self.assertEqual(set(meetings), {"stand-up", "demo", "pre-planning", "technical", "roadmap"})
+        for day in re.findall(r'reports\.day "(\w+)"', said):
+            self.assertEqual(relay_config.validate({"reports": {"day": day}, "meetings": meetings}), [])
 
     def test_an_app_joins_by_having_a_connector(self):
         folder = os.path.join(tempfile.mkdtemp(), "connectors")
@@ -117,12 +125,12 @@ class TheMenus(unittest.TestCase):
             return shown("\n".join(said)), "\n".join(said)
         write(os.path.join(folder, "tickets", "board.py"), 'NAME = "The Board"\nABOUT = "Cards on a board"\nNEEDS = {"board": "its name"}\n')
         calls, said = ask()
-        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Merging", "Releases", "Testing"], ["Online"]])
+        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Merging", "Releases", "Testing"], ["Online", "Reports", "Meetings"]])
         self.assertEqual([o["label"] for o in calls[0]["questions"][0]["options"]], ["The Board", "GitHub Issues", "Notion", "Another app"])
         self.assertIn('- The Board: tracker.kind "board"; tracker.board, its name', said)
         write(os.path.join(folder, "chat", "talk.py"), 'NAME = "Talk"\nABOUT = "Where everybody is"\nNEEDS = {}\n')
         calls, said = ask()
-        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Testing", "Online"]])
+        self.assertEqual([[q["header"] for q in c["questions"]] for c in calls], [["Tickets", "Chat", "Merging", "Releases"], ["Testing", "Online", "Reports", "Meetings"]])
         self.assertEqual([o["label"] for o in calls[0]["questions"][1]["options"]], ["Talk", "Nowhere yet"])
         self.assertIn('- Talk: chat.kind "talk"', said)
         for n in (1, 2):  # Claude Code takes four options, and adds one for typing another
@@ -414,6 +422,17 @@ class TheFirstTime(Role):
         add_config(folder, extra=GITHUB)
         self.assertNotIn(self.ASKS, self.open(cwd=folder))  # nowhere to keep it: it would be asked every time
 
+    def test_where_nobody_can_ever_answer(self):
+        """`claude -p "…"` ends with its first reply, and one that a program talks to doesn't. Claude Code marks both the same."""
+        for how, mine, attended, told in (("claude -p /relay:fix next", "engineering_owner", "0", True), ("claude -p --input-format stream-json", "engineering_owner", "0", False),
+                                          ("claude", "engineering_owner", "1", False), ("claude -p x", "", "0", False)):
+            p = subprocess.Popen(["/bin/bash", "-c", f'exec -a "{how}" sleep 60'])
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+            time.sleep(0.3)
+            said = self.open(CLAUDE_CODE_SESSION_ATTENDED=attended, CLAUDE_PID=str(p.pid), **({"RELAY_ROLE": mine} if mine else {}))
+            self.assertEqual("Nobody can answer in this session" in said, told, how)
+
     def test_a_product_owner_opens_as_one(self):
         self.assertIn("commit subjects", self.open())
         self.role("product_owner")
@@ -450,6 +469,40 @@ class TheFirstTime(Role):
         for mine, named in (([PO], False), ([], False), ([EO], True)):
             acting.keep(project, mine)
             self.assertEqual("/rename" in session_start.session_line(project, ME), named, mine)
+
+    def test_somebody_new_is_offered_something_small(self):
+        with open(os.path.join(self.gh, "gh"), "w") as f:
+            f.write(test_tickets.FAKE_GH)
+        db, new = {"FAKE_GITHUB": os.path.join(self.gh, "github.json"), "CLAUDE_PID": "70"}, "the first time they've picked a role here"
+        said = self.role("engineering_owner", **db)[1]
+        self.assertIn(new, said)
+        self.assertIn("There's nothing small that waits for nobody", said)
+        os.remove(os.path.join(self.repo, ".git", acting.FILE))
+
+        def add(kind, title, text, *more, by=PO):
+            return re.search(r"created (\d+)", self.run_it("tickets.py", "create", kind, "--title", title, "--file", "-", *more, text=text, RELAY_ROLE=by, **db)[1]).group(1)
+        urgent, large = add("bug", "Nobody can pay", test_tickets.ready_bug()), add("chore", "A new router", test_tickets.ready_chore("large"), by=EO)
+        self.run_it("tickets.py", "priority", urgent, "urgent", RELAY_ROLE=PO, **db)
+        later, planned = add("bug", "A typo", test_tickets.ready_bug()), add("chore", "Tidy up", test_tickets.ready_chore("small"), "--stage", "todo", by=EO)
+        said = self.role("engineering_owner", **db)[1]
+        self.assertRegex(said, rf"they could take this one, which is small and waits for nothing: {planned} .*Tidy up")  # what's planned goes first
+        self.assertNotIn(new, self.role("engineering_owner", **db)[1])  # it's said once
+        os.remove(os.path.join(self.repo, ".git", acting.FILE))
+        self.assertNotIn(new, self.role("engineering_owner", "--here", **db)[1])  # somebody who only looks in
+        said = self.role("product_owner", **db)[1]
+        self.assertIn(new, said)
+        self.assertNotIn("To begin with", said)  # they build nothing
+        self.assertTrue(large and later)
+        path = re.search(r"offer what (\S+SKILL\.md) has under \u201c([^\u201d]+)\u201d", said)
+        with open(path.group(1), encoding="utf-8") as f:
+            self.assertIn(f"\n## {path.group(2)}\n", f.read())
+
+    def test_whoever_only_reads_the_code_may_do_no_more_on_github(self):
+        add_config(self.repo, extra=dict(GITHUB, repo={**TAGS["repo"], "github": "someone/shop"}))
+        for may, mine, told in ((True, "product_owner", True), (False, "product_owner", False), (True, "product_owner,engineering_owner", False)):
+            with open(os.path.join(self.gh, "gh"), "w") as f:
+                f.write(f"#!/bin/sh\n[ \"$2\" = repos/someone/shop ] || exit 1\necho '{json.dumps({'permissions': {'push': may}})}'\n")
+            self.assertEqual("On GitHub they may still change the code of someone/shop" in self.role(mine)[1], told, (may, mine))
 
     def test_what_waits_is_said_for_the_windows_own_role(self):
         """turns.py runs beside session_start.py, and either may be first."""

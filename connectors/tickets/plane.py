@@ -1,7 +1,7 @@
 """relay's ticket actions on Plane, through its REST API (v1): Plane Cloud, or a team's own server.
 
 A team has two projects there. The one that tracker.project names has the work, tickets, bugs, UI changes, chores and spikes, on one board (WORK).
-What people read is in a second one beside it, which setup() makes: RDs, TADs, releases, sprints, meetings and the roadmap (DOCS). Each of all these is a work item:
+What people read is in a second one beside it, which setup() makes: RDs, TADs, releases, sprints, meetings, the roadmap and reports (DOCS). Each of all these is a work item:
 its kind is a label, its stage one of its project's states (STAGES), and notes are comments. What belongs together is shown Plane's own way: an RD has
 a module in the first project, with its tickets, a sprint has a cycle there, with its days, its goal and what's in it, and a ticket is "blocked by"
 what comes first. So whoever changes those in Plane changes what relay reads (links, text). connect() needs tracker.workspace and tracker.project in
@@ -50,11 +50,11 @@ KEY_VAR = "RELAY_PLANE_KEY"
 
 WORK, DOCS, DOC = "work", "docs", "DOC"  # the two projects; the second's short name is the first's with this after it
 KINDS = {WORK: ("ticket", "bug", "ui", "chore", "spike"), DOCS: ("rd", "tad", "release", "sprint", "meeting",
-                                                                         "roadmap")}
+                                                                         "roadmap", "report")}
 IN = {kind: which for which, kinds in KINDS.items() for kind in kinds}
 _COLOURS = {"rd": "#5319e7", "tad": "#1d76db", "ticket": "#0e8a16", "bug": "#d73a4a", "ui": "#fbca04", "chore": "#8fb8de", "spike": "#c5def5",
             "release": "#0052cc", "sprint": "#d876e3", "meeting": "#e0b400",
-            "roadmap": "#006b75"}
+            "roadmap": "#006b75", "report": "#30a46c"}
 LABELS = {which: {board.KINDS[kind]: _COLOURS[kind] for kind in kinds} for which, kinds in KINDS.items()}
 STAGES = {**board.STAGES, "spike": {**board.STAGES["spike"], "answered": "Released"}, "meeting": {**board.STAGES["meeting"], "expected": "Draft"}}
 # Every state of each, with the group that says what it means to Plane, and its colour.
@@ -70,7 +70,7 @@ VIEWS = {WORK: {"cycle_view": True, "module_view": True}, DOCS: {"cycle_view": F
 # The view by which somebody finds things in each, where Plane lets a program make one: its name, what it says of itself, what it's grouped and sorted
 # by, and whether a group with nothing in it shows. And which fields it shows: relay uses none of the dates.
 LOOKS = {WORK: ("By requirement", "What there is to do for each RD, and what's under none", "module", "priority", False),
-         DOCS: ("By kind", "The RDs, the TADs, the releases, the sprints, the meetings and the roadmap", "labels", "-created_at", True)}
+         DOCS: ("By kind", "The RDs, the TADs, the releases, the sprints, the meetings, the roadmap and the reports", "labels", "-created_at", True)}
 SHOWS = {**dict.fromkeys(("key", "state", "priority", "assignee", "labels", "estimate", "sub_issue_count", "modules", "cycle"), True),
          **dict.fromkeys(("start_date", "due_date", "link", "attachment_count", "created_on", "updated_on"), False)}
 MODULE = {"draft": "backlog", "ready": "planned", "in_development": "in-progress", "on_hold": "paused", "released": "completed", "rejected": "cancelled"}
@@ -139,6 +139,14 @@ def sign_in(settings):
     if plane.lacking():
         said.append(f"The project isn't set up for relay yet, or not for them: {'run' if role > MEMBER else 'an admin of it in Plane runs'} `tickets.py setup`")
     return ". ".join(said + more)
+
+
+def for_the_timer(settings):
+    """(what whoever sets up relay's timer does to give it a key of its own, the page where one is made): tickets.py's `timer`."""
+    return ("relay's timer reads the tickets on GitHub's own computers, so it needs a key there. Best is one of a member that's only for relay, and only in this "
+            "project: whoever may change this repo's workflows could use it. Yours will do as well, and then what it writes has your name.\n\n1. Open Plane, signed in as "
+            "that member. There: the picture, Settings, Personal Access Tokens. Add a token that lasts a year.\n2. Copy it, and paste it here.\n3. Plane also saves it "
+            "in a file in your downloads (secret-key-\u2026.csv). Delete that file."), f"{connect(settings).web}/settings/profile/api-tokens/"
 
 
 def _source():
@@ -1528,7 +1536,7 @@ class Plane(webapi.App, parts.Parts):
         try:
             made = self.call("POST", f"workspaces/{urllib.parse.quote(self.workspace)}/projects/", {
                 "name": name, "identifier": self.shorts[DOCS], "timezone": work["zone"], "network": work["network"],
-                "description": f"What people read of {work['name']}: requirements, designs, releases, sprints, meetings and the roadmap. The work is in {self.short}.",
+                "description": f"What people read of {work['name']}: requirements, designs, releases, sprints, meetings, the roadmap and reports. The work is in {self.short}.",
                 "external_source": OURS, "external_id": work["id"], **VIEWS[DOCS]})
         except (NotAllowed, NotThere) as e:
             raise Refused(f"relay needs a second project in {self.workspace}, for what people read, and Plane doesn't let the user make one "
