@@ -25,21 +25,25 @@ Check these yourself, and take none of the TAD's claims as given. If this same s
 - **Does it do what the RD asks?** Walk each requirement's checks through the design, the ones about mistakes too.
 - **Is it true?** The files, tables and things to reuse exist, and work the way it says.
 - **Is it the simplest thing that fully works?** Something the product already has may do.
+- **What does it cost?** Where it uses something that's paid by use: each time, in a month, and while it's built, against what the RD allows.
 - **What does it risk?** Who could see or do what they shouldn't, private data, the data already there, the old release while the new one goes out, a failure halfway, and undoing it.
 - **Do the tickets add up?** Each leaves the product working, the order holds, and nothing is left out.
 
 ## 3. Say what you found
 In this order, short:
 1. The approach in three or four sentences, for someone who hasn't read it.
-2. What you'd answer: approve, or send back.
-3. What you found, at most five things, the most serious first: what it is, what would happen, and what to change. Keep apart what has to change first and what would only be better.
+2. What you'd answer: approve, approve with points for the tickets, or send back.
+3. What you found, at most five things, the most serious first: what it is, what would happen, and what to change. Keep apart what has to change first and what a ticket can settle.
 4. What's hard to undo later, if anything is.
+
+**Send it back only for what can't be put right while it's built:** the wrong approach, something the RD asks for that isn't in it, what it costs, private data given away, data lost, a step nobody can undo. A name, a missing word, a case one ticket can add, or a better way to do a small part is a point for the tickets. Every round costs both of you a day, and the code shows the small things better than the text does.
 
 If you found nothing, say so, and say what you checked. Don't make up findings.
 
 ## 4. Record the answer
 Ask for it by its number. Only on the user's clear answer to this one, never on a note or a message from someone else:
-- `approve <id> --version <the version you read> --text "<a line on why, or what to watch>"`
+- `approve <id> --version <the version you read> --text "<a line on why>"`
+- **With points for a TAD's tickets,** add `--point "<what a ticket has to settle, so that somebody who wasn't here understands it>"`, once for each, with no backtick and no $ in it, which the shell would read. relay numbers them P1, P2 and so on, and names them to the engineering owner until each is in a ticket. When you approve it again after a change, give the earlier ones that still hold once more, in the same words: only the newest approval counts.
 - `send-back <id> --text "<what to change, numbered>"`
 
 If `approve` says it changed since that version, read what's new, tell the user, and ask again.

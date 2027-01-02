@@ -9,7 +9,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       good or --here for this session alone, and say what it means and what waits for them
   menu                               what a project is set up with, as menus: where its tickets live, and the rest of its settings
   sign-in                            where each person needs a key of their own: a window on their screen asks for it (connectors/signin.py)
-  sign-in chat                       the same for the team's chat, where relay tells the others when it's their turn (telling.py)
+  sign-in chat [--again]             the same for the team's chat, where relay tells the others when it's their turn (telling.py); --again for
+                                     somebody who's signed in there already, as somebody else
   chat-app [<app>]                   open the page where somebody makes the app that relay writes in that chat through, once for a team
   setup                              get the tool ready (once per project; safe to run again)
   create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]
@@ -28,6 +29,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
       a comment, it goes to in_progress, and its RD to in_development. Refused while its TAD isn't approved. A spike
       starts the same way, with the checks that will answer it
   got <id> --what <words>            tick off what has come from outside the team, or what somebody promised in a meeting
+  standup --text <t> [--day <day>]   what was said in a stand-up: a few lines in the running sprint's record of them, which is made with the first (standups.py)
   search <words>                     where these words are all said: titles and texts, finished items too, and open ones' comments
   lessons [--since <day>]            what tests sent back and reviews found since then, for the team's lessons (lessons.py)
   record <id> [<id> ...]
@@ -36,11 +38,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   move <id> <stage> [--text <t>] [--to <role>]
       change its stage, one step at a time (NEXT), with a comment when there's one to leave
   note <id> --text <t> | --file <f> [--to <role>]
-  approve <id> --version <v> [--text <t>]
-      only a role that may (APPROVERS), and only the version that was read: `show` gives it
+  approve <id> --version <v> [--text <t>] [--point <t>]…
+      only a role that may (APPROVERS), and only the version that was read: `show` gives it. --point, once for each: something small in a TAD that
+      its tickets settle. It gets a number, P1, and is named until a ticket covers it
   send-back <id> --text <t>          the other answer to a request for approval
 Moving a release to released takes everything in it along, and so does rolled_back: nothing is released by itself.
-<f> is a file, or - for standard input. Exit 1 means it was refused or failed, with the reason on standard error.
+<f> is a file, or - for standard input, and so is <t> and what follows --why and --what. Exit 1 means it was refused or failed, with the
+reason on standard error.
 
 Who acts is whom the user said they act for here (acting.py): every write says it, and an approval needs it. The guard asks them
 before a role they haven't just picked or said is kept. An RD is the product owner's to write, and a TAD and its tickets the
@@ -120,7 +124,7 @@ SIZE_RE = re.compile(r"^\*\*Size:\*\*[ \t]*(small|medium|large)\b", re.M | re.I)
 # An open box, with the lines that belong to it: under "Depends on", what hasn't come from outside the team yet; in a meeting's text,
 # or what a sprint's planning decided, what somebody took on.
 BOX_RE = re.compile(r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[ {0,2}\]([ \t]*)(\S.*(?:\n[ \t]+(?![-*+][ \t]|\d+[.)][ \t])\S.*)*)$", re.M)
-NO_BOX_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?!\[[ xX]{0,2}\])\S")  # a line of a list that's none
+NO_BOX_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?!\[[ xX]{0,2}\]|nothing\b[.\s]*$)\S", re.I)  # a line of a list that's none
 PLANNED_IN = ("To do", "Decided in the meeting")  # where a sprint's text has them
 LOOK = "Engineering owner: see what came back in this sprint's work, and what the team learns from it"  # a closed sprint leaves this
 WHO_RE = re.compile(r"([^:\n]{2,60}):[*_]*\s+(?=\S)")  # who took it on opens the line
@@ -137,6 +141,11 @@ RETURNED = "<!-- relay:returned -->"  # how the note ends with which a test send
 BUILDABLE = ("ready", "in_development")  # an RD's stages while a TAD and tickets may be made for it
 TEMPLATES = os.path.join(HERE, "..", "templates")  # <kind>.md: its ## headings are what one needs
 COVERS_RE = re.compile(r"^\*\*Covers:\*\*[ \t]*(\S.*)$", re.M)  # a ticket's first line
+CODE_RE = re.compile(r"(\s*)(`{3,})([^`]*)$")  # a line where a code block begins or ends, and not one that's whole in itself: ```npm ERR!```
+SETTLE = "For the tickets to settle:"  # opens the list at the end of a TAD's approval, of what it leaves to them
+POINT_RE = re.compile(r"^[ \t]*[-*+][ \t]+(P\d+):[ \t]+(\S.*)$", re.M)  # one of them: "- P1: \u2026"
+STANDUPS = "A few lines for each stand-up."  # in the record of a sprint's stand-ups, under "What it was about" (standups.py)
+GOES_ON = "The next one goes in here too."  # and this, as long as it runs
 FOOTER_RE = re.compile(r"\n+---\n_([^\n]*), with relay_\s*\Z")
 PLAN = "coding plan approved"  # how the note that `start` keeps the plan in opens
 TALK = "We talk about this in {}:\n[Open the thread]({})"  # the note that says where the team's chat has an item, and how it's known again
@@ -215,10 +224,9 @@ def signed(body, roles):
 
 def sections(body):
     """{heading: text} of a text's ## headings, those inside a code block aside."""
-    found, name, fenced = {}, None, False
-    for line in plain(body).split("\n"):
-        fenced ^= line.lstrip().startswith("```")
-        if line.startswith("## ") and not fenced:
+    found, name = {}, None
+    for line, code in lines(plain(body)):
+        if line.startswith("## ") and code is None:
             name = line[3:].strip().replace("\u2019", "'")
             found[name] = ""
         elif name:
@@ -252,7 +260,9 @@ def missing(kind, body, rd_body=None):
     if not os.path.isfile(path):
         return []
     said, template = sections(body), read_text(path)
-    out = [f"\u201c{name}\u201d is {'empty' if name in said else 'missing'}" for name in sections(template) if not said.get(name)]
+    daily = kind == "meeting" and (runs(body) or STANDUPS in " ".join(body.split()))  # a record of stand-ups has its days in place of the other headings
+    needed = list(sections(template))[:1] if daily else sections(template)
+    out = [f"\u201c{name}\u201d is {'empty' if name in said else 'missing'}" for name in needed if not said.get(name)]
     out += [f"the template's {hint} is still in it" for hint in re.findall(r"<[^<>\n]+>", template) if hint in body]
     wanted = requirements(rd_body if kind != "rd" else body)
     if kind == "rd":
@@ -341,11 +351,22 @@ def day(body):
         return None
 
 
+def lines(text):
+    """(a line, what the code block it's in began with) for each line of a text: (spaces, signs), and None outside one."""
+    block = None
+    for line in text.split("\n"):
+        m = CODE_RE.match(line)
+        ends = block and m and len(m.group(2)) >= len(block[1]) and not m.group(3).strip()
+        block = block or m and m.groups()[:2]
+        yield line, block or None
+        block = None if ends else block
+
+
 def boxes(body, *headings):
     """What the open boxes in a text say, each in one line: all of them, or those under these headings."""
     names = [h.casefold() for h in headings]
     parts = [text for name, text in sections(body).items() if name.casefold() in names] if names else \
-        [re.sub(r"^```.*?(?:^```|\Z)", "", plain(body), flags=re.S | re.M)]
+        ["\n".join(line for line, code in lines(plain(body)) if code is None or code[0])]  # one that's set in belongs to the box above it
     return [" ".join(m.group(3).split()) for text in parts for m in BOX_RE.finditer(text)]
 
 
@@ -416,7 +437,7 @@ def ours(notes):
 
 def promised(kind, body):
     """What somebody took on in a meeting, or in a sprint's planning, and hasn't done yet: "Product owner: ask for the logo, by \u2026"."""
-    return boxes(body) if kind == "meeting" else boxes(body, *PLANNED_IN) if kind == "sprint" else []
+    return list(dict.fromkeys(boxes(body) if kind == "meeting" else boxes(body, *PLANNED_IN) if kind == "sprint" else []))  # said twice, it's one thing to do
 
 
 def whose(need):
@@ -452,7 +473,7 @@ def with_more(body, needs):
     if not head:
         return f"{text}\n\n## To do\n\n{more}"
     old = head.group(1).strip()
-    old = "" if not re.search(r"^\s*(?:[-*+]|\d+[.)])\s", old, re.M) else old + "\n"  # "Nothing"
+    old = "" if not re.search(r"^\s*(?:[-*+]|\d+[.)])\s+(?!nothing\b[.\s]*$)", old, re.M | re.I) else old + "\n"  # "Nothing"
     return f"{text[:head.start(1)]}\n{old}{more}\n\n{text[head.end():]}".rstrip()
 
 
@@ -462,13 +483,50 @@ def writer(body):
     return m.group(1) if m else ""
 
 
-def uncovered(rd, children):
-    """The RD's requirements that no ticket under it covers, a cancelled one aside."""
+def points(tad, rd):
+    """[(number, what it says)] of what the last approval of the TAD as it is now left for its tickets to settle. None once it's sent back after all."""
+    now = versions(tad, rd)
+    word, last = next(((m.group(1), n.text) for n in reversed(tad.notes or []) for m in [MARK_RE.search(n.text) if n.trusted else None]
+                       if m and m.groups()[2:] == now), ("", ""))
+    return points_in(last) if word == "approved" else []
+
+
+def points_in(text):
+    _, there, listed = text.rpartition(SETTLE)
+    return [(number, " ".join(what.split())) for number, what in POINT_RE.findall(listed)] if there else []
+
+
+def points_ever(notes):
+    """{number: what it says} of all that approvals of a TAD have left to its tickets, for whichever text it was."""
+    return {number: what for n in notes if n.trusted and MARK_RE.search(n.text) for number, what in points_in(n.text)}
+
+
+def numbers(said, before):
+    """[(number, what it says)] for the points of a new approval. One that was said before keeps its number, since a ticket may cover it already, and no number
+    is used for something else."""
+    def key(what):
+        return re.sub(r"[*_`\\]+", "", what).casefold()  # an app may write its signs another way
+    ever, out = {key(what): number for number, what in before.items()}, []
+    for what in (re.sub(r"^P\d+[.:]\s+", "", " ".join(x.split())) for x in said):  # its number may be said with it, as `show` gives it
+        if not re.search(r"\w", what):
+            raise Refused("--point says what a ticket has to settle, so that somebody who wasn't here understands it")
+        number = ever.setdefault(key(what), f"P{max([int(n[1:]) for n in ever.values()], default=0) + 1}")
+        out += [] if number in dict(out) else [(number, what)]
+    return out
+
+
+def runs(body):
+    """Whether a text is the record of stand-ups that the next one goes in."""
+    return GOES_ON in " ".join(plain(body).split())
+
+
+def uncovered(rd, children, left=()):
+    """What no ticket under an RD covers, a cancelled one aside: its requirements, and what the design's approval left to settle (left: points)."""
     met = set()
     for item in children:
         covers = COVERS_RE.search(plain(item.body)) if item.kind == "ticket" and item.stage != "cancelled" else None
-        met |= named(covers.group(1)) if covers else set()
-    return [title for number, title, _ in requirements(rd.body) if number not in met]
+        met |= set(re.findall(r"\b[RP]\d+\b", covers.group(1))) if covers else set()
+    return [title for number, title, _ in requirements(rd.body) if number not in met] + [f"{n}. {what}" for n, what in left if n not in met]
 
 
 # ---------- approvals ----------
@@ -638,6 +696,8 @@ class Tickets:
             if stage == "open" and day(body) and str(day(body)) > self.today:
                 raise Refused(f"it's dated {day(body)}, which is still to come: `--stage expected` until it has been held")
         self.need_complete(kind, body, stage, above)
+        if kind == "ticket":
+            self.need_points(above, body)
         same = next((i for i in beside if i.open and i.kind == kind and i.title.casefold() == title.casefold()), None)
         if same:
             raise Refused(f"{same} is already open: {same.url}")
@@ -659,6 +719,9 @@ class Tickets:
         if stage == "expected" and not self.held(body):
             self.also = [f"it still waits for its notes: {'; '.join(lacks) or f'{day(body)} is still to come'}"]
             return "expected"
+        if runs(body):
+            self.also = ["it's the running record of the stand-ups, so it stays open" + (f", with this still to do: {'; '.join(left)}" if left else "")]
+            return "open"
         self.also = [f"it stays open until this is done, and closes by itself then: {'; '.join(left)}" if left else
                      "nothing in it is left to do, so it's closed"]
         return "open" if left else "closed"
@@ -675,7 +738,8 @@ class Tickets:
         if item.stage == "expected" and not text.strip():
             raise Refused("say why there's nothing to write down, with --text: that it wasn't held, or where its record is")
         if item.stage != "expected" and left:
-            raise Refused(f"{item} closes by itself once this is done: {'; '.join(left)}")
+            raise Refused((f"{item} runs on until its sprint is closed, or its month is over. To close it before that, this is done first (`got`)" if runs(item.body)
+                           else f"{item} closes by itself once this is done") + f": {'; '.join(left)}")
         self.also = [f"it stays open until this is done, and closes by itself then: {'; '.join(left)}"] if left else []
         if text.strip():
             self.note(item.id, text)
@@ -714,6 +778,24 @@ class Tickets:
                 "waiting": f"it waits for the {who}", "sent back": f"the {who} sent it back",
                 "changed": f"it changed after it was approved, so the {who} has to look again"}[state] + f" ({release.url})")
         self.need_passed(release.body, out)
+
+    def points(self, rd):
+        """What the approval of an RD's TAD left for its tickets (points)."""
+        tad = self.tad_of(rd)
+        if tad is None:
+            return []
+        tad.notes = self.tool.notes(tad.id)
+        return points(tad, rd)
+
+    def need_points(self, rd, body):
+        """Refuse a ticket that says it settles a point which no approval of its TAD has left."""
+        covers = COVERS_RE.search(plain(body))
+        said = set(re.findall(r"\bP\d+\b", covers.group(1))) if covers else set()
+        tad = self.tad_of(rd) if said else None
+        wrong = said - set(points_ever(self.tool.notes(tad.id)) if tad else ())
+        if wrong:
+            raise Refused(f"the ticket isn't complete yet: {' and '.join(sorted(wrong))} {'are none' if len(wrong) > 1 else 'is none'} of the points that the "
+                          "approval of its TAD left")
 
     def need_approved_tad(self, rd, blocked="no tickets yet"):
         tad = self.tad_of(rd)
@@ -900,7 +982,10 @@ class Tickets:
         if item.kind in ("release", "sprint") and item.stage in DONE:
             raise Refused(f"{item} is {item.stage.replace('_', ' ')}: what {'went out' if item.kind == 'release' else 'was planned'} "
                           "isn't rewritten")
-        self.need_complete(item.kind, body, item.stage, self.above(item))
+        above = self.above(item)
+        self.need_complete(item.kind, body, item.stage, above)
+        if item.kind == "ticket" and above:
+            self.need_points(above, body)
         added, gone = sprints().changes(self, item, body) if item.kind == "sprint" else ([], [])
         # An approved text that changes needs approving again, and so does the TAD of an RD that changes.
         tad = self.tad_of(item) if item.kind == "rd" else item
@@ -977,8 +1062,9 @@ class Tickets:
         self.comment(item.id, self.says(text, to), own)
         return item
 
-    def answer(self, id, approved, text="", seen=None):
-        """Approve an item, or send it back. seen is the version `show` gave with the text that was read."""
+    def answer(self, id, approved, text="", seen=None, left=()):
+        """Approve an item, or send it back. seen is the version `show` gave with the text that was read. left: what the approval of a TAD leaves to its
+        tickets."""
         item = self.tool.get(id)
         may = APPROVERS.get(item.kind)
         if not may:
@@ -990,6 +1076,8 @@ class Tickets:
                           f"{mine}. If the user is that too, they say so (relay:role); otherwise leave this to them")
         if not approved and not text.strip():
             raise Refused("say why it's sent back, with --text")
+        if left and item.kind != "tad":
+            raise Refused(f"only the approval of a TAD leaves points, for its tickets to settle: what {item} lacks is said when it's sent back")
         if item.kind == "release" and item.stage not in ("in_review", "approved"):
             raise Refused(f"{item} is at {item.stage}, so there's nothing to answer")
         own, rd = self.versions(item)
@@ -1002,11 +1090,22 @@ class Tickets:
                 self.need_passed(item.body)
         word = "approved" if approved else "sent-back"
         said = f"{'approved' if approved else 'sent back'} {self.today}" + (f": {text.strip()}" if text.strip() else "")
+        if left:
+            left = numbers(left, points_ever(self.tool.notes(item.id)))
+            said += f"\n\n{SETTLE}\n" + "\n".join(f"- {number}: {what}" for number, what in left)
+            self.also = ["for its tickets to settle: " + "; ".join(f"{number}. {what}" for number, what in left)]
         for role in mine_to_answer:  # one person who holds two of the roles answers for both
             self.comment(item.id, self.says(said, role=role), f"<!-- relay:{word} by={role} version={own} rd={rd} -->")
         if not approved or self.approval(item)[0] == "approved":
             self.tool.update(item.id, stage="approved" if approved else "draft")
         return item
+
+
+def standups():
+    """The standups module, which keeps the record of them through this one."""
+    sys.modules.setdefault("tickets", sys.modules[__name__])
+    import standups as module
+    return module
 
 
 def sprints():
@@ -1159,6 +1258,20 @@ def read_text(path):
         raise Refused(f"can't read {path}: {e}")
 
 
+def from_input(args):
+    """Spell out the texts that a command gives as "-": what it sends on standard input, as with --file. Several programs have it so, and the sign alone,
+    kept as somebody's words, would lose what they said."""
+    dashed = [name for name in ("text", "why", "what") if getattr(args, name, None) == "-"]
+    if not dashed:
+        return
+    if len(dashed) > 1 or getattr(args, "file", None) == "-":
+        raise Refused("only one text can come from standard input: give the other one in the command, or as a file")
+    text = "" if sys.stdin is None or sys.stdin.isatty() else read_text("-")
+    if not text.strip():
+        raise Refused(f"--{dashed[0]} - takes the text from standard input, and nothing came")
+    setattr(args, dashed[0], text.strip())
+
+
 def no_secrets(*texts):
     found = secret_scan.find("\n".join(t for t in texts if t))
     if found:
@@ -1175,6 +1288,7 @@ def parser():
     sub.add_parser("menu")
     c = sub.add_parser("sign-in")
     c.add_argument("to", nargs="?", choices=["tickets", "chat"], default="tickets")
+    c.add_argument("--again", action="store_true")
     c = sub.add_parser("chat-app")
     c.add_argument("app", nargs="?")
     sub.add_parser("setup")
@@ -1221,6 +1335,10 @@ def parser():
     c.add_argument("id")
     c.add_argument("--version", required=True)
     c.add_argument("--text", default="")
+    c.add_argument("--point", action="append", default=[])
+    c = sub.add_parser("standup")
+    c.add_argument("--text", required=True)
+    c.add_argument("--day")
     sub.add_parser("sprint")
     c = sub.add_parser("search")
     c.add_argument("words", nargs="+")
@@ -1302,9 +1420,12 @@ def run(args, tickets, out=print):
                 tickets.need_startable(item)
             except Refused as e:
                 out(f"not yet: {e}")
+        left = tickets.points(item) if item.kind == "rd" and any(c.kind == "tad" for c in children) else []
         if item.kind == "rd" and any(c.kind == "ticket" for c in children):
-            for title in uncovered(item, children):
+            for title in uncovered(item, children, left):
                 out(f"no ticket covers: {title}")
+        elif left:
+            out("its design is approved, with this for the tickets to settle: " + "; ".join(f"{n}. {what}" for n, what in left))
         out("\n" + plain(item.body))
         if args.notes:
             for note in tool.notes(item.id):
@@ -1396,6 +1517,13 @@ def run(args, tickets, out=print):
     elif act == "priority":
         item = tickets.rank(args.id, args.priority)
         out(f"{item} is {item.priority} now" if item.priority else f"{item} has no priority any more")
+    elif act == "standup":
+        no_secrets(args.text)
+        item, before, new = standups().add(tickets, args.text, args.day)
+        done = item, before
+        out(("made " if new else "added to ") + line(item))
+        for said in tickets.also:
+            out(said)
     elif act == "note":
         text = args.text if args.text is not None else read_text(args.file)
         no_secrets(text)
@@ -1406,17 +1534,21 @@ def run(args, tickets, out=print):
             out(f"it's finished, so the {ROLES[args.to]} isn't told of this: if something has to be done, write it up, or put it in a meeting's record as "
                 "something to do")
     else:
-        no_secrets(args.text)
-        item = tickets.answer(args.id, act == "approve", args.text, getattr(args, "version", None))
+        left = getattr(args, "point", ())
+        no_secrets(args.text, *left)
+        item = tickets.answer(args.id, act == "approve", args.text, getattr(args, "version", None), left)
         state, who = tickets.approval(item)
         done = item, state
         out(f"{'approved' if act == 'approve' else 'sent back'} {item}" + (f"; it still waits for the {who}" if state == "waiting" else ""))
+        for said in tickets.also:
+            out(said)
     return done
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        from_input(args)
         if args.action == "menu":
             menu()
             return 0
@@ -1429,8 +1561,10 @@ def main(argv=None):
         if args.action == "role":
             role(args, project)
             return 0
+        if args.action == "sign-in" and args.again and args.to != "chat":
+            raise Refused("--again is for the team's chat: `sign-in chat --again`")
         if args.action == "sign-in" and args.to == "chat":
-            print(telling().sign_in(project))
+            print(telling().sign_in(project, args.again))
             return 0
         if args.action == "sign-in":
             app = connector(project)

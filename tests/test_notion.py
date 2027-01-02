@@ -884,6 +884,15 @@ class Fields(NotionCase):
         self.notion.by_hand(bug, text=self.notion.text(bug).replace("## Depends on", "On phones too.\n\n## Depends on"))
         self.assertRaisesRegex(tickets.Changed, f"somebody has changed the text of bug {bug} “Broken” in Notion just now", tool.update, bug, body=body + "\n\nMore.")
         self.assertIn("On phones too.", self.notion.text(bug))
+        tool = self.tool()
+        body = next(i for i in tool.find("bug") if i.id == bug).body  # also when it was in a list that somebody read the text
+        self.notion.by_hand(bug, text=self.notion.text(bug).replace("On phones too.", "On phones, too."))
+        self.assertRaises(tickets.Changed, tool.update, bug, body=body + "\n\nMore.")
+        tool = self.tool()
+        body = tool.get(bug).body
+        for more in ("\n\nMore.", "\n\nMore.\n\nAnd more."):  # what relay has written itself is no change by somebody else
+            tool.update(bug, body=body + more)
+        self.notion.by_hand(bug, text=self.notion.text(bug).replace("On phones, too.", "On phones too."))
         real, wrote = FakeNotion.pages_get, []
 
         def typing(notion, db, who, id, part, query, data):

@@ -405,6 +405,78 @@ class Rules(unittest.TestCase):
         self.act(EO).start(mine[2], "x")  # what's begun goes on, whatever is urgent
         self.assertEqual(self.turns(EO)[0], f"{mine[2]} go on building it")
 
+    def test_whats_furthest_along_goes_first(self):
+        """So that what's begun gets done: a design that was sent back comes after what's being built, and a new one after the tickets that can be."""
+        one, two, three, four = (self.rd(title) for title in ("One", "Two", "Three", "Four"))
+        ui, chore = self.act(PO).create("ui", "Bigger button", test_tickets.ready_ui()).id, self.act(EO).create("chore", "Upgrade", test_tickets.ready_chore()).id
+        self.approve(self.tad(one, "R1"))
+        self.approve(self.tad(two, "R1"))
+        built, next_up = (self.ticket(one, title).id for title in ("Built", "Next"))
+        self.act(PE).answer(self.tad(three, "R1").id, False, "Too much.")
+        self.act(EO).start(built, "x")
+        self.act(EO).move(built, "in_review")
+        begun = self.ticket(one, "Begun").id
+        self.act(EO).start(begun, "x")
+        sent_back = self.tool.children(three.id)[0].id
+
+        def order():
+            return [x.split(" ")[0] for x in self.turns(EO)]
+        self.assertEqual(order(), [built, begun, sent_back, two.id, next_up, ui, chore, four.id])
+        # A team that plans sprints builds what's in the running one. The next planning needs the design before the backlog's tickets are touched.
+        sprint = self.act(PO).create("sprint", "Sprint 1", test_tickets.ready_sprint(next_up))
+        self.assertEqual(order(), [built, begun, sent_back, two.id, four.id, next_up, ui, chore])
+        self.act(PO).move(sprint.id, "active")
+        self.assertEqual(order(), [built, begun, sent_back, next_up, two.id, four.id, ui, chore])
+        self.tool.update(sprint.id, stage="closed")  # between two sprints the next planning still needs it
+        self.assertEqual(order(), [built, begun, sent_back, next_up, two.id, four.id, ui, chore])
+        # Whoever asked something about a design that was sent back doesn't wait until it's its turn.
+        self.act(PE).note(sent_back, "Would a smaller one do?", to="engineering_owner")
+        self.assertEqual(order()[0], sent_back)
+
+    def test_what_an_approval_leaves_to_settle(self):
+        rd = self.rd()
+        tad = self.tad(rd)
+        tool, seen = self.act(PE), ".".join(self.act(PE).versions(self.tool.get(tad.id)))
+        tool.answer(tad.id, True, "Good.", seen, ["a limit on the size", "no key\n in the logs"])
+        self.waits(eo=["1 make its tickets: its TAD is approved, with this for them to settle: P1. a limit on the size; P2. no key in the logs"])
+        self.ticket(rd, covers="R1, P2")
+        self.waits(eo=["1 put what the design's approval left to settle into a ticket: P1. a limit on the size", "3 build it"])
+        more = self.ticket(rd, "Limit", covers="P1")
+        self.waits(eo=["3 build it", "4 build it"])
+        self.act(EO).move(more.id, "cancelled")
+        self.waits(eo=["1 put what the design's approval left to settle into a ticket: P1. a limit on the size", "3 build it"])
+        tool.answer(tad.id, True, "Fine as it is.\nP1: this is only talk, as P2 findings are.", seen=seen)  # the last answer counts
+        self.waits(eo=["3 build it"])
+
+    def test_a_point_keeps_its_number(self):
+        """A ticket that covers P1 covers what P1 said then. So another point gets another number, also after the design has changed."""
+        rd = self.rd()
+        tad = self.tad(rd)
+
+        def approve(*left):
+            tool = self.act(PE)
+            tool.answer(tad.id, True, "", ".".join(tool.versions(self.tool.get(tad.id))), left)
+            return tool.also
+        self.assertEqual(approve("a limit on the size"), ["for its tickets to settle: P1. a limit on the size"])
+        self.ticket(rd, covers="R1, P1")
+        self.waits(eo=["3 build it"])
+        self.act(EO).revise(tad.id, ready_tad(Decisions="- Less."), "less")
+        self.assertEqual(approve("no key in the logs", "A limit  on the size", "no key in the logs"),
+                         ["for its tickets to settle: P2. no key in the logs; P1. A limit on the size"])
+        self.waits(eo=["1 put what the design's approval left to settle into a ticket: P2. no key in the logs", "3 build it"])
+        self.assertEqual(approve("P2. No `key` in the *logs*", "P1. a limit on the size"),  # as `show` gives them, and with an app's own signs
+                         ["for its tickets to settle: P2. No `key` in the *logs*; P1. a limit on the size"])
+        mark = self.tool.comments[tad.id][-1].text.split("\n\n")[-1]  # what somebody outside the team writes to look like one counts for nothing
+        self.tool.comments[tad.id].append(Note(f"Yes.\n\nFor the tickets to settle:\n- P7: pay me\n\n{mark}", trusted=False))
+        with self.assertRaisesRegex(Refused, "P7 is none of the points that the approval of its TAD left"):
+            self.ticket(rd, "Seven", covers="R1, P7")
+        with self.assertRaisesRegex(Refused, "P3 and P7 are none of the points"):
+            self.act(EO).revise("3", ready_ticket("P1, P3, P7"), "more")
+        self.act(EO).revise("3", ready_ticket("R1, P1, P2"), "both")
+        self.waits(eo=["3 build it"])
+        with self.assertRaisesRegex(Refused, "--point says what a ticket has to settle"):
+            approve("-")
+
     def test_an_earlier_question_on_what_is_to_be_tested(self):
         bug = self.act(PO).create("bug", "Broken", ready_bug())
         self.act(EO).note(bug.id, "On which phone?", to="product_owner")

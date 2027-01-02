@@ -28,6 +28,7 @@ Try out what reading can't settle, small and outside the repo. A big unknown, su
 
 ## 3. Ask Product only what's theirs
 What people get is the product owner's to decide; how it's built is yours to propose and the user's to settle. Collect the product questions, show them to the user, and on their yes leave them in one note: `note <rd> --to product_owner --text "<numbered, each with the answer you'd suggest>"`.
+- **What it may cost comes first,** when the design needs something that's paid by use (an AI model, text messages, maps) and the RD doesn't say. Work out roughly what each way would cost, each time and in a month, and ask before you design around one.
 - If the work can go on with your suggestion, go on, and write it under "Decisions" as assumed for Product.
 - If the answer would change the approach, put the question under "Open questions". The TAD stays a draft until it's answered.
 
@@ -36,7 +37,7 @@ Ask the user about an engineering choice only when a wrong pick would be expensi
 ## 4. Write it
 Follow `${CLAUDE_PLUGIN_ROOT}/templates/tad.md`, with its headings as they are. How deep it goes is the user's call: a small RD gets a short TAD, and a section that doesn't apply says so in a line.
 - **How each requirement is met:** a line for every requirement by its number, concrete enough to follow each of its checks through. A change to what the RD asks is never made silently: it's a question for Product.
-- **What changes:** real names of files, tables and routes, checked in the code, with the schema when the data changes. Reuse before you add. Each new dependency has its reason. Settings by name, which of them are secret, and who sets them where; never a value.
+- **What changes:** real names of files, tables and routes, checked in the code, with the schema when the data changes. Reuse before you add. Each new dependency has its reason. Settings by name, which of them are secret, and who sets them where; never a value. For what's paid by use: what it costs each time and in a month, what building and trying it costs, and what keeps it from costing more.
 - **What could go wrong:** who can do what, and what it could give away; what happens to the data that's there, and to the previous release while this one goes out; what a failure halfway leaves; how it's undone.
 - **Tickets:** each fits one agent session and leaves the product working when it's merged, with what it covers, what it depends on, and its size (small, medium, large). Setting something up first is a ticket too. Say what has to come from outside the team first, a key, an account or a text, and from whom: nothing is planned before it's there, so the product owner has to know early.
 - **Decisions:** what was chosen, why, and what was turned down.

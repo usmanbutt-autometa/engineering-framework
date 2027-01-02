@@ -37,6 +37,7 @@ import tickets  # noqa: E402
 
 PO, EO, PE = ("sam", "product_owner"), ("nina", "engineering_owner"), ("ali", "principal_engineer")
 ISSUE = "https://github.com/someone/sample/issues/"
+YES = ". A yes counts only there, not as an answer here."
 
 
 def setUpModule():
@@ -100,7 +101,7 @@ class TheProcess(Chat):
         self.assertEqual(said.split("\n")[-1], "told the Engineering owner in Slack")
         self.told(("sam", f"@nina I've written down what we need for *<{ISSUE}1|Forgot password>*. Can you work out how to build it?\nIn Claude Code: `/relay:tad 1`"))
         self.make(EO, "tad", "Forgot password: design", ready_tad(), "--parent", "1", "--stage", "in_review")
-        self.told(("nina", f"@ali The design for *<{ISSUE}2|Forgot password>* is ready. Can you look at it and approve it?\nIn Claude Code: `/relay:approve 2`"))
+        self.told(("nina", f"@ali The design for *<{ISSUE}2|Forgot password>* is ready. Can you look at it and approve it?\nIn Claude Code: `/relay:approve 2`{YES}"))
         self.act(PE, "send-back", "2", "--text", "Links must **expire**.\n\nSee [the guide](https://example.com/x).")
         self.told(("ali", f"@nina The design for *<{ISSUE}2|Forgot password>* needs a change before I can approve it:\n> Links must expire.\n> See the guide.\n"
                    "In Claude Code: `/relay:tad 1`"))
@@ -109,9 +110,12 @@ class TheProcess(Chat):
         self.told()  # it's a draft again until she hands it on
         self.act(EO, "move", "2", "in_review")
         self.told(("nina", f"@ali I've changed the design for *<{ISSUE}2|Forgot password>*. Can you look at it again?\n> They work for an hour.\n> And say so.\n"
-                   "In Claude Code: `/relay:approve 2`"))
+                   f"In Claude Code: `/relay:approve 2`{YES}"))
         self.act(PE, "approve", "2", "--version", self.version("2"))
         self.told(("ali", f"@nina I've approved the design for *<{ISSUE}2|Forgot password>*.\nIn Claude Code: `/relay:tickets 1`"))
+        self.act(PE, "approve", "2", "--version", self.version("2"), "--point", "a limit on the size")
+        self.told(("ali", f"@nina I've approved the design for *<{ISSUE}2|Forgot password>*. There's something for its tickets to settle:\n> - a limit on the size\n"
+                   "In Claude Code: `/relay:tickets 1`"))
         self.make(EO, "ticket", "Page", ready_ticket(), "--parent", "1")
         self.act(EO, "start", "3", "--file", "-", text="The page.")
         self.act(EO, "move", "3", "in_review")
@@ -127,7 +131,7 @@ class TheProcess(Chat):
         self.act(PO, "move", "3", "ready_for_release", "--text", "Passed.")
         self.told(("sam", f"@nina I tried *<{ISSUE}3|Page>*, and it works.\n> Passed.\nIn Claude Code: `/relay:release`"))
         self.make(EO, "release", "v1.0.0", ready_release("3"), "--stage", "in_review")
-        self.told(("nina", f"@sam *<{ISSUE}4|v1.0.0>* is ready to go out. Can you approve it?\nIn Claude Code: `/relay:approve 4`"))
+        self.told(("nina", f"@sam *<{ISSUE}4|v1.0.0>* is ready to go out. Can you approve it?\nIn Claude Code: `/relay:approve 4`{YES}"))
         version = self.version("4")
         self.act(EO, "approve", "4", "--version", version)
         self.told()  # the other owner knows already
@@ -222,7 +226,7 @@ class TheProcess(Chat):
         self.make(EO, "tad", "Reset", ready_tad(), "--parent", "2", "--stage", "in_review")
         self.slack.seen()
         self.act(EO, "revise", "3", "--why", "Shorter.", "--file", "-", text=ready_tad(met="- **R1:** another link."))
-        self.told(("nina", f"@ali I've changed the design for *<{ISSUE}3|Reset>*. Can you look at it again?\n> Shorter.\nIn Claude Code: `/relay:approve 3`"))
+        self.told(("nina", f"@ali I've changed the design for *<{ISSUE}3|Reset>*. Can you look at it again?\n> Shorter.\nIn Claude Code: `/relay:approve 3`{YES}"))
         self.act(PE, "approve", "3", "--version", self.version("3"))
         self.act(PO, "move", "2", "on_hold")
         self.slack.seen()
@@ -230,6 +234,39 @@ class TheProcess(Chat):
         self.told(("sam", f"@nina *<{ISSUE}2|Reset>* is no longer on hold, so you can go on with it.\nIn Claude Code: `/relay:tad 2`"))
         self.act(PO, "revise", "2", "--why", "R1 is stricter.", "--to", "engineering_owner", "--file", "-", text=ready_rd(**{"What it must do": "### R1. Ask\n- Given x, when z, then z."}))
         self.told(("sam", f"@nina I've changed what we need for *<{ISSUE}2|Reset>*:\n> R1 is stricter.\nIn Claude Code: `/relay:tad 2`"))
+
+    def test_a_pull_request_that_waits_for_one_person(self):
+        """Where the settings name who merges, they hear of it: they may have no role here. Whose own it is isn't told."""
+        pr = "PR: https://github.com/someone/sample/pull/7. Tests pass."
+
+        def built(n, text=pr, env=None, **settings):
+            add_config(self.repo, extra={**TRACKER, "chat": CHAT, **settings})
+            self.make(EO, "bug", f"Bug {n}", ready_bug(), "--stage", "todo")
+            self.act(EO, "start", str(n), "--file", "-", text="The route.")
+            self.slack.seen()
+            return self.act(EO, "move", str(n), "in_review", "--text", text, **env or {}).split("\n")[-1]
+        words = "*<{}{}|Bug {}>* is built, and its pull request waits for you: can you read it, and merge it on GitHub?\n> {}\n#{}"
+        self.assertEqual(built(1), "moved bug 1 \u201cBug 1\u201d to in_review")  # nobody is named: she gets the yes in her own session
+        self.told()
+        self.assertEqual(built(2, people={"dev_champ": {"name": "Ali Example", "github": "ali"}}), "told Ali Example, who allows the merge, in Slack")
+        self.told(("nina", "@ali " + words.format(ISSUE, 2, 2, pr, 2)))
+        self.assertIn("without a mention: nobody has said there that they're zoe-gh or Zoe on the tickets", built(3, people={"dev_champ": {"name": "Zoe", "github": "zoe-gh"}}))
+        self.told(("nina", "*Zoe*: " + words.format(ISSUE, 3, 3, pr, 3)))
+        self.assertEqual(built(4, people={"dev_champ": {"github": "nina"}}), "moved bug 4 \u201cBug 4\u201d to in_review")
+        self.told()
+        self.assertEqual(built(5, mode="mvp", people={"dev_champ": {"github": "ali"}}), "moved bug 5 \u201cBug 5\u201d to in_review")  # a name nobody went by
+        self.told()
+        repos = [{"path": "repos/api", "github": "someone/api", "dev_champ": {"github": "ali"}}, {"path": "repos/app", "github": "someone/sample", "dev_champ": {"github": "sam"}}]
+        self.assertIn("told sam, who allows the merge", built(6, repos=repos))  # of several repos, the one the pull request is in
+        self.assertIn("told Ali, who allows the merge", built(7, people={"dev_champ": {"name": "Ali", "github": "ali-gh"}}))  # by what the tickets call them
+        self.slack.seen()
+        # Whoever builds it may be called something else on the tickets than on GitHub, and isn't asked to merge their own by a message from themselves.
+        self.assertEqual(built(8, env={"FAKE_NAME": "Nina S."}, people={"dev_champ": {"name": "Nina S."}}), "moved bug 8 \u201cBug 8\u201d to in_review")
+        self.assertEqual(built(9, mode="professional"), "moved bug 9 \u201cBug 9\u201d to in_review")  # one person merges, and nobody has written down who
+        self.told()
+        both = pr + " And https://github.com/someone/api/pull/8, https://github.com/someone/api/pull/9."
+        built(10, both, repos=repos)
+        self.assertEqual([said.split(" ")[0] for _, said in self.slack.said()], ["@sam", "@ali"])  # one in each of two repos: each of them, once
 
     def test_what_is_nobodys_news(self):
         """A draft, one's own work, and what somebody only puts next in line."""
@@ -266,9 +303,9 @@ class TheProcess(Chat):
         self.act(PO, "send-back", "2", "--text", "Not on a Friday.")
         self.told(("sam", f"@omar @nina *<{ISSUE}2|v1.0.0>* can't go out like this yet:\n> Not on a Friday.\nIn Claude Code: `/relay:release v1.0.0`"))
         self.act(EO, "move", "2", "in_review")
-        self.told(("nina", f"@sam I've changed *<{ISSUE}2|v1.0.0>*. Can you look at it again?\nIn Claude Code: `/relay:approve 2`"))
+        self.told(("nina", f"@sam I've changed *<{ISSUE}2|v1.0.0>*. Can you look at it again?\nIn Claude Code: `/relay:approve 2`{YES}"))
         self.act(EO, "revise", "2", "--why", "On Monday.", "--file", "-", text=ready_release("1").replace("## Not tried\n", "## Not tried\nOn a Friday. "))
-        self.told(("nina", f"@sam I've changed *<{ISSUE}2|v1.0.0>*. Can you look at it again?\n> On Monday.\nIn Claude Code: `/relay:approve 2`"))
+        self.told(("nina", f"@sam I've changed *<{ISSUE}2|v1.0.0>*. Can you look at it again?\n> On Monday.\nIn Claude Code: `/relay:approve 2`{YES}"))
 
     def test_from_outside_the_team_and_somebody_s_name(self):
         self.make(EO, "chore", "Move the host", ready_chore(needs="- [ ] the new address, from the client"))
@@ -303,6 +340,14 @@ class TheProcess(Chat):
         self.make(PO, "meeting", "Weekly", text)
         self.told(("sam", f"@nina This is yours from our meeting *<{ISSUE}3|Weekly>*:\n> ask the host, by 2027-01-08"),
                   ("sam", f"@ali This is yours from our meeting *<{ISSUE}3|Weekly>*:\n> look at the plan"))
+
+    def test_what_somebody_took_on_in_a_stand_up(self):
+        said = self.act(PO, "standup", "--text", "The host is slow.\n- [ ] Engineering owner: ask them")
+        self.assertIn("told the Engineering owner in Slack", said)
+        month = datetime.date.today().strftime("%B %Y")
+        self.told(("sam", f"@nina This is yours from our meeting *<{ISSUE}1|Stand-ups of {month}>*:\n> ask them"))
+        self.act(PO, "standup", "--text", "Nobody is stuck.")
+        self.told()  # a day with nothing for anybody, and what was said before isn't said again
 
     def test_a_sprint_that_begins_by_itself(self):
         """One that's planned begins as the one before it is closed, and whoever is on it hears of that just the same."""
@@ -395,7 +440,7 @@ class TheProcess(Chat):
         self.act(EO, "move", "2", "in_review")
         self.told()  # both have said yes to just this
         self.act(EO, "revise", "2", "--why", "One more thing.", "--file", "-", text=ready_release("1") + "\n\nAnd one more thing.")
-        self.told(("nina", f"@sam I've changed *<{ISSUE}2|v1.0.0>*. Can you look at it again?\n> One more thing.\nIn Claude Code: `/relay:approve 2`"))
+        self.told(("nina", f"@sam I've changed *<{ISSUE}2|v1.0.0>*. Can you look at it again?\n> One more thing.\nIn Claude Code: `/relay:approve 2`{YES}"))
 
     def test_a_new_title(self):
         self.make(PO, "rd", "Forgot password", ready_rd(), "--stage", "ready")
@@ -782,6 +827,31 @@ class SigningIn(unittest.TestCase):
             self.slack.no = {"pins.list": "not_in_channel"}
             self.assertEqual(tickets.telling().sign_in(project).count("the user isn't in the project's channel"), 1)
 
+    def test_somebody_who_has_signed_in_already(self):
+        """Whoever sets up a second project, or sets one up again, isn't asked to press a button that changes nothing."""
+        project = relay_config.Project({**TRACKER, "chat": CHAT}, tempfile.mkdtemp(), "code")
+        os.environ["RELAY_ROLE"] = "engineering_owner"
+        sign_in = tickets.telling().sign_in
+        with unittest.mock.patch.object(tickets, "load", lambda use, kind: self.module), \
+                unittest.mock.patch.object(tickets, "tool_of", lambda project: types.SimpleNamespace(mine=lambda: "nina")):
+            self.assertIsNone(self.module.signed_in(CHAT))  # nobody has yet
+            self.assertIn("The key is in the drawer", sign_in(project))
+            time.sleep(0.1)
+            self.pages.clear()
+            said = sign_in(project)
+            self.assertIn("signed in to Slack already, as nina, in the workspace \u201cAcme\u201d, and relay can write in the channel", said)
+            self.slack.no = {"pins.list": "not_in_channel"}  # signing in once more wouldn't change that
+            self.assertIn("relay can't write in the channel yet: the user isn't in the project's channel", sign_in(project))
+            self.slack.no = {}
+            self.assertEqual(self.pages, [])
+            self.assertIsNone(self.module.signed_in({**CHAT, "channel": "https://other.slack.com/archives/C0OTHERS1"}))  # a key for another workspace
+            self.who = "sam"
+            self.assertIn("signed in to Slack as sam", sign_in(project, again=True))
+            self.slack.no = {"auth.test": "token_revoked"}  # one that doesn't work any more counts for nothing
+            self.assertIsNone(self.module.signed_in(CHAT))
+            self.slack.no = {"auth.test": "fatal_error"}  # anything else is no reason to ask them
+            self.assertRaisesRegex(tickets.Refused, "fatal error", self.module.signed_in, CHAT)
+
     def test_somebody_presses_cancel(self):
         self.allow = False
         self.refused("Slack gave no key .access denied., so nothing has changed")
@@ -1074,9 +1144,9 @@ class Settings(unittest.TestCase):
             self.assertEqual(set(module.NEEDS), {key for key, *_ in relay_config.CHATS[kind]})
             self.assertTrue(module.NAME and module.ABOUT)
             chat = module.connect(CHAT)
-            for name, takes in (("people", []), ("introduced", ["does"]), ("introduce", ["does", "account"]), ("say", ["to", "words", "quote", "run", "number", "under"]), ("holds", ["address"])):
+            for name, takes in (("people", []), ("introduced", ["does"]), ("introduce", ["does", "account"]), ("say", ["to", "words", "quote", "run", "number", "under", "also"]), ("holds", ["address"])):
                 self.assertEqual(list(inspect.signature(getattr(chat, name)).parameters), takes, name)
-            self.assertEqual((len(inspect.signature(module.make).parameters), len(inspect.signature(module.sign_in).parameters)), (0, 1))
+            self.assertEqual([len(inspect.signature(f).parameters) for f in (module.make, module.sign_in, module.signed_in)], [0, 1, 1])
 
 
 class Words(unittest.TestCase):

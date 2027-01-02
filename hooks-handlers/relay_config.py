@@ -326,6 +326,25 @@ def _checkout(cwd):
     return (where["top"], where["common"]) if where else (False, None)  # False: known not to be in a repo
 
 
+def merger_names(project):
+    """What the one person who allows this repo's merges is called, their GitHub login first: the repo's own dev_champ (its repos entry, or the
+    repo's settings), else the project's people.dev_champ. () when nobody is named."""
+    if project.cfg.get("mode") == "mvp":  # only settings from before 0.35.0 have one: whoever built it merged, whatever name stood there
+        return ()
+    people = project.cfg.get("people")
+    for champ in (project.repo_setting("dev_champ", None), people.get("dev_champ") if isinstance(people, dict) else None):
+        called = [who.strip() for who in (champ.get("github"), champ.get("name")) if isinstance(who, str) and who.strip()
+                  and who.strip().casefold() not in NOT_NAMES] if isinstance(champ, dict) else []
+        if called:
+            return tuple(called)
+    return ()
+
+
+def merger(project):
+    """That person, by their GitHub login, or by name where that's all there is. None when nobody is named: then the engineering owner allows the merges."""
+    return next(iter(merger_names(project)), "the Dev Champ" if project.cfg.get("mode") == "professional" else None)  # before 0.35.0, also where nobody was named
+
+
 def find_project(cwd, top=None, common=None):
     """Return the Project for cwd, or None when it isn't part of one.
 
@@ -366,7 +385,7 @@ def find_project(cwd, top=None, common=None):
     return None
 
 
-MODES = ("mvp", "professional")  # settings from before 0.35.0 may still say one (guard_rules.merger)
+MODES = ("mvp", "professional")  # settings from before 0.35.0 may still say one (merger)
 NOT_NAMES = {"tbd", "unknown", "none", "n/a", "?", "user", "the user", "pm", "the pm"}  # what stands for a person nobody has named yet
 VOICES = ("terse", "normal")
 RELEASE_MODELS = ("branches", "tags")

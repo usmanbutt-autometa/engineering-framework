@@ -1700,6 +1700,18 @@ class Settings(PlaneCase):
         self.assertEqual((self.plane.state(1), "Released" in self.plane.names("states")), ("Done", True))
         self.assertEqual((self.plane.db["projects"]["p-3"]["external_source"], self.plane.db["projects"]["p-3"]["external_id"]), ("relay", "p-1"))
 
+    def test_somebody_who_may_make_no_project(self):
+        """In Plane that's for the workspace's owner and admins, until they say otherwise."""
+        self.plane.close()
+        self.app = self.plane = self.FAKE()
+        self.addCleanup(self.plane.close)
+        self.configure()
+        self.plane.makers = {"omar"}
+        self.refused("and Plane doesn't let the user make one (You do not have permission to perform this action.). Most often that's because only the workspace's owner "
+                     "and admins may", *PO, "setup")
+        self.plane.makers = None
+        self.assertIn("that one is new", self.done(*PO, "setup"))
+
     def test_somebody_who_joins_later(self):
         self.plane.db["projects"]["p-3"]["people"].pop("nina")
         self.tool().frame(anew=True)

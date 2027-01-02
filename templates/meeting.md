@@ -10,7 +10,7 @@
 
 ## To do
 
-- [ ] <Who, a role or a name>: <what>, by <a day, as 2027-01-08>
+- [ ] <Who, a role or a name>: <what>, by <a day, as 2027-01-08. In place of the box "Nothing", when that's so>
 
 ## Came up
 

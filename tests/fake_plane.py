@@ -31,6 +31,7 @@ class FakePlane:
                    "related": [], "left": {"lee"}, "estimates": {}, "views": [], "made": {"cycles": 0, "modules": 0}}  # related: pairs that are linked in another way than by "blocked by"
         self.old = copy.deepcopy(self.db)  # as it was before the last change, for a copy that lags behind (lag)
         self.calls, self.fail, self.zones, self.lag, self.stuck, self.room, self.lite, self.removes = [], [], {}, False, False, None, True, True
+        self.makers = None  # who may make a project, where not everybody does
         self.now = datetime.datetime(2027, 1, 3, 10, tzinfo=datetime.timezone.utc)
         self.start(self.db, "SHOP", "Shop app", dict.fromkeys(PEOPLE, None))
         self.start(self.db, "OPS", "Operations", {})
@@ -322,6 +323,8 @@ class FakePlane:
         assert set(data) <= {"name", "identifier", "timezone", "network", "description", "cycle_view", "module_view", "issue_views_view", "external_source",
                              "external_id"}, data
         assert re.fullmatch(r"[A-Z0-9]{1,12}", data["identifier"]) and not re.search(r"[&+,:;$^}{*=?@#|'<>.()%!-]", data["name"]), data
+        if self.makers is not None and who not in self.makers:
+            self.no_right()
         if any(p["name"] == data["name"] or p["identifier"] == data["identifier"] for p in db["projects"].values()):
             raise Answer(409, {"name": "The project name is already taken"})
         more = {k: v for k, v in data.items() if k not in ("name", "identifier")}

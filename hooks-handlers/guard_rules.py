@@ -136,7 +136,7 @@ import acting  # noqa: E402
 import plans  # noqa: E402
 import relay_config  # noqa: E402
 import secret_scan  # noqa: E402
-from relay_config import Project, config_problem, find_project, git  # noqa: E402
+from relay_config import Project, config_problem, find_project, git, merger  # noqa: E402
 
 UNKNOWN = "\0unknown"  # a branch or directory we can't work out; checks that need it are skipped
 
@@ -1193,21 +1193,6 @@ class Session:
             self.ask = (f"relay.json at {problem[0]} is invalid ({problem[1]}): relay's checks "
                         f"{'are off' if off else 'may be unreliable'} until it's fixed. Fix it first, or go ahead only "
                         "if the user says so.")
-
-
-def merger(project):
-    """The one person who allows this repo's merges, by their GitHub login, or by name where that's all there is: the repo's
-    own dev_champ (its repos entry, or the repo's settings), else the project's people.dev_champ. None when nobody is named:
-    then the engineering owner does."""
-    old = project.cfg.get("mode")  # only settings from before 0.35.0 have one, and what it said of merges goes on:
-    if old == "mvp":  # whoever built it merged, whatever name stood there
-        return None
-    people = section(project.cfg, "people")
-    for champ in (project.repo_setting("dev_champ", None), people.get("dev_champ")):
-        for who in (champ.get("github"), champ.get("name")) if isinstance(champ, dict) else ():
-            if isinstance(who, str) and who.strip() and who.strip().casefold() not in relay_config.NOT_NAMES:
-                return who.strip()
-    return "the Dev Champ" if old == "professional" else None  # one person merged, also where nobody wrote down who
 
 
 def merged_by(project):
@@ -5548,7 +5533,7 @@ def check_take_over(program, args, session):
 # What tickets.py records as the user's own decision, and what they're asked when the conversation doesn't show it.
 APPROVALS = {"start": "Approve the plan for {}, so that Claude starts on it?", "approve": "Approve {}, in your name?",
              "pass": "Pass {}, in your name: you've tried it, and it can be released?"}
-TICKETS_VALUE_OPTIONS = {"--file", "--version", "--text", "--to"}
+TICKETS_VALUE_OPTIONS = {"--file", "--version", "--text", "--to", "--point", "--day"}
 tickets_runs = []  # the actions this command runs through tickets.py, as far as its words show (check_approval)
 HIDDEN_APPROVAL_RE = re.compile(r"\b(start|approve)\s+[\"']?#?([\w-]*\d[\w-]*)")
 

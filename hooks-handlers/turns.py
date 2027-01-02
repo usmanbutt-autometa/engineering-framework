@@ -7,6 +7,7 @@ waits for the session's roles when a session opens: hooks.json runs it in the ba
 it reaches Claude with the user's next message."""
 import concurrent.futures
 import datetime
+import functools
 import json
 import os
 import re
@@ -27,7 +28,7 @@ HEADING_RE = re.compile(r"\s*\*\*([^*\n]+):\*\*\s*")
 CAME_RE = re.compile(r"\s*(?:\*\*[^*\n]+:\*\*\s*)?(?:came|done) \d{4}-\d{2}-\d{2}:")  # how the note `got` leaves opens
 NAMED = 5  # how many of another role's turns are named
 ASKED = 12  # the rank of what somebody asked
-NEW = 35  # from here on nobody has begun: anything before is opened soon, and what's said on it is read then
+NEW = 33  # from here on nobody is at it now: anything before is opened soon, and what's said on it is read then
 MEETING = 16  # the rank of a sprint whose meeting hasn't been written down
 NOTES = 18  # and of any other meeting's notes
 DUE = 13  # and of something promised in one, from the day it's due
@@ -36,8 +37,8 @@ MET = "/relay:meeting"
 
 class Turn:
     """One thing that waits for a role: what to do about which item, the command for it, and since when. A lower rank
-    comes first: what holds others up, then what's begun, then what's new. apart: it can be done without opening the item, so
-    what somebody asked there has to be said with it."""
+    comes first: what holds others up, then what's begun, what's furthest along first, and then what's new. apart: it can be done without
+    opening the item, so what somebody asked there has to be said with it."""
 
     def __init__(self, role, rank, item, what, run="", since="", apart=False):
         self.role, self.rank, self.item, self.what, self.run, self.since, self.apart = role, rank, item, what, run, since, apart
@@ -155,7 +156,7 @@ class Board:
                 if asked:
                     self.blocked.append((rd, f"{asked}: then its TAD"))
                 else:
-                    self.add(EO, 43, rd, "write its TAD", run)
+                    self.add(EO, self.design, rd, "write its TAD", run)
                 return
             tad = self.tads[rd.id] = self.open.get(found.id) or found
             if tad.notes is None:  # closed by hand while its RD is open
@@ -171,6 +172,13 @@ class Board:
                 else:
                     self.tad(rd, tad, state, who, run)
 
+    @functools.cached_property
+    def design(self):
+        """The rank of a new design: after what's nearly done, and after the work that can be built. In a team that plans sprints that's the running one's (it's at
+        todo), and the next planning needs the design. Without them it's the backlog too."""
+        planned = [i for i in self.items if i.kind == "sprint"] or [i for i in self.tool.find("sprint") if i.stage != "cancelled"]  # between two: a closed one
+        return 47.5 if planned else 50.5
+
     def research(self, rd):
         """What a TAD that isn't written yet, or is still a draft, waits for: the open spikes under its RD. None without."""
         first = [i.id for i in self.items if i.kind == "spike" and i.parent == rd.id]
@@ -181,14 +189,14 @@ class Board:
         lacks = tickets.missing("tad", tad.body, rd.body)
         asks_product = any(PO in unanswered(i) for i in (rd, tad))
         if state == "sent back":
-            self.add(EO, 20, tad, f"change it: the {ROLES[who[0]]} sent it back", run)
+            self.add(EO, 33, tad, f"change it: the {ROLES[who[0]]} sent it back", run)
         elif self.rd_moved(rd, tad, state):
-            self.add(EO, 20, tad, "bring it in line with its RD, which has changed: " + (lacks[0] if lacks else
+            self.add(EO, 33, tad, "bring it in line with its RD, which has changed: " + (lacks[0] if lacks else
                      "or say on it that it still holds"), run, last(rd, like=REVISED_RE))
         elif lacks and all(x.startswith("a question is still open") for x in lacks) and asks_product:
             pass  # it waits for an answer, which is on the product owner's list
         elif lacks:
-            self.add(EO, 41 if tad.stage == "draft" else 20, tad, f"finish it: {lacks[0]}", run)
+            self.add(EO, 41 if tad.stage == "draft" else 33, tad, f"finish it: {lacks[0]}", run)
         elif tad.stage == "draft":
             self.add(EO, 41, tad, "send it for approval: nothing is missing", run)
         else:
@@ -208,10 +216,13 @@ class Board:
         """An RD whose TAD is approved: are its tickets there, and do they cover it?"""
         made = [i for i in self.under[rd.id] if i.kind == "ticket" and i.stage != "cancelled"]
         left = tickets.uncovered(rd, made)
+        settle = tickets.uncovered(rd, made, tickets.points(self.tads[rd.id], rd))[len(left):]
         if not made:
-            self.add(EO, 44, rd, "make its tickets: its TAD is approved", f"/relay:tickets {rd.id}")
-        elif left:
-            self.add(EO, 44, rd, "make a ticket for what has none: " + "; ".join(left), f"/relay:tickets {rd.id}")
+            self.add(EO, 44, rd, "make its tickets: its TAD is approved" + (f", with this for them to settle: {'; '.join(settle)}" if settle else ""),
+                     f"/relay:tickets {rd.id}")
+        elif left or settle:
+            self.add(EO, 44, rd, "; and ".join(["make a ticket for what has none: " + "; ".join(left)] * bool(left) + [
+                "put what the design's approval left to settle into a ticket: " + "; ".join(settle)] * bool(settle)), f"/relay:tickets {rd.id}")
 
     def releases(self):
         shipping = set()
@@ -276,8 +287,9 @@ class Board:
                 keeper = next((NAMES[n] for n in tickets.writer(item.body).split(" and ") if n in NAMES), PO)
                 self.add(keeper, NOTES, item, "write it down: give its transcript or a short summary, or say that there's nothing to write", MET,
                          item.at, apart=True)
-            elif (item.kind, item.stage) == ("meeting", "open") and not left:  # ticked by hand, in the app
+            elif (item.kind, item.stage) == ("meeting", "open") and not left and not tickets.runs(item.body):  # ticked by hand, in the app
                 self.add(PO, 29, item, "close it: everything in it is done", MET, item.at, apart=True)
+            daily = tickets.standups().since(item.body) if left and item.kind == "meeting" else {}
             for need in left:
                 (roles, who, what), day = tickets.whose(need), tickets.due(need)
                 late = (datetime.date.fromisoformat(self.today) - day).days if day else -1
@@ -285,7 +297,7 @@ class Board:
                     f"ask {who} how it's going: {what}" if who else f"find somebody for what's to do in it: {what}"
                 for role in roles or (PO,):  # the one that's latest comes first
                     self.add(role, DUE - late / 1000 if late >= 0 else 28, item, said + (f", {late} day{'s' if late > 1 else ''} late" if late > 0 else ""),
-                             "/relay:learnings" if need == tickets.LOOK else MET, item.at, apart=True)
+                             "/relay:learnings" if need == tickets.LOOK else MET, daily.get(need, item.at), apart=True)
 
     def work(self, item):
         run = f"/relay:{'implement' if item.kind in ('ticket', 'chore') else 'fix'} {item.id}"

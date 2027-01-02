@@ -255,6 +255,7 @@ class Page(Item):
         """Both of its texts at once: whoever approves the one has read the other, though somebody may change it in Notion the next moment."""
         self._body = self._tool.with_names(self._tool.said_by(self._page, self.kind, False))
         self._exact = self._tool.said_by(self._page, self.kind)
+        self._tool.gave[self._page] = self._tool.kept["items"][self._page]["text"]
 
     @property
     def body(self):
@@ -286,6 +287,7 @@ class Notion(webapi.App, parts.Parts):
         # Of this run alone: whether every item and every note was read, the items it read by themselves or wrote ({(database, number): Notion's
         # own ID}), their texts as Notion gave them, those whose notes it read, and those of which a list said something else than it wrote.
         self.whole, self.noted, self.own, self.given, self.asked, self.doubt = False, False, {}, {}, set(), set()
+        self.gave = {}  # and the text of each that somebody has asked it for: what they make a new one from
         self.boards = None  # the IDs of the boards on the page that show one of the databases, once this run has looked
         self.late, self.lost = "", []  # what to say of comments that weren't asked for again (hear), and of those that a new text has dropped
 
@@ -1140,8 +1142,8 @@ class Notion(webapi.App, parts.Parts):
         return item
 
     def again(self, page, item):
-        """Read an item once more, right before its text is written: nothing is written over words that somebody has put there since this run read it."""
-        before = self.kept["items"][page]["text"]
+        """Read an item once more, right before its text is written: nothing is written over words that somebody has put there since this run gave its text."""
+        before = self.gave.get(page) or self.kept["items"][page]["text"]
         raw, said = self.both(lambda: self.page(page), lambda: self.content(page))
         if raw and said is not None:
             self._put(raw, True)
@@ -1154,6 +1156,7 @@ class Notion(webapi.App, parts.Parts):
         got = self.call("PATCH", f"pages/{page}/markdown", {"type": "replace_content", "replace_content": {"new_str": text}})
         self.took(page, got)
         self.kept["items"][page].update(wrote=time.time(), of="")
+        self.gave.update({page: self.kept["items"][page]["text"]} if page in self.gave else {})
         self.save()
 
     def update(self, id, body=None, stage=None, open=None, title=None):

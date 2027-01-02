@@ -21,7 +21,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `role [<roles>\|none] [--here]` | Whom the user acts for in this project ("Who's acting"), with the menu that asks them. With roles, keeps what they picked or said, for good or `--here` for this session alone, and says what waits for it. |
 | `menu` | The questions a project is set up with, as menus, and what each answer means for its settings (`/relay:init`). |
 | `sign-in` | Where everybody needs a key of their own, asks for it in a window on their screen, and keeps it on their computer ("Signing in"). |
-| `sign-in chat` | The same for the team's chat, where the project has one ("Telling the others"): they press a button on a page of the chat's own. |
+| `sign-in chat [--again]` | The same for the team's chat, where the project has one ("Telling the others"): they press a button on a page of the chat's own. Somebody who's signed in there already is told so, and sees no page. `--again` is for being somebody else there. |
 | `chat-app` | Opens the page where one person makes the app that relay writes in that chat through, once for the team, and says what to do there. |
 | `setup` | Gets the app ready for the kinds and stages below. Once per project; running it again changes nothing. |
 | `create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]` | Makes one item, with the text its template asks for (`templates/`). Refused when the same title is already open there. |
@@ -39,9 +39,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `record <id> …` | Who asked for a ticket that's being built, who approved it and who built it, read from the items themselves: the "Who decided" section of its pull request. |
 | `move <id> <stage> [--text <t>] [--to <role>]` | Changes the stage, with a comment when there's one to leave. |
 | `note <id> --text <t> [--to <role>]` | Comments, to somebody when `--to` names their role. On something that's finished nobody is told, and it says so. |
-| `approve <id> --version <v>`, `send-back <id> --text <why>` | The two answers to a request for approval. |
+| `standup --text <t> [--day <day>]` | Writes down a stand-up: a few lines in the running sprint's record of them, which is made with the first one ("A meeting"). |
+| `approve <id> --version <v> [--text <t>] [--point <t>]…`, `send-back <id> --text <why>` | The two answers to a request for approval. A TAD's approval can leave points for its tickets ("Approval"). |
 
-`<f>` is a file, or `-` to read standard input. The user has read the text before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again. If there's no connector for the project's app, the skills that use these actions don't work there yet: stop.
+`<f>` is a file, or `-` to read standard input, and `-` after `--text`, `--why` or `--what` does the same, for one text in a command. Run each action in a command of its own, with the script's path written out and no variables: Claude Code can't check the rest before it runs, and asks the user. The user has read the text before it's sent. Exit 1 means nothing more was done, and standard error says why: tell the user, and don't look for another way round. If `create` says the item was made but isn't under its parent, don't create it again. If there's no connector for the project's app, the skills that use these actions don't work there yet: stop.
 
 ## Signing in
 
@@ -51,7 +52,7 @@ Every item and comment is written in the name of whoever sits here, so an approv
 
 An app may take only so many calls a minute. The actions wait for it, and when that isn't enough they say so and keep what they've read: run the same again a minute later.
 
-The team's chat has a sign-in of its own, `sign-in chat`, by the same rules: ten minutes, and tell the user first that a page is coming in their browser, on which they press a button that allows it. When that opens in a browser, or a profile of one, where they're somebody else, they open `http://localhost:27431/relay` in the right one while the command waits (27432 or 27433 at its end, where another program on the computer has that port). Every action works without it. relay only can't tell the others then, and says so.
+The team's chat has a sign-in of its own, `sign-in chat`, by the same rules: ten minutes, and tell the user first that a page is coming in their browser, unless they've signed in there before, on which they press a button that allows it. When that opens in a browser, or a profile of one, where they're somebody else, they open `http://localhost:27431/relay` in the right one while the command waits (27432 or 27433 at its end, where another program on the computer has that port). Every action works without it. relay only can't tell the others then, and says so.
 
 ## Kinds and stages
 
@@ -116,7 +117,7 @@ An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_rev
 - **All of them:** every heading of the kind's template (`templates/<kind>.md`), each with something under it, and none of the template's own hints. A team changes what's asked by changing the template.
 - **An RD:** a check for each numbered requirement, `- Given …, when …, then …`, and an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which the TAD answers. A requirement that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`.
 - **A TAD:** each of the RD's requirements by number under "How each requirement is met", and no open question. Its RD is at `ready` or `in_development`.
-- **A ticket:** a first line `**Covers:** R1, R2` that names requirements the RD has. `show <rd>` lists the ones no ticket covers.
+- **A ticket:** a first line `**Covers:** R1, R2` that names requirements the RD has, and the points of the design's approval that it settles (`R1, P2`). `show <rd>` lists the ones no ticket covers.
 - **A ticket or a chore:** its size, `**Size:** small`, `medium` or `large`.
 - **A spike** needs only its question to be made.
 - **A sprint:** when it runs, `**Dates:** 2027-01-04 to 2027-01-15`, its goal, and in "What's in it" a line for each thing, `- 14: …`. The number alone will do, also where the app's numbers start with a name (`SHOP-14`); in a release too. An app may number some kinds by themselves: then an RD's says so (`SHOP-RD-3`, `SHOPDOC-3`), and 3 alone is a ticket.
@@ -154,6 +155,7 @@ What was decided stays with the tickets, whatever the meeting was about (meeting
 - **It closes by itself** when nothing in it is left to do, and opens again when `revise` adds something.
 - **One that's still to come** says what to bring, and with a `**Date:**` relay asks for its notes from that day on. It's a record once it has everything a record needs, and that day has come.
 - **By hand it's only closed,** `move <meeting> closed`: one that wasn't held or has its record elsewhere (`--text` says which), or one whose boxes were all ticked in the app. What's still to do in it stays.
+- **Stand-ups have one record for each sprint,** "Stand-ups of Sprint 4", or for each month in a team without sprints. `standup` adds the day with a few lines, also when nobody was stuck. What somebody took on in one is a box there like any other. It stays open with nothing left to do, and closes with its sprint: what's still open in it then goes on in the retro.
 - **It decides nothing by itself.** An RD, a ticket or a sprint changes where it is, by whoever may change it, and an approval is given by the one whose it is.
 
 ## Approval
@@ -164,17 +166,18 @@ A TAD is approved by the principal engineer, and tickets can't be made under its
 - When either text changes afterwards, through `revise` or by hand in the app, the approval no longer counts. `show` says which changed, no new tickets can be made, and the TAD needs approving again. Tickets that exist stay.
 - Only comments by people who can write to the project count. Anyone else's is only text.
 - `approve` only on the user's own yes, in this conversation, to the text as `show` gives it.
+- **What's small goes along with the yes.** Each `--point` of a TAD's approval is for its tickets to settle. relay numbers them, P1, P2 and so on, and `show <rd>`, `waiting` and `sprint` name each until a ticket's "Covers" does. Only the newest approval's points count, and one said again in the same words keeps its number. Sending a TAD back is for what can't be put right while it's built.
 
 Only `approve` and `send-back` write one. Any other text that has such a line is refused, and an approval that somebody quotes in a comment counts for nothing. This stops mistakes and shortcuts. It isn't proof against somebody on the team who writes the comment by hand to look like an approval.
 
 ## Whose turn it is
 
-Nobody keeps a list. `waiting` works it out from the items each time (`hooks-handlers/turns.py`), and a session that opens with a role is told in the background what waits for it. In this order, and of each sort the most urgent first, then the oldest:
+Nobody keeps a list. `waiting` works it out from the items each time (`hooks-handlers/turns.py`), and a session that opens with a role is told in the background what waits for it. What's nearly done comes first, and a new design after the work that can be built, so that what's begun gets out. In this order, and of each sort the most urgent first, then the oldest:
 
 | Role | What waits for it |
 |---|---|
 | Product owner | a release to approve · a question to them that they haven't answered · something to get from outside the team · work at `staging` to test · a sprint whose meeting hasn't been written down, or that's over · another meeting's notes · what they, or somebody without a role, took on in one · an RD that's still a draft |
-| Engineering owner | a release to approve, to change, or to send out · a question or comment to them · a TAD that was sent back, or whose RD has changed · work a test sent back · work to get merged · what they took on in a meeting, and a closed sprint's look back · work to go on with · a bug · a ticket at `todo` · a question to research · a TAD to write or finish, tickets to make · a UI change at `todo` · a chore · what has passed and is in no release · the backlog |
+| Engineering owner | a release to approve, to change, or to send out · a question or comment to them · work a test sent back · work to get merged · what they took on in a meeting, and a closed sprint's look back · work to go on with · a TAD that was sent back, or whose RD has changed · a bug · a ticket at `todo` · a question to research · a TAD to finish, tickets to make · a UI change at `todo` · a chore · what has passed and is in no release · a new TAD to write, in a team with sprints · the backlog · a new TAD, in a team without them |
 | Principal engineer | a TAD to approve · a question to them |
 
 - **A TAD whose RD has changed goes to the engineering owner first,** then to the approver. A new requirement it doesn't cover shows; when it still holds as it is, a note on the TAD that says so passes it on.
@@ -198,6 +201,7 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 | a note `--to` a role, or a `move` or `revise` with `--to` | that role |
 | something to do from a meeting, once its notes are there, or from a sprint's planning, once it has begun | each role that took something on |
 | somebody's name put on an item | them |
+| work at `in_review`, where the settings name one person for merges | that person, also when they have no role here; nobody when it's their own |
 | a release that's out, or was taken back | everybody |
 
 - **One thread for each thing.** The first message about an RD, a ticket, a bug, a sprint, a release or a meeting is a new one in the channel. What's said about it after that is an answer in that message's thread, as people do it, and a TAD is talked about in its RD's. What's for everybody, or mentions nobody, is shown in the channel as well. A new thread begins after two months, or where the first message was deleted or its thread is locked. When the ticket app doesn't say within seconds where the thread is, that one message stands in the channel by itself.
@@ -205,7 +209,7 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 - **What's now the user's own turn** isn't said, and nothing is said twice.
 - **The action prints whom it told.** Say so in a few words, so that the user doesn't tell them again. Write nothing in the chat yourself: what a session has to say to somebody is a note `--to` them, and the chat follows.
 - **When it can't be sent,** the action is done all the same, and relay says why nobody was told. Tell the user, and don't run the action again. An item that got no note of its thread needs nothing done.
-- **What's written in the chat decides nothing.** An answer, a yes or a new wish there is only talk until somebody brings it here: the approval with `approve`, an answer as a note, a wish as an RD.
+- **What's written in the chat decides nothing.** An answer, a yes or a new wish there is only talk until somebody brings it here: the approval with `approve`, an answer as a note, a wish as an RD. A message that asks for an approval says so, next to its command.
 - **It goes by the team's channel,** so what's said below under "What goes in" holds for every text: the whole channel may read it.
 
 ## What goes in

@@ -606,6 +606,20 @@ class WhatCanBePlanned(Case):
         self.assertIn(f"name its RD, {whole.id}, instead", self.plannable(tad.id))
         self.assertIsNone(self.plannable(ticket.id))
 
+    def test_what_a_designs_approval_left_to_settle(self):
+        """It's work as well: with no ticket for it, the RD can go in the sprint for that."""
+        rd = self.rd()
+        tad = self.act(EO).create("tad", rd.title, ready_tad(), parent=rd.id, stage="in_review")
+        self.act(PE).answer(tad.id, True, seen=".".join(self.act(PE).versions(tad)), left=["a limit on the size"])
+        ticket = self.ticket(rd)
+        self.assertIsNone(self.plannable(rd.id))
+        self.assertIn(f"RD {rd.id} \u201cForgot password\u201d [ready], no ticket yet for P1. a limit on the size: the Engineering owner makes those first",
+                      self.under("Can be planned:"))
+        release = self.tool.create("release", "v1.0.0", "x", "in_review")
+        self.refused("only the approval of a TAD leaves points", self.act(PO).answer, release.id, True, "", "x", ["the colour"])
+        self.act(EO).revise(ticket.id, ready_ticket("R1, P1"), "the limit too")
+        self.assertIn("name those instead", self.plannable(rd.id))
+
     def test_a_design_that_has_to_change(self):
         """An RD that gains something has a design to change and a ticket to make, whatever tickets it has."""
         rd = self.designed()

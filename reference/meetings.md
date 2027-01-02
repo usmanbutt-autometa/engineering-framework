@@ -22,9 +22,11 @@ Every meeting leaves one record, in one place. What to look for, besides what wa
 | Retro | what to do differently, what gets in the way, work that keeps being put off | its own; one waits already after each sprint |
 | A technical one | which way was chosen, and what else was on the table | its own; the choice itself goes with the code that builds on it (notes.md, "A decision") |
 | Roadmap | what comes next, what's off, and what it hangs on | its own |
-| Stand-up | who's stuck, and on what; a promise. Not who did what: the tickets say that | its own only when something was decided or promised |
+| Stand-up | who's stuck, and on what; a promise. Not who did what: the tickets say that | a few lines in the sprint's own for them, every time |
 
 A record of its own is an item, a `meeting`, titled with what it was and the day: "Call with the client, 4 January 2027".
+
+**A stand-up leaves a few lines every time,** also when nothing was decided, so that whoever missed it sees that it was held and that nobody is stuck. They go in one record that runs along with the sprint (`standup`, tickets.md), so the ticket app isn't filled with one for each day. One held in the chat counts too: the user pastes what was said. Who was there, or why somebody wasn't, isn't in it.
 
 ## What to show first
 Before anything is saved, tell the user what you understood, short, in their words for things, with each item by its number and name. Then ask what you couldn't tell, one question for each, with your best guess: "Somebody said 'the login thing'. Is that 28 or 31?" Never write a guess into the record as if it had been said.

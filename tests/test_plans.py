@@ -358,6 +358,14 @@ class TheUsersOwnYes(Case):
         self.assertEqual(self.decide(self.START, self.PLAN, "user: go", "claude: On it.", tools, result, note, skill, summary, shell)[0], "ok")
         self.assertEqual(self.decide(self.APPROVE, "user: approve 14")[0], "ok")  # the user names it themselves
 
+    def test_an_approval_with_points(self):
+        """What they say, and where they stand, doesn't change which item it's for."""
+        asked = "claude: TAD 14 does what its RD asks. Do you approve it?"
+        for approve in (f"{TICKETS} approve 14 --version a.b --point 'a limit on the size' --point 'tell 15 about it'",
+                        f"{TICKETS} approve --point 15 --point 'a limit on the size' 14 --version a.b"):
+            self.assertEqual(self.decide(approve, asked, "user: yes")[0], "ok", approve)
+            self.assertEqual(self.decide(approve, asked.replace("14", "15"), "user: yes")[0], "ask", approve)
+
     def test_which_replies_are_a_yes(self):
         """The first list is how people really said yes, in trials; the second what mustn't pass for one."""
         for text in ("Go.", "go for it", "ok do it", "I approve this", "approved with R10. Two points for later", "looks right, approve it",
@@ -482,7 +490,7 @@ class TheUsersOwnYes(Case):
         self.assertIn(f"What would be recorded is in {path}", self.decide(f"{TICKETS} start 14 --file {path}", "user: hi")[1])
 
     def test_what_records_no_decision_needs_no_yes(self):
-        for action in ("show 14", "record 14", "move 14 in_review", "move 14 todo --text 'No.'", "send-back 14 --text 'No.'", "start --help", "waiting",
+        for action in ("show 14", "record 14", "standup --text 'Nobody is stuck.'", "move 14 in_review", "move 14 todo --text 'No.'", "send-back 14 --text 'No.'", "start --help", "waiting",
                        "note 15 --text 'start 14 after this'"):
             self.assertEqual(self.bash(f"{TICKETS} {action}")[0], "ok", action)
         self.seen("staging", kind="chore", id="29")  # nobody can try it in the product: whoever built it says that it holds

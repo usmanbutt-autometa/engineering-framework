@@ -826,7 +826,7 @@ def shown(i):
             "assignees": {"nodes": [{"login": p} for p in i.get("assignees", [])]},
             "comments": {"totalCount": len(db["comments"].get(str(i["number"]), [])), "nodes": db["comments"].get(str(i["number"]), [])[-2:]}}
 if a[1:] == ["user"]:
-    out({"login": os.environ.get("FAKE_LOGIN", "someone")})
+    out({"login": os.environ.get("FAKE_LOGIN", "someone"), "name": os.environ.get("FAKE_NAME")})
 if a[1] == "graphql":
     given = dict(v.split("=", 1) for f, v in zip(a, a[1:]) if f in ("-f", "-F"))
     q = given["query"]
@@ -907,6 +907,48 @@ class OnGitHub(RealCommand):
         code, said = self.go("", "sign-in")
         self.assertEqual(code, 1)
         self.assertIn("GitHub Issues goes by GitHub's own sign-in: `gh auth status`", said)
+
+    def test_a_text_from_standard_input(self):
+        """"-" stands for it after --text, --why and --what, as after --file: kept as somebody's words, it would lose what they said."""
+        bug = ("product_owner", "create", "bug", "--title", "It 404s", "--file", "-")
+        self.assertEqual(self.go(*bug, text=ready_bug())[0], 0)
+        self.assertEqual(self.go("product_owner", "note", "1", "--text", "-", text="On a phone.\nOn the first page.\n")[0], 0)
+        self.assertEqual(self.github()["comments"]["1"][-1]["body"], "**Product owner:** On a phone.\nOn the first page.")
+        with open(os.path.join(self.repo, "bug.md"), "w") as f:
+            f.write(ready_bug() + "\n\nAnd more.")
+        self.assertEqual(self.go("product_owner", "revise", "1", "--file", "bug.md", "--why", "-", text="It's on more pages.")[0], 0)
+        self.assertIn("It's on more pages.", self.github()["comments"]["1"][-1]["body"])
+        before = len(self.github()["comments"]["1"])
+        for args, text, why in ((("note", "1", "--text", "-"), " \n", "--text - takes the text from standard input, and nothing came"),
+                                (("revise", "1", "--file", "-", "--why", "-"), "x", "only one text can come from standard input"),
+                                (("note", "1", "--text", "-"), f"KEY={'sk_live_' + 'a1B2c3D4e5' * 3}", "Secret values never go into a ticket")):
+            code, said = self.go("product_owner", *args, text=text)
+            self.assertEqual(code, 1)
+            self.assertIn(why, said)
+        self.assertEqual(len(self.github()["comments"]["1"]), before)
+
+    def test_what_an_approval_leaves_for_the_tickets(self):
+        self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-", text=ready_rd())
+        self.go("engineering_owner", "create", "tad", "--title", "TAD", "--parent", "1", "--stage", "in_review", "--file", "-", text=ready_tad())
+        version = re.search(r"^version: (\S+)$", self.go("", "show", "2")[1], re.M).group(1)
+        yes = ("principal_engineer", "approve", "2", "--version", version)
+        self.assertIn("for its tickets to settle: P1. links expire; P2. none in the logs",
+                      self.go(*yes, "--text", "Good.", "--point", "links expire", "--point", "none in the logs")[1])
+        self.assertRegex(self.github()["comments"]["2"][-1]["body"], r"approved \d{4}-\d\d-\d\d: Good\.\n\nFor the tickets to settle:\n- P1: links expire\n"
+                         r"- P2: none in the logs\n\n<!-- relay:approved")
+        self.assertIn("Secret values never go into a ticket", self.go(*yes, "--point", f"KEY={'sk_live_' + 'a1B2c3D4e5' * 3}")[1])
+        self.assertIn("its design is approved, with this for the tickets to settle: P1. links expire; P2. none in the logs", self.go("", "show", "1")[1])
+        self.go("engineering_owner", "create", "ticket", "--title", "Page", "--parent", "1", "--file", "-", text=ready_ticket("R1, P2"))
+        said = self.go("", "show", "1")[1]
+        self.assertIn("no ticket covers: P1. links expire", said)
+        self.assertNotIn("P2", said)
+        # They go with an approval that counts: not once it's sent back after all, nor for another text than the one that was read.
+        self.assertEqual(self.go("principal_engineer", "send-back", "2", "--text", "Not by email.")[0], 0)
+        self.assertNotIn("P1", self.go("", "show", "1")[1])
+        self.assertEqual(self.go(*yes, "--point", "by text message")[0], 0)
+        self.assertIn("no ticket covers: P3. by text message", self.go("", "show", "1")[1])
+        self.go("engineering_owner", "revise", "2", "--why", "By text message.", "--file", "-", text=ready_tad(Decisions="- By text message."))
+        self.assertNotIn("P3", self.go("", "show", "1")[1])
 
     def test_an_rd_to_its_first_ticket(self):
         self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 35 labels made, 1 were there"))

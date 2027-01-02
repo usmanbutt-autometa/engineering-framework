@@ -254,6 +254,59 @@ class Process:
         self.assertEqual(self.ticks(id), [True])
         self.assertRegex(self.done("sam", "", "show", id), r"- \[x\] Product owner: ask for the logo, by 2027-01-08 \(done \d{4}-\d\d-\d\d\)")
 
+    def test_the_stand_ups_of_a_sprint(self):
+        """Its text is relay's to read again each time, whatever the app makes of it."""
+        bug = self.make(*PO, "bug", "It 404s", ready_bug(), "--stage", "todo")
+        sprint = self.make(*PO, "sprint", "Sprint 1", ready_sprint(bug, first="2026-11-30", last="2026-12-11"), "--stage", "planning")
+        self.done(*PO, "move", sprint, "active")
+        said = self.done(*PO, "standup", "--day", "2026-12-01", "--text", "- The host is slow.\n- [ ] Engineering owner: ask them\n- [ ] Product owner: a date")
+        id = re.search(r"^made (\S+)  meeting  \[open\]  Stand-ups of Sprint 1", said).group(1)
+        for day, text in (("2026-12-02", "Nobody is stuck."), ("2026-12-02", "- And the **demo** is on Friday.")):
+            self.assertIn(f"added to {id}  meeting  [open]", self.done(*EO, "standup", "--day", day, "--text", text))
+        shown = self.done(*EO, "show", id)
+        self.assertEqual(re.findall(r"^## .*", shown, re.M), ["## What it was about", "## 1 December 2026", "## 2 December 2026"])
+        self.assertNotIn("still needs", shown)
+        self.assertRegex(shown, r"Nobody is stuck\.\n\n- And the \*\*demo\*\* is on Friday\.")
+        self.assertIn("do what was promised in it: ask them", self.done(*EO, "waiting"))
+        self.done(*EO, "got", id, "--what", "ask them")
+        self.done(*PO, "got", id, "--what", "a date")
+        self.stand({(id, "meeting"): "open"})
+        self.assertNotIn(f"meeting {id}", self.done(*PO, "waiting"))
+        self.done(*EO, "standup", "--day", "2026-12-03", "--text", "- [ ] Product owner: the logo")
+        self.assertIn("and takes over from Stand-ups of Sprint 1", self.done(*PO, "move", sprint, "closed"))
+        self.stand({(id, "meeting"): "closed"})
+        self.assertNotIn("The next one goes in here too", self.done(*EO, "show", id))
+
+    def test_somebody_writes_over_a_stand_up(self):
+        """Whether it's there is asked of the app, and not of what this run remembers."""
+        id = re.search(r"^made (\S+)", self.done(*EO, "standup", "--text", "Nobody is stuck.")).group(1)
+        with unittest.mock.patch.object(tickets, "tool_of", lambda project: self.tool("nina")), unittest.mock.patch("time.sleep"):
+            project = relay_config.Project({"tracker": self.tracker}, self.repo, "code")
+            tool = self.tool("nina")
+            real, over = tool.update, []
+
+            def update(*args, **more):
+                out = real(*args, **more)
+                if more.get("body") and not over:
+                    over.append(self.edit(id, "ask the host", "ask the client"))
+                return out
+            with unittest.mock.patch.object(tool, "update", update):
+                tickets.standups().add(tickets.Tickets(tool, ("engineering_owner",), project=project), "- [ ] Engineering owner: ask the host")
+        self.assertEqual(len(over), 1)
+        shown = self.done(*EO, "show", id)
+        self.assertEqual([shown.count(x) for x in ("ask the client", "ask the host", "Nobody is stuck.")], [1, 1, 1])
+
+    def test_what_a_designs_approval_leaves_to_settle(self):
+        rd = self.make(*PO, "rd", "Forgot password", ready_rd(), "--stage", "ready")
+        tad = self.make(*EO, "tad", "Forgot password", ready_tad(), "--parent", rd, "--stage", "in_review")
+        left = ("links expire after 1 hour, not 2", "no `key` in the *logs*: see https://example.com/a_b_c")
+        self.done(*PE, "approve", tad, "--version", self.version(tad), "--text", "Good.\n\n- fine", *(x for what in left for x in ("--point", what)))
+        self.assertIn(f"with this for them to settle: P1. {left[0]}; P2. ", self.done(*EO, "waiting"))
+        ticket = self.make(*EO, "ticket", "Page", ready_ticket("R1, P2"), "--parent", rd)
+        self.assertIn(f"no ticket covers: P1. {left[0]}", self.done(*EO, "show", rd))
+        self.done(*EO, "revise", ticket, "--why", "both", "--file", "-", text=ready_ticket("R1, P1, P2"))
+        self.assertNotIn("no ticket covers", self.done(*EO, "show", rd))
+
     def test_what_goes_first(self):
         """The product owner says it, and the lists go by it. Somebody may do so in the app as well."""
         first, second, third = (self.make(*PO, "bug", title, ready_bug(), "--stage", "todo") for title in ("One", "Two", "Three"))

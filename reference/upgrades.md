@@ -65,3 +65,10 @@ What each relay version changed in a project's files, for `/relay:init`'s step 0
   - **Where it's tried:** on Staging, once anything is online. A team that wants none, for a simple website, says so in the environments' notes
   - **For a project that was `professional`:** whoever the settings name for merges no longer has to send out a production release where the tickets go through relay: both owners' approval lets the engineering owner's session do it
   - Heroku's config vars, a Cloudflare Worker's secrets and a Railway redeploy are refused like the other hosts'. `git push --tags` and `--follow-tags` are refused where there are release tags
+- 0.36.0: from the first trials of the whole process. Nothing to change in a project's files
+  - **What it may cost:** `/relay:rd` asks what a feature may cost where it uses something that's paid by use, and `/relay:tad` asks before it designs around one
+  - **Approving with points:** `approve … --point "<text>"` leaves something small for the tickets, and `show`, `waiting` and `sprint` name it until a ticket covers it. A TAD goes back only for what can't be put right while it's built
+  - **In the team's chat:** a message that asks for an approval says that a yes counts only in Claude Code, and the one person who allows merges hears when a pull request waits for them
+  - **The order of `waiting`:** what's nearly done first. A new TAD comes after the work that can be built, and one that was sent back after what's being built
+  - **Stand-ups** leave a few lines every time, also when nothing was decided, in one record that runs along with the sprint (`standup`). Tell `/relay:meeting` how it went. Somebody with an older relay would close that record with the last thing to do in it, so update everybody's first
+  - `sign-in chat` opens no page for somebody who's signed in already (`--again` does), and `-` after `--text`, `--why` and `--what` reads standard input, where it was kept as the text before

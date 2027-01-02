@@ -49,7 +49,7 @@ Once `relay.json` is there, the project has roles, and merging takes the enginee
 Show what's in it in a few lines, with the gaps you found. On the user's yes: commit (`chore: set up relay`), push, and open the PR with the gaps in it. Whoever approves PRs here reads it like any other, and when a gap you closed in it is code (a version in `package.json`), it needs its independent review first (`relay:review`). Merge it as `${CLAUDE_PLUGIN_ROOT}/reference/merge-steps.md`, step 10, says, then `git pull --ff-only` in the main checkout, on `<base>` from now on, and remove the lane.
 
 ## 5. Get the ticket app ready
-From the main checkout, once it's merged: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" setup`. If it says they aren't signed in, `sign-in` first, as `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md`, "Signing in", says. If it's refused, say what's missing, usually the right to change the project or repo that holds them. With a chat in the settings, `sign-in chat` next (tell them that a page is coming in their browser): it says whether relay can write in the channel.
+From the main checkout, once it's merged: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" setup`. If it says they aren't signed in, `sign-in` first, as `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md`, "Signing in", says. If it's refused, say what's missing, usually the right to change the project or repo that holds them. With a chat in the settings, `sign-in chat` next (tell them that a page is coming in their browser, if they haven't signed in there before): it says whether relay can write in the channel.
 
 ## 6. This machine
 For each person, on their own computer. Check it yourself, and tell them only what's missing:

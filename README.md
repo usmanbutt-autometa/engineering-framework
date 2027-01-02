@@ -447,7 +447,7 @@ hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash;
                              this session (lane.py name <name>), and for the room (room, stage, hold, who);
                              plans.py, whether a ticket's plan is approved, for the edit check and the guard;
                              acting.py, whose role a session has, and menus.py, the menus for that and for setting up;
-                             tickets.py, the ticket actions, whatever app keeps the tickets, turns.py, whose turn each
+                             tickets.py, the ticket actions, whatever app keeps the tickets, standups.py, the record of a sprint's stand-ups, turns.py, whose turn each
                              thing is (`waiting`, and what a session is told in the background when it opens), and
                              sprints.py, what can be planned and how far a sprint got (`sprint`), lessons.py, what
                              went wrong lately, as it's written down (`lessons`), and telling.py, what's said in the

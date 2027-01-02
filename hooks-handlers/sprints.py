@@ -11,6 +11,7 @@ A sprint's text names what's in it (templates/sprint.md); a ticket doesn't know 
 import collections
 import concurrent.futures
 import datetime
+import functools
 import os
 import re
 import sys
@@ -60,8 +61,14 @@ def made(rd, every):
     return [i for i in every.values() if i.parent == rd.id and i.kind == "ticket" and i.stage != "cancelled"]
 
 
-def covered(rd, every):
-    return bool(made(rd, every)) and not tickets.uncovered(rd, made(rd, every))
+def covered(rd, every, left=()):
+    """Whether an RD's tickets are there. left: what its design's approval left for them to settle (tickets.points)."""
+    return bool(made(rd, every)) and not tickets.uncovered(rd, made(rd, every), left)
+
+
+def settles(board, rd):
+    """What the approval of an RD's design left for its tickets, where the board has read it."""
+    return tickets.points(board.tads[rd.id], rd) if rd.id in board.tads else []
 
 
 def shut(item):
@@ -80,7 +87,7 @@ def obstacle(board, item, among, every):
     if shut(item):
         return "somebody closed it in the app: open it there again first, if it's still to be done"
     if item.kind == "rd" and item.stage in BUILDABLE:
-        return "it has its tickets: name those instead" if covered(item, every) and item.id not in board.held else None
+        return "it has its tickets: name those instead" if covered(item, every, settles(board, item)) and item.id not in board.held else None
     if finished(item, every):  # what was passed since the meeting still belongs to it; what's out has nothing to do there
         return None if item.stage == "ready_for_release" else "it's finished already"
     if item.kind == "rd":
@@ -217,14 +224,21 @@ def look_back(t, sprint, every, how, ran):
     def held(i):
         """Whether this is the team's own retro of the sprint, by another name: held in its days, or planned."""
         day = tickets.day(i.body)
-        return ran and re.search(r"\bretro", i.title, re.I) and i.title not in others and (
+        return ran and re.search(r"\bretro", i.title, re.I) and i.title not in others and not tickets.runs(i.body) and (
             i.stage == "expected" and i.open or day and str(span[0]) <= str(day) <= t.today)
     own = next((i for i in met if i.title == title), None) or next(filter(held, met), None)
     missed = [i for i in met if ran and i is not own and i.open and i.stage == "expected" and i.title in others]  # that nobody wrote down
     looks = [i for i in met if ran and i is not own and i.open and i not in missed and LOOK in promised("meeting", i.body)]
-    todo = list(dict.fromkeys([LOOK] * bool(ran) + promised("sprint", sprint.body) + [x for i in missed for x in promised("meeting", i.body)]))
+    going = {f"Stand-ups of {i.title}" for i in every.values() if i.kind == "sprint" and i.id != sprint.id and i.open}
+    # The record of its stand-ups ends with it: whatever it's called, where the sprint ran, and by its name where it was closed before its first day.
+    name = f"Stand-ups of {sprint.title}"
+    daily = [i for i in met if (i.open or promised("meeting", i.body)) and (i.title == name or ran and tickets.runs(i.body) and i.title not in going)]
+    todo = list(dict.fromkeys([LOOK] * bool(ran) + promised("sprint", sprint.body) + [x for i in missed + daily for x in promised("meeting", i.body)]))
     if not todo:
+        for old in daily:
+            tickets.standups().end(t, old)
         return []
+    from_these = [i.title for i in missed + looks + [i for i in daily if promised("meeting", i.body)]]
     if own:
         there = promised("meeting", own.body)  # what's ticked there was for the sprint before
         more = [need for need in todo if need not in there]
@@ -236,15 +250,17 @@ def look_back(t, sprint, every, how, ran):
             f"## What it was about\n\n{sprint}{f', {span[0]} to {span[1]}' if span else ''}. {how}.\n\n## To do\n\n"
             + "\n".join(f"- [ ] {need}" for need in todo), t.roles), "expected" if ran else "open")
         said = f"{own} waits for its notes" if ran else f"{own} has what was promised in its planning"
+    for old in daily:
+        tickets.standups().end(t, old, lambda body: functools.reduce(lambda text, need: tickets.ticked(text, need, f"goes on in {own.title}"), todo, body))
     for old in missed + looks:
         def gone_on(body):
-            for need in promised("meeting", body) if old in missed else [LOOK]:
+            for need in todo if old in missed else [LOOK]:  # what somebody has put there since stays, and is asked for there
                 body = tickets.ticked(body, need, f"goes on in {own.title}")
             return body
         if old in missed:
             t.comment(old.id, t.says(f"nobody wrote it down, and what it left goes on in {own}"))
         t.amend(old, gone_on, lambda body: "expected" if old in looks and old.stage == "expected" else "open" if promised("meeting", body) else "closed")
-    return [said + (f", and takes over from {' and '.join(i.title for i in missed + looks)}" if missed or looks else "")]
+    return [said + (f", and takes over from {' and '.join(from_these)}" if from_these else "")]
 
 
 def call_off(t, sprint):
@@ -429,8 +445,8 @@ def choices(board, every, waits, before, ahead):
         elif rd.id in board.held:
             can.append((rd, ("what has changed in its design" if made(rd, every) else "its design") + ", and then its tickets"
                         + (f", not until {waits[rd.id]}" if rd.id in waits else "")))
-        elif not covered(rd, every):
-            can.append((rd, f"no ticket yet for {'; '.join(tickets.uncovered(rd, made(rd, every))) or 'any of it'}: the "
+        elif not covered(rd, every, settles(board, rd)):
+            can.append((rd, f"no ticket yet for {'; '.join(tickets.uncovered(rd, made(rd, every), settles(board, rd))) or 'any of it'}: the "
                             f"{ROLES['engineering_owner']} makes those first"))
     can.sort(key=lambda x: tickets.urgency(x[0], board.open))
     out, going = ["", "What the next one could take"], [(i, "") for i in board.items if i.stage in UNDER_WAY and (is_work(i) or i.kind == "spike")]

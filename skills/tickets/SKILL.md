@@ -11,14 +11,14 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` with the Read tool. The action
 **Whose it is.** Only a session acting for the engineering owner makes tickets (session start says this one's role). In another role's session, stop in one line.
 
 ## 1. Read
-`show <rd> --notes` for `$ARGUMENTS` (or ask which), then its TAD, with `--notes` too, and any tickets it lists already. The approval may say what the tickets have to settle: each of those points goes into one. If the TAD isn't approved, stop and say whose answer it waits for; tickets are refused until then.
+`show <rd> --notes` for `$ARGUMENTS` (or ask which), then its TAD, with `--notes` too, and any tickets it lists already. The approval may leave points for the tickets, P1, P2 and so on (`show <rd>` lists them): each goes into one. If the TAD isn't approved, stop and say whose answer it waits for; tickets are refused until then.
 
 ## 2. Propose the list
-Start from the TAD's "Tickets", and look again now that it's settled: split what's more than one agent session, and join what's trivial. Each ticket leaves the product working when it's merged. Show a table: title (what's true once it's done), the requirements it covers, what it depends on, and its size. Every requirement is covered, and every check in the RD lands in some ticket.
+Start from the TAD's "Tickets", and look again now that it's settled: split what's more than one agent session, and join what's trivial. Each ticket leaves the product working when it's merged. Show a table: title (what's true once it's done), the requirements it covers, what it depends on, and its size. Every requirement is covered, every check in the RD lands in some ticket, and so does every point of the approval.
 
 ## 3. Write each one
 Follow `${CLAUDE_PLUGIN_ROOT}/templates/ticket.md`, with its headings as they are.
-- **Covers:** the RD's requirement numbers. A ticket that only prepares says so: "nothing by itself: it sets up sending email".
+- **Covers:** the RD's requirement numbers, and the approval's points it settles: "R1, P2". Say under "How" or "Done when" what such a point asks: whoever builds it reads only the ticket. A ticket that only prepares says so: "nothing by itself: it sets up sending email".
 - **Size:** small, medium or large, as the TAD has it. Large is as much as one agent session holds. A sprint's planning goes by it.
 - **What and why:** enough to start cold, naming the RD and TAD by number.
 - **Done when:** the RD's own checks for what it covers, sharpened by the TAD, never invented.
@@ -37,7 +37,7 @@ TICKET_ENDS
 ```
 They start at `backlog`, where a sprint's planning finds them. Where nobody plans sprints, add `--stage todo` for the ones the user wants next. If one is refused, stop and fix that one: "already open" means it's there, so go on to the next.
 
-Then `show <rd>`. It says "no ticket covers" for a requirement that was missed: propose one. Finish with the links, in the order to build them.
+Then `show <rd>`. It says "no ticket covers" for a requirement or a point that was missed: propose one, or `revise` the ticket it belongs in. Finish with the links, in the order to build them.
 
 ## One ticket on its own
 The same, under the RD it belongs to. If no requirement asks for it, it isn't a ticket yet: something broken, or that should only look different, is filed with `/relay:report`, and a new need goes to the product owner as an RD.

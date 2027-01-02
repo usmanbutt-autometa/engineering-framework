@@ -8,7 +8,7 @@
 
 ## What changes
 
-<The parts that change and the ones that stay: data, screens, services, settings by name. Name what's reused. As deep as this work needs.>
+<The parts that change and the ones that stay: data, screens, services, settings by name. Name what's reused. What's paid by use: what it costs each time and in a month. As deep as this work needs.>
 
 ## What could go wrong
 

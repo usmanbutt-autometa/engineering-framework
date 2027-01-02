@@ -34,6 +34,7 @@ Set what they've said, and what you saw, against `${CLAUDE_PLUGIN_ROOT}/template
 - the people and things already in the product
 - what's left out on purpose, and how to tell it worked
 - a date or a promise to a client
+- what it may cost, when it needs something that's paid by use: an AI model, text messages, maps, sending email. How much each time, or in a month, and how much for building and trying it. Nobody thinks of saying it, and a design that's made without it may have to be made again
 
 Ask a question only if its answer changes what gets built, and you can't see it or safely assume it. Never ask how to build it. Use AskUserQuestion, up to four at a time: real choices in everyday words, the one you'd pick first with why, and no jargon. If it isn't available, ask in text, numbered, with the same choices.
 
@@ -43,7 +44,7 @@ One round is usually enough; have a second only when an answer opens something n
 Follow the template, with its headings as they are.
 - **Anyone can check it.** Each requirement is one thing, with one check or more that somebody who has never seen the code can try: "Given …, when …, then …". Cover what goes right, and what people will really get wrong. One to three checks are usually enough: a long RD gets skimmed.
 - **Say it exactly:** "an hour", not "soon"; the words on the screen, when they matter.
-- **What, not how.** Name no library, table or endpoint. A real limit (a law, a contract, a supplier already chosen) goes in as a limit, with its reason.
+- **What, not how.** Name no library, table or endpoint. A real limit (a law, a contract, a supplier already chosen) goes in as a limit, with its reason. What it may cost is a requirement with a check, like any other: "Given a page of text, when it's checked, then that costs no more than 10 cents".
 - **It stands alone.** The engineering owner reads it without having seen this conversation.
 - **Only what's new.** What already holds everywhere in the product (people see only their own things, a logged-out person is sent to log in) isn't a requirement, unless this need changes it.
 - **Keep it small.** Most needs take three to five requirements. With more than seven, or with parts that could ship apart, suggest two RDs.

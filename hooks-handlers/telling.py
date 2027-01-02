@@ -13,14 +13,18 @@ connectors/chat/<app>.py, picked by chat.kind in the project's settings (tickets
 
 A message is an extra. One that can't be sent undoes nothing and stops nothing: the action says so in a line of its own.
 """
+import json
 import re
+import subprocess
 
 import acting
+import relay_config
 import tickets
 from tickets import KINDS, ROLES, STAGES, WORK, Refused
 
 PO, EO, PE = "product_owner", "engineering_owner", "principal_engineer"
 OWNERS = tickets.APPROVERS["release"]
+ONLY_THERE = "A yes counts only there, not as an answer here."  # with the command for an approval: on a phone, this is where people answer
 SOON = 10  # seconds for a call to the ticket app that a message waits for; all of them together have twice that
 MOST, LINES = 600, 10  # characters and lines of what somebody said that a message repeats
 # What a comment has for whoever reads it as a page, with headings and links, and a chat would show as signs.
@@ -31,11 +35,13 @@ SIGNS = ((re.compile(r"<!--.*?-->", re.S), ""), (re.compile(r"!?\[([^\[\]\n]*)\]
 class News:
     """Something to say. to: the roles whose turn it is, () for everybody; words: what it says, in pieces, of which (text, address) is a link; quote: what
     was said about it; run: what they type to go on with it, or else number: what it's called on the tickets. person: whose item it is, who alone is told when
-    they're one of several with that role. account: for one person, whatever their role. Both are what somebody is called on the tickets. about: the item it's
-    about, where that's another one than the action's."""
+    they're one of several with that role. account: for one person, whatever their role. Both are what somebody is called on the tickets. called: all that
+    person may be called, for one who is written to by name where nobody there is known by any of these. about: the item it's about, where that's another one
+    than the action's. also: a word on what they type."""
 
-    def __init__(self, to, words, quote="", run="", number="", person="", account="", about=None):
+    def __init__(self, to, words, quote="", run="", number="", person="", account="", about=None, also="", called=()):
         self.to, self.words, self.quote, self.run, self.number, self.person, self.account, self.about = to, words, quote, run, number, person, account, about
+        self.also, self.called = also, called
 
 
 def link(item):
@@ -116,8 +122,9 @@ def since(notes):
 
 def look_again(item, changes, left=()):
     """To whoever approves something that has changed since they, or the other owner, last looked. left: who hasn't answered for it as it is now."""
-    return News(left or tickets.APPROVERS[item.kind], ["I've changed the design for " if item.kind == "tad" else "I've changed ", link(item), ". Can you look at it again?"],
-                changes, f"/relay:approve {item.id}")
+    return News(left or tickets.APPROVERS[item.kind],
+                ["I've changed the design for " if item.kind == "tad" else "I've changed ", link(item), ". Can you look at it again?"], changes,
+                f"/relay:approve {item.id}", also=ONLY_THERE)
 
 
 def arrived(item, was, text):
@@ -127,9 +134,9 @@ def arrived(item, was, text):
         return [News((EO,), [this, " is no longer on hold, so you can go on with it."] if was == "on_hold" else
                      ["I've written down what we need for ", this, ". Can you work out how to build it?"], run=f"/relay:tad {item.id}")]
     if (kind, at) == ("tad", "in_review"):
-        return [News((PE,), ["The design for ", this, " is ready. Can you look at it and approve it?"], text, f"/relay:approve {item.id}")]
+        return [News((PE,), ["The design for ", this, " is ready. Can you look at it and approve it?"], text, f"/relay:approve {item.id}", also=ONLY_THERE)]
     if (kind, at) == ("release", "in_review"):
-        return [News(OWNERS, [this, " is ready to go out. Can you approve it?"], text, f"/relay:approve {item.id}")]
+        return [News(OWNERS, [this, " is ready to go out. Can you approve it?"], text, f"/relay:approve {item.id}", also=ONLY_THERE)]
     if (kind, at) == ("release", "released"):
         new = tickets.sections(item.body).get("What people will notice", "")
         return [News((), [this, " is out. Here's what's new:" if new else " is out."], new)]
@@ -152,7 +159,10 @@ def arrived(item, was, text):
 
 def approved(args, item, state):
     if item.kind == "tad":
-        return [News((EO,), ["I've approved the design for ", link(item), "."], args.text, f"/relay:tickets {item.parent}")]
+        left = "\n".join(f"- {x}" for x in args.point)
+        more = " There's something for its tickets to settle:" if left and not args.text.strip() else ""
+        return [News((EO,), ["I've approved the design for ", link(item), "." + more],
+                     f"{args.text}\n{left}", f"/relay:tickets {item.parent}")]
     if state != "approved":
         return []  # the other owner still has to look, and was told when it was handed on
     return [News((EO,), ["I've approved ", link(item), " as well, so it can go out now."], args.text, f"/relay:release {item.title}")]
@@ -194,7 +204,38 @@ def assigned(args, item, account):
     return [News((), ["I've put your name on ", link(item), "."], run=run, number=number(item), account=account)] if account else []
 
 
-NEWS = {"create": created, "move": moved, "approve": approved, "send-back": sent_back, "note": noted, "revise": revised, "got": came, "assign": assigned}
+PR_RE = re.compile(r"https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/\d+")
+
+
+def to_merge(project, args, item, tool):
+    """A pull request that waits for the one person the settings name for its merges, who may have no role here and no other way to hear of it: each, for work with
+    one in several repos. Where nobody is named, whoever built it has the engineering owner's yes to get, in their own session."""
+    if args.action != "move" or item.stage != "in_review" or STAGES.get(item.kind) != WORK:
+        return []
+    repos = [r for r in project.cfg.get("repos") or () if isinstance(r, dict)] if isinstance(project.cfg.get("repos"), list) else []
+    at = [next((r for r in repos if str(r.get("github") or "").casefold() == m.group(1).casefold()), None) for m in PR_RE.finditer(args.text)]
+    who = dict.fromkeys(relay_config.merger_names(relay_config.Project(project.cfg, project.config_root, "member", r) if r else project) for r in at or [None])
+    return [News((), [link(item), " is built, and its pull request waits for you: can you read it, and merge it on GitHub?"], args.text, number=number(item),
+                 account=names[0], called=names) for names in who if names and not own(tool, names)]
+
+
+def own(tool, names):
+    """Whether one of these is whoever sits here: what the ticket app calls them, or GitHub, which most people are called something else on."""
+    def says(ask):
+        try:
+            return {called(x) for x in ask() if x}
+        except (Refused, OSError, subprocess.SubprocessError, ValueError, AttributeError):
+            return set()  # it's asked only so as not to tell them of their own
+
+    def github():
+        d = json.loads(subprocess.run(["gh", "api", "user"], capture_output=True, encoding="utf-8", errors="replace", timeout=SOON).stdout)
+        return d.get("login"), d.get("name")
+    wanted = {called(x) for x in names}
+    return bool(wanted & says(lambda: [tool.mine()]) or wanted & says(github))
+
+
+NEWS = {"create": created, "move": moved, "approve": approved, "send-back": sent_back, "note": noted, "revise": revised, "got": came, "assign": assigned,
+        "standup": lambda args, item, before: took_on(item, item.body, tickets.promised("meeting", before))}
 
 
 # ---------- saying it ----------
@@ -212,7 +253,7 @@ def after(project, t, args, done, out=print):
     chat, told, was, now = None, "nobody", {}, {}  # was, now: {an item's ID: the address of the first message about it}, before this and after it
     try:
         item, more = done
-        news = [n for n in NEWS[args.action](args, item, more) if n.account or not n.to or set(n.to) - set(t.roles)]
+        news = [n for n in NEWS[args.action](args, item, more) + to_merge(project, args, item, t.tool) if n.account or not n.to or set(n.to) - set(t.roles)]
         if not news:
             return
         chat = of(project)
@@ -285,12 +326,13 @@ def called(name):
 def tell(chat, people, n, mine, thread=""):
     """Write one message, as an answer to the first one about the same thing where there is one (thread, its address). (what to tell the user of it, or None
     when it turns out to be nobody's turn but their own; the address of the first one from now on)"""
-    nobody = []
+    nobody, byname = [], ""
     if n.account:
-        known = [p for p in people if p[2] and called(p[2]) == called(n.account)]
+        known = [p for p in people if p[2] and called(p[2]) in {called(x) for x in (n.account, *n.called)}]
         to = [p for p in known if p[0] != chat.me]
-        if not to:
+        if not to and (known or not n.called):
             return None if known else f"told nobody in {chat.NAME}: nobody has said there that they're {n.account} on the tickets", thread
+        byname = "" if to else n.called[-1]
     else:
         to, named = [], {called(x) for x in (n.person, *n.person.split(","))} - {""}  # an item may have several people's names on it
         for role in (r for r in n.to if r not in mine):
@@ -299,12 +341,15 @@ def tell(chat, people, n, mine, thread=""):
             nobody += [] if has else [role]
         if n.to and not to and not nobody:
             return None, thread
-    words, quote = [*(x for role in nobody for x in ((ROLES[role], ""), ": ")), *n.words], brief(n.quote)
+    words, quote = [*(x for who in [ROLES[role] for role in nobody] + [byname] * bool(byname) for x in ((who, ""), ": ")), *n.words], brief(n.quote)
     tickets.no_secrets(quote, *(w if isinstance(w, str) else w[0] for w in words))  # one that somebody has typed in the ticket app stays there
-    thread = chat.say(list(dict.fromkeys(p[0] for p in to)), words, quote, n.run, n.number, thread)
+    thread = chat.say(list(dict.fromkeys(p[0] for p in to)), words, quote, n.run, n.number, thread, n.also)
     if not n.to and not n.account:
         return f"told everybody in {chat.NAME}", thread
-    whose = "whoever takes it" if n.account else "the " + " and the ".join(ROLES[r] for r in n.to if r not in mine and r not in nobody)
+    if byname:
+        return f"wrote it in {chat.NAME} for {byname}, without a mention: nobody has said there that they're {' or '.join(n.called)} on the tickets", thread
+    whose = f"{n.called[-1]}, who allows the merge," if n.called else "whoever takes it" if n.account else \
+        "the " + " and the ".join(ROLES[r] for r in n.to if r not in mine and r not in nobody)
     return "; ".join([f"told {whose} in {chat.NAME}"] * bool(to) + [
         f"wrote it in {chat.NAME} for the {' and the '.join(ROLES[r] for r in nobody)}, without a mention: nobody has signed in there with that role yet "
         "(each person does once, `tickets.py sign-in chat`)"] * bool(nobody)), thread
@@ -351,12 +396,13 @@ def after_role(project, out=print):
         out(said)
 
 
-def sign_in(project):
-    """Whoever sits here signs in to the team's chat, and is known there by their roles from then on. What to tell them."""
+def sign_in(project, again=False):
+    """Whoever sits here signs in to the team's chat, and is known there by their roles from then on. What to tell them. Somebody who has done so already
+    isn't asked once more, except to be somebody else there (again)."""
     if not project.chat:
         raise Refused("this project has no chat for relay to write in: `chat` in its settings says which (config.md, \u201cThe team's chat\u201d)")
     module = tickets.load("chat", project.chat["kind"])
-    chat, said = module.sign_in(project.chat)
+    chat, said = (None if again else module.signed_in(project.chat)) or module.sign_in(project.chat)
     try:
         more = introduce(project, None, chat)
         if does_here(project) is None:

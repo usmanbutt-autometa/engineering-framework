@@ -69,6 +69,29 @@ def make():
                   "to be in that channel")
 
 
+def signed_in(settings):
+    """(the chat, what to tell them) where whoever sits here has signed in already, in the workspace the project's channel is in. None when they haven't, or
+    the key they have doesn't work any more."""
+    chat = connect(settings)
+    try:
+        chat.key
+    except Unreachable:  # there's none
+        return None
+    try:
+        me = chat.ask("auth.test")
+    except webapi.WrongKey:
+        return None
+    writes = "relay can write in the channel"
+    try:
+        chat.pinned()
+    except Refused as e:
+        if chat.home and chat.home != urllib.parse.urlsplit(me.get("url") or "").hostname:
+            return None
+        writes = f"relay can't write in the channel yet: {e}"  # which signing in once more wouldn't change
+    return chat, (f"signed in to Slack already, as {me['user']}, in the workspace \u201c{me['team']}\u201d, and {writes}. To sign in as somebody else: "
+                  "`tickets.py sign-in chat --again`")
+
+
 def sign_in(settings):
     """Have whoever sits here allow the team's app to write as them, on Slack's own page, and keep the key it gives. (the chat, what to tell them)"""
     chat, state, proof = connect(settings), secrets.token_urlsafe(24), secrets.token_urlsafe(64)
@@ -291,17 +314,17 @@ class Slack(webapi.App):
 
     # ---------- a message ----------
 
-    def say(self, to, words, quote="", run="", number="", under=""):
+    def say(self, to, words, quote="", run="", number="", under="", also=""):
         """Write in the channel, as whoever's key this is. to: the members it's for, who are mentioned; words: what it says, in pieces, of which (text,
         address) is a link and (text, "") stands out; quote: what was said about it. Below, in small print: run, what they type in Claude Code to go on
-        with it, or else number, what it's called on the tickets. under: the address of a message about the same thing, in whose thread it goes, unless that's
-        in another channel, or too old to be seen. The address of the first message there: this one's, where Slack knows no such thread."""
+        with it, and a word on that (also), or else number, what it's called on the tickets. under: the address of a message about the same thing, in whose
+        thread it goes, unless that's in another channel, or too old to be seen. The address of the first message there: this one's, where Slack knows no such thread."""
         line = "".join(escape(w) if isinstance(w, str) else f"*<{w[1]}|{escape(w[0]).replace('|', '/')}>*" if w[1] else f"*{escape(w[0])}*" for w in words)
         text = " ".join([*(f"<@{who}>" for who in to), line])
         said = escape(quote)[:max(LONGEST - len(text), 0)].strip()
         text += "".join(f"\n> {x}" for x in said.split("\n")) if said else ""
         run = escape(" ".join(run.replace("`", "").split()))
-        small = f"In Claude Code: `{run}`" if run else escape(number)
+        small = f"In Claude Code: `{run}`{'. ' + escape(also) if also else ''}" if run else escape(number)
         # "verbatim": else an "@here" or a "#channel" that somebody has only typed would be one.
         blocks = [{"type": "section", "text": {"type": "mrkdwn", "verbatim": True, "text": text}}] + (
             [{"type": "context", "elements": [{"type": "mrkdwn", "verbatim": True, "text": small}]}] if small else [])

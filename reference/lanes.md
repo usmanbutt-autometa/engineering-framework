@@ -4,7 +4,7 @@ Two or three sessions often work on one project at once. They share each code re
 
 Sections: "Lanes" · "Making a lane" · "Ports" · "A ticket in two repos" · "Moving work out of a main checkout" · "Docs lane" · "The room and messages".
 
-`lane.py` is relay's `hooks-handlers/lane.py`, run with `python3` by its full path: relay's folder is the one above this `reference/` folder. The skills give the exact commands, and guard.md lists what the guard covers.
+`lane.py` is relay's `hooks-handlers/lane.py`, run with `python3` by its full path: relay's folder is the one above this `reference/` folder. Run it in a command of its own, with the path written out and no variables: Claude Code can't check the rest before it runs, and asks the user. The skills give the exact commands, and guard.md lists what the guard covers.
 
 ## Lanes
 - **One ticket, one worktree, always.** A ticket is built in its own worktree, its lane, never in the repo's main checkout. Lanes live in the repo's lanes folder: `repos/<repo>.worktrees/<key>` in a context repo (inside the context folder, so Claude Code's file tools and `cd` work there; `repos/` is git-ignored there), or `<repo>.worktrees/<key>` beside a single repo. Never in a session's scratchpad, which is wiped.

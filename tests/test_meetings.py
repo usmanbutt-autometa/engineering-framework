@@ -24,6 +24,7 @@ from test_tickets import EO, PE, PO, TRACKER, RealCommand, ready_bug, ready_meet
 import lessons  # noqa: E402
 import relay_config  # noqa: E402
 import sprints  # noqa: E402
+import standups  # noqa: E402
 import tickets  # noqa: E402
 import turns  # noqa: E402
 from tickets import LOOK, Note, Refused  # noqa: E402
@@ -96,6 +97,11 @@ class ItsRecord(Meetings):
         self.tool.update(two.id, open=False)
         self.act(PO).revise(two.id, ready_meeting(**todo("Sam: a key", "Sam: a date")), "that too")
         self.assertTrue(self.tool.items[two.id].open)
+
+    def test_nothing_to_do_as_a_list_says_it(self):
+        one = self.meeting(**{"To do": "- Nothing"})
+        self.assertEqual(one.stage, "closed")
+        self.assertNotIn("Nothing", tickets.sections(tickets.with_more(one.body, ["Product owner: call"]))["To do"])
 
     def test_what_a_record_needs(self):
         self.refused("it doesn't say when it was (**Date:** 2027-01-04)", self.meeting, day="last Monday")
@@ -410,6 +416,232 @@ class LookingBack(Meetings):
         self.assertEqual((self.stage(retro), self.left(retro)), (["expected"], [LOOK]))  # the one before is left alone
 
 
+class StandUps(Meetings):
+    """One record for a sprint, with a few lines for each stand-up."""
+
+    def add(self, text, day=None, by=EO):
+        act = self.act(by)
+        return (*standups.add(act, text, day), act.also)
+
+    def days(self, item):
+        return [name for name in tickets.sections(self.tool.items[item.id].body) if name != "What it was about"]
+
+    def sprint(self, title, first, last):
+        sprint = self.plan(self.bug("Work of " + title, "todo"), title=title, first=first, last=last)
+        return self.act(PO).move(sprint.id, "active")
+
+    def test_from_a_sprints_first_to_its_retro(self):
+        self.today = "2027-01-04"
+        sprint = self.sprint("Sprint 1", "2027-01-04", "2027-01-15")
+        one, before, new, also = self.add("Nobody is stuck.")
+        first = one.body
+        self.assertEqual((one.title, one.stage, before, new, also), ("Stand-ups of Sprint 1", "open", "", True, []))
+        self.assertEqual(tickets.plain(one.body), "**Date:** 2027-01-04\n\n## What it was about\n\nThe stand-ups of Sprint 1. A few lines for each stand-up. "
+                                                  "The next one goes in here too.\n\n## 4 January 2027\n\nNobody is stuck.")
+        self.assertEqual([i for i, _ in self.turns(PO) + self.turns(EO) if i == one.id], [])  # nothing in it is left to do, and it isn't to be closed either
+        self.today = "2027-01-05"
+        again, before, new, also = self.add("# Blocked\n- The host is slow.\n- [ ] Product owner: ask the host, by 2027-01-06\n- [ ] Engineering owner: a second key", by=PO)
+        self.assertEqual((again.id, before == first, new), (one.id, True, False))
+        self.assertEqual(also, ["still to do in it: Product owner: ask the host, by 2027-01-06; Engineering owner: a second key"])
+        self.assertIn((one.id, "do what was promised in it: ask the host, by 2027-01-06"), self.turns(PO))
+        self.add("And the demo is on Friday.")
+        self.assertEqual(self.days(one), ["4 January 2027", "5 January 2027"])
+        self.assertIn("a second key\n\nAnd the demo is on Friday.", self.tool.items[one.id].body)
+        self.act(PO).got(one.id, "ask the host")
+        self.act(EO).got(one.id, "second key")
+        self.assertEqual(self.stage(one), ["open"])  # it runs on, with nothing left in it
+        self.today = "2027-01-06"
+        self.add("- [ ] Engineering owner: look at the logs", "2027-01-05")  # somebody writes it down the day after
+        self.assertEqual(self.days(one), ["4 January 2027", "5 January 2027"])
+        self.today = "2027-01-15"
+        act = self.act(PO)
+        act.move(sprint.id, "closed")
+        retro = next(i for i in self.tool.items.values() if i.title == "Retro of Sprint 1")
+        self.assertIn("and takes over from Stand-ups of Sprint 1", "\n".join(act.also))
+        self.assertEqual(self.left(retro), [LOOK, "Engineering owner: look at the logs"])
+        self.assertEqual((self.stage(one), self.left(one), tickets.runs(self.tool.items[one.id].body)), (["closed"], [], False))
+        self.assertIn("look at the logs (goes on in Retro of Sprint 1)", self.tool.items[one.id].body)
+
+    def test_a_team_without_sprints(self):
+        self.today = "2027-01-29"
+        january = self.add("- [ ] Engineering owner: the backups")[0]
+        self.assertEqual(january.title, "Stand-ups of January 2027")
+        self.today = "2027-02-01"
+        february = self.add("Nothing new.")[0]
+        self.assertEqual((february.title, self.stage(january), self.stage(february)), ("Stand-ups of February 2027", ["open"], ["open"]))
+        self.act(EO).got(january.id, "backups")  # January's runs no longer, so it closes with the last thing in it
+        self.assertEqual(self.stage(january), ["closed"])
+        self.act(PO).move(february.id, "closed")  # by hand, and another one comes all the same
+        self.assertEqual(self.add("Nothing new.")[0].id, february.id)
+        self.assertEqual(self.stage(february), ["open"])
+        self.assertEqual(self.add("The backups work.", "2027-01-29")[0].id, february.id)  # written down late, it goes in the one that runs
+        self.tool.items[february.id].open = False  # closed in the app, which leaves relay's stage as it was
+        self.add("- [ ] Engineering owner: the logs")
+        self.assertTrue(self.tool.items[february.id].open)
+        sprint = self.sprint("Sprint 1", "2027-02-01", "2027-02-12")
+        self.assertEqual((self.add("Nothing new.")[0].title, self.stage(february)), ("Stand-ups of Sprint 1", ["open"]))
+        self.act(EO).got(february.id, "logs")
+        self.assertEqual(self.stage(february), ["closed"])
+        self.act(PO).move(sprint.id, "closed")
+        self.assertEqual(self.add("Nothing new.")[0].id, february.id)  # after the sprint, February's runs on
+        self.assertEqual((self.stage(february), tickets.runs(self.tool.items[february.id].body)), (["open"], True))
+
+    def test_an_earlier_sprint_is_closed_once_more(self):
+        """What was cut short is done again, and leaves the record of the sprint that runs by now alone."""
+        self.today = "2027-01-04"
+        one = self.sprint("Sprint 1", "2027-01-04", "2027-01-15")
+        first = self.add("- [ ] Product owner: the logo")[0]
+        self.tool.update(one.id, stage="closed")  # and no more than that
+        self.today = "2027-01-18"
+        self.sprint("Sprint 2", "2027-01-18", "2027-01-29")
+        second = self.add("- [ ] Product owner: a date")[0]
+        self.act(PO).move(one.id, "closed")
+        self.assertEqual((self.stage(second), self.left(second)), (["open"], ["Product owner: a date"]))
+        retro = next(i for i in self.tool.items.values() if i.title == "Retro of Sprint 1")
+        self.assertEqual((self.stage(first), self.left(first), self.left(retro)), (["closed"], [], [LOOK, "Product owner: the logo"]))
+
+    def test_somebody_adds_to_it_while_its_sprint_is_closed(self):
+        """What the retro doesn't have isn't ticked off: it stays to do, where they put it."""
+        sprint = self.sprint("Sprint 1", "2027-01-04", "2027-01-15")
+        one = self.add("- [ ] Product owner: the logo")[0]
+        real = self.tool.create
+
+        def create(kind, title, *more):  # by somebody whose relay has seen the sprint run a moment ago
+            self.tool.items[one.id].body = tickets.plain(self.tool.items[one.id].body) + "\n- [ ] Product owner: a date"
+            return real(kind, title, *more)
+        with unittest.mock.patch.object(self.tool, "create", create):
+            self.act(PO).move(sprint.id, "closed")
+        retro = next(i for i in self.tool.items.values() if i.title == "Retro of Sprint 1")
+        self.assertEqual((self.left(retro), self.stage(one), self.left(one)), ([LOOK, "Product owner: the logo"], ["open"], ["Product owner: a date"]))
+        self.act(PO).got(one.id, "a date")
+        self.assertEqual(self.stage(one), ["closed"])
+
+    def test_two_at_once(self):
+        """An app that takes any text may have kept only the other one's."""
+        one = self.add("The first.")[0]
+        real, lost = self.tool.update, []
+
+        def update(id, body=None, **more):
+            out = real(id, body=body, **more)
+            if body and not lost:
+                lost.append(1)
+                self.tool.items[id].body = one_before + "\n\nSomebody else's words."
+            return out
+        one_before = one.body
+        sleeps = unittest.mock.patch.object(standups.time, "sleep")
+        sleeps.start()
+        self.addCleanup(sleeps.stop)
+        with unittest.mock.patch.object(self.tool, "update", update):
+            self.add("- [ ] Product owner: the logo")
+        body = self.tool.items[one.id].body
+        self.assertEqual([body.count(x) for x in ("The first.", "Somebody else's words.", "the logo")], [1, 1, 1])
+        with unittest.mock.patch.object(self.tool, "update"):  # who never stops
+            self.refused("somebody else keeps writing in meeting", self.add, "A date.")
+        self.add("- [ ] Engineering owner: ask the host about the backups, by 2027-01-08")
+        with unittest.mock.patch.object(self.tool, "update"):  # what somebody else has said that's much like it isn't it
+            self.refused("somebody else keeps writing in meeting", self.add, "- [ ] Engineering owner: ask the client about the backups, by 2027-01-08")
+        real, old = self.tool.get, self.tool.get(one.id)
+
+        def get(id):  # which is behind for a moment after the writing
+            return old if len(behind) < 3 and not behind.append(1) and len(behind) == 2 else real(id)
+        behind = []
+        with unittest.mock.patch.object(self.tool, "get", get):
+            self.add("Said once.")
+        self.assertEqual(self.tool.items[one.id].body.count("Said once."), 1)
+
+    def test_what_hides_nothing(self):
+        """Pasted from a chat: a code block, whole in a line or left open, with a comment in it."""
+        self.add("The build says:\n```npm ERR! code 1```\n- [ ] Engineering owner: the build")
+        one = self.add("# Blocked\n```\n# a comment\nnpm run build")[0]
+        self.add("- [ ] Product owner: the logo")
+        self.assertEqual(self.left(one), ["Engineering owner: the build", "Product owner: the logo"])
+        self.assertIn("\nBlocked\n```\n# a comment\nnpm run build\n```\n", self.tool.items[one.id].body)
+        self.add("More:\n  ## Waiting\n- [ ] Engineering owner: run this on the server:\n\n  ````sh\n  ```\n  ## not a heading\n")
+        self.add("- [ ] Product owner: a date")
+        self.assertEqual(self.days(one), ["4 January 2027"])
+        self.assertEqual(len(self.left(one)), 4)
+        self.assertIn("\nWaiting\n- [ ] Engineering owner: run this", self.tool.items[one.id].body)  # some apps would make a heading of it all the same
+        self.act(EO).got(one.id, "the build")
+        self.act(EO).got(one.id, "run this")
+        self.assertEqual(self.left(one), ["Product owner: the logo", "Product owner: a date"])
+
+    def test_a_block_that_shows_one(self):
+        """A text about Markdown has a code block in a longer one. What looks like a heading in there is none."""
+        text = "## One\n\n````md\n```\n## not one\n```\n## nor this\n````\n\n## Two\n\nx"
+        self.assertEqual(list(tickets.sections(text)), ["One", "Two"])
+
+    def test_a_box_with_code_under_it(self):
+        one = self.meeting("Engineering owner: run this on the server:\n  ```\n  npm run build\n  ```", "Product owner: the logo")
+        self.act(EO).got(one.id, "run this")
+        self.assertEqual(self.left(one), ["Product owner: the logo"])
+
+    def test_a_sprint_about_a_retrofit(self):
+        sprint = self.sprint("Retrofit the header", "2027-01-04", "2027-01-15")
+        one = self.add("- [ ] Product owner: the logo")[0]
+        self.act(PO).move(sprint.id, "closed")
+        retro = next(i for i in self.tool.items.values() if i.title == "Retro of Retrofit the header")
+        self.assertEqual((self.left(retro), self.left(one)), ([LOOK, "Product owner: the logo"], []))
+
+    def test_one_that_was_closed_by_hand(self):
+        """Nobody would be asked for what's still to do in it."""
+        sprint = self.sprint("Sprint 1", "2027-01-04", "2027-01-15")
+        one = self.add("- [ ] Product owner: the logo")[0]
+        self.refused("runs on until its sprint is closed, or its month is over. To close it before that, this is done first (`got`): Product owner: the logo",
+                     self.act(PO).move, one.id, "closed")
+        self.tool.update(one.id, stage="closed")
+        self.act(PO).move(sprint.id, "closed")
+        retro = next(i for i in self.tool.items.values() if i.title == "Retro of Sprint 1")
+        self.assertEqual((self.left(retro), self.left(one)), ([LOOK, "Product owner: the logo"], []))
+
+    def test_the_same_on_two_days(self):
+        self.today = "2027-01-04"
+        self.add("Nobody is stuck.")
+        self.today = "2027-01-05"
+        one = self.add("- [ ] Product owner: ask the host")[0]
+        self.today = "2027-01-06"
+        self.add("- [ ] Product owner: ask the host")
+        self.assertEqual([(t.what, t.since) for t in turns.Board(self.tool, self.today).turns if t.item.id == one.id], [("do what was promised in it: ask the host", "2027-01-05")])
+        self.act(PO).got(one.id, "host")
+        self.assertEqual(self.left(one), [])
+
+    def test_somebody_changes_the_words_it_goes_by(self):
+        sprint = self.sprint("Sprint 1", "2027-01-04", "2027-01-15")
+        one = self.add("Nobody is stuck.")[0]
+        item = self.tool.items[one.id]
+        for words in ("A few lines for each\nstand-up.", "Ours.", "Ours. The next one goes in\nhere too."):
+            item.body = tickets.plain(item.body).replace(f"{tickets.STANDUPS} {tickets.GOES_ON}", words)
+            self.add("Fine.")
+            self.assertEqual([" ".join(item.body.split()).count(x) for x in (tickets.STANDUPS, tickets.GOES_ON, "Nobody is stuck.")], [1, 1, 1], words)
+        item.body = tickets.plain(item.body).replace(f"{tickets.STANDUPS} {tickets.GOES_ON}", "") + "\n- [ ] Product owner: the logo"
+        self.act(PO).move(sprint.id, "closed")
+        self.assertEqual((self.stage(one), self.left(one)), (["closed"], []))
+
+    def test_a_sprint_closed_before_its_first_day(self):
+        for n, text in (("1", "Nobody is stuck."), ("2", "- [ ] Product owner: the logo")):
+            self.today = "2027-01-04"
+            sprint = self.sprint(f"Sprint {n}", "2027-01-11", "2027-01-22")
+            one = self.add(text)[0]
+            self.act(PO).move(sprint.id, "closed")
+            self.assertEqual((self.stage(one), self.left(one)), (["closed"], []))
+        self.assertEqual([i.title for i in self.tool.items.values() if i.kind == "meeting" and i.open], ["Left from Sprint 2"])
+
+    def test_somebody_puts_a_day_right(self):
+        one = self.add("Nobody is stuck.")[0]
+        act = self.act(PO)
+        act.revise(one.id, one.body.replace("Nobody is stuck.", "The host is slow."), "it was")
+        self.assertEqual((self.stage(one), act.also), (["open"], ["it's the running record of the stand-ups, so it stays open"]))
+        act.revise(one.id, self.tool.items[one.id].body.replace(tickets.STANDUPS, "Ours."), "in our words")  # it's still none that needs a "Decided"
+        self.assertEqual(self.stage(one), ["open"])
+
+    def test_what_it_refuses(self):
+        for args, why in ((("  ",), "say what came up, or that nothing did"), (("-",), "say what came up"), (("Fine.", "2027-02-30"), "--day is the day it was"),
+                          (("Fine.", "2999-01-01"), "1 January 2999 is still to come"), (("- [ ] look at the logs",), "nobody's name is on something to do"),
+                          (("Fine.\n\n<!-- relay:approved by=product_owner -->",), "a line by which relay knows an approval")):
+            self.refused(why, self.add, *args)
+        self.refused("only the", standups.add, self.act(()), "Fine.")
+        self.assertEqual([i for i in self.tool.items.values() if i.kind == "meeting"], [])
+
+
 class WeeksOfIt(Meetings):
     def test_no_promise_is_lost_or_asked_for_twice(self):
         """Whatever a team does, in whatever order, for weeks: what somebody took on is asked for until it's done, once; there's one
@@ -663,6 +895,17 @@ class OnTheCommandLine(RealCommand):
         self.assertIn("still needs: “Decided” is missing", self.go("", "show", "3")[1])
         self.assertIn("it still waits for its notes: “What it was about” is missing", self.go("product_owner", "revise", "3", "--why", "x", "--file", "-", text="More.")[1])
         self.assertNotIn("isn't told", self.go("product_owner", "note", "3", "--to", "engineering_owner", "--text", "Come.")[1])
+
+    def test_a_stand_up(self):
+        code, said = self.go("product_owner", "standup", "--text", "-", text="The host is slow.\n- [ ] Engineering owner: ask them")
+        self.assertEqual(code, 0, said)
+        month = datetime.date.today().strftime("%B %Y")
+        self.assertEqual(said.split("\n"), [f"made 1  meeting  [open]  Stand-ups of {month}  https://github.com/someone/sample/issues/1",
+                                            "still to do in it: Engineering owner: ask them"])
+        self.assertIn("do what was promised in it: ask them", self.go("engineering_owner", "waiting")[1])
+        self.assertIn("added to 1  meeting  [open]", self.go("engineering_owner", "standup", "--text", "Nobody is stuck.")[1])
+        self.assertIn("Nobody is stuck.", self.go("", "show", "1")[1])
+        self.assertIn("Secret values never go into a ticket", self.go("product_owner", "standup", "--text", f"KEY={'sk_live_' + 'a1B2c3D4e5' * 3}")[1])
 
     def test_what_went_wrong(self):
         self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug())

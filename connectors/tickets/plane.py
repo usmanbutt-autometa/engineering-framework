@@ -167,6 +167,11 @@ class Taken(Refused):
     id = None
 
 
+class NotAllowed(Refused):
+    """The user may see it, and not do this to it. said: Plane's own words."""
+    said = ""
+
+
 class Over(Refused):
     """A cycle whose last day has gone by, to which Plane takes no change."""
 
@@ -279,8 +284,10 @@ class Plane(webapi.App, parts.Parts):
         if status == 404 or status == 403 and method != "DELETE" and GONE_RE.search(said):
             return NotThere(f"Plane has nothing there{', or nothing that the user may see or change' if status == 403 else ''}: {said}")
         if status == 403:
-            return Refused(f"Plane doesn't let the user {'see' if method == 'GET' else 'change'} this in {self.workspace}: "
-                           f"are they a member of the projects {self.short} and {self.shorts[DOCS]} there? ({said})")
+            refused = NotAllowed(f"Plane doesn't let the user {'see' if method == 'GET' else 'change'} this in {self.workspace}: "
+                                 f"are they a member of the projects {self.short} and {self.shorts[DOCS]} there? ({said})")
+            refused.said = said
+            return refused
         if "estimate_point" in said:
             return OtherSizes(f"Plane said no: {said}")
         if "already been completed" in said:
@@ -1519,6 +1526,10 @@ class Plane(webapi.App, parts.Parts):
                 "name": name, "identifier": self.shorts[DOCS], "timezone": work["zone"], "network": work["network"],
                 "description": f"What people read of {work['name']}: requirements, designs, releases, sprints and meetings. The work is in {self.short}.",
                 "external_source": OURS, "external_id": work["id"], **VIEWS[DOCS]})
+        except (NotAllowed, NotThere) as e:
+            raise Refused(f"relay needs a second project in {self.workspace}, for what people read, and Plane doesn't let the user make one "
+                          f"({getattr(e, 'said', e)}). Most often that's because only the workspace's owner and admins may. Then one of them, who's an admin of this project too, runs `tickets.py setup` once, or "
+                          "switches on \u201cLet members create projects\u201d there (Workspace settings, Projects), where the workspace's plan has that")
         except Taken as e:
             raise Refused(f"there's a project {self.shorts[DOCS]}, or one called \u201c{name}\u201d, in {self.workspace} already. When relay has made it just "
                           "now, Plane doesn't show it yet: run this again in a minute. Else an admin of that one puts the user in it, or gives it another name "
