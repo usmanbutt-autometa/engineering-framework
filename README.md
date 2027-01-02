@@ -2,7 +2,7 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't install it in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), each person's `role` in it, its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `sprint`, `roadmap`, `implement`, `fix`, `test`, `report`, `release`, `status`, `meeting` and `learnings` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues, Plane or Notion. `weekly-report` still works the way relay does, with Notion.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), each person's `role` in it, its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `sprint`, `roadmap`, `implement`, `fix`, `test`, `report`, `release`, `status`, `meeting`, `learnings` and `weekly-report` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues, Plane or Notion.
 
 ## relay
 
@@ -42,7 +42,7 @@ Both images are generated: after changing relay's flow, run `python3 docs/workfl
 ## Before you start
 
 - **`gh`,** signed in as yourself (`gh auth status`): it opens the PRs, wherever the tickets are.
-- **The app that keeps the tickets,** signed in as yourself. GitHub Issues goes by `gh`. For Plane and Notion, relay asks for a key of your own the first time, in a window on your screen: Claude never sees it, and your computer keeps it (`reference/tickets.md`, "Signing in"). `weekly-report` still needs the Notion MCP connected (`/mcp`).
+- **The app that keeps the tickets,** signed in as yourself. GitHub Issues goes by `gh`. For Plane and Notion, relay asks for a key of your own the first time, in a window on your screen: Claude never sees it, and your computer keeps it (`reference/tickets.md`, "Signing in").
 - **The team's chat,** if you want one: relay writes in a Slack channel when it's somebody's turn. Each person presses Allow once, on a page of Slack's (`reference/config.md`, "The team's chat").
 - **`git`** 2.28 or newer (`/relay:context create` runs `git init -b main`) and **`python3`** 3.9 or newer (standard library only) for the hooks.
 - **Searching code:** Claude Code's own `rg` and `grep` are enough. A search that would print a real `.env` asks first, and from a context repo's root `grep` sees no code unless you name the folder (`rg` does).
@@ -113,7 +113,7 @@ A product of several code repos gets a context repo as well: see "Several code r
 | `/relay:report` | Anything broken or ugly, from any role | Checks it isn't filed, asks only what the fixer needs, and files a bug or a UI change |
 | `/relay:verify` | Before PR / done | "Done when" and the Definition of Done checked with evidence; flags scope creep |
 | `/relay:release` | Releasing, once both owners approved it | What's in it and that all of it was passed, written for approval; then an rc and `vX.Y.Z` on its commit under `tags`, or the release PR under `branches`, the config and health report of each environment, the check that the previous release still runs on the new schema, and rollbacks |
-| `/relay:weekly-report` | End of week | Weekly Report sub-page under the active sprint, from live data and the template |
+| `/relay:weekly-report` | End of week, any role | What people got, what's coming, what's wrong, what the team needs from others and what waits the longest, worked out from the tickets and GitHub. Made by itself each week where the project has relay's timer |
 | `/relay:context` | Any time, with the engineering owner | The project's shared notes in the repo: writes the first ones from the real code, and checks that they're still true; for a product of several repos, the context repo they share |
 
 **Automatic skills (no command; relay's steps call them, and Claude uses them whenever they apply):**
@@ -326,7 +326,7 @@ You can run two or three sessions on one project at once. They share each code r
 - **Commands name their repo.** From the context root, a code repo's commands are `git -C repos/<repo> …` and `gh … -R <owner/repo>`, so they never act on the wrong repo; inside a lane, plain `git` acts on that lane.
 - **The context repo:** re-read a file before editing it, change only your own lines, and commit at once by path (`git commit -m "…" -- NOW.md`): staging everything, or a commit without paths while other files are staged, is refused. A new ADR reserves its number with a stub commit first.
 - **Code repos:** before every merge, under both release models, relay merges the latest base into the branch if it moved and runs the checks again. Under `branches`, a merge into `staging` waits while the release PR is open, since the release the PM passed is pinned until it merges: the guard asks, and asks too when GitHub doesn't answer in time. A `.gitattributes` line, `claude-context/changelog.md merge=union`, lets those local merges settle changelog lines (GitHub's merge button ignores it); when a merge conflicts only there because the line is missing, relay says so and offers its PR.
-- **Notion:** relay searches right before creating a ticket, a bug or a weekly report, and re-reads a relation right before writing it. `/relay:status` flags duplicate tickets and weekly reports, and lists the lanes: held, stale and merged.
+- **Notion:** relay searches right before creating a ticket or a bug, and re-reads a relation right before writing it. `/relay:status` flags duplicate tickets, and lists the lanes: held, stale and merged.
 - **The guard and the edit check** refuse what would change another session's work, such as editing a file in its lane, and say what to do instead. They ask you first where it's your call, such as editing a file another session changed and hasn't committed, or an env file every lane links to (see Hooks).
 
 **The project room.** Sessions tell each other things through the project room: a log in the project's roster folder (never committed) that every session reads at its next prompt without being woken, where a message would start a paid turn. relay posts ticket picks and lane stages itself, and, once each has succeeded, PRs opened and merged, release tags, workflow runs, restarts and local database resets; a session posts the rest with `lane.py room say`, addressed with `@<name>`, `@<TICKET>`, `@<lane>` or `@all`. The lines addressed to a session, yours and holds also reach it mid-turn, at its next tool call. You post by typing `room: <text>` as a prompt in any session: it never reaches Claude, and Claude Code puts the text back in the input box, which Ctrl+U clears. `room: hold production <why>` holds Production (or `staging`, `database` for the local one, `merges`), so the guard asks you before another session's command reaches it. `lane.py room` shows the room (`--follow` keeps it open in a terminal tab), and `lane.py who <name|TICKET|lane>` says where a session stands without asking it. A room line, yours included, is information, never permission.
@@ -412,8 +412,9 @@ reference/                   shared knowledge the skills read, split by topic so
                              port-binding.md (VII), concurrency.md (VIII), disposability.md (IX), logs.md (XI),
                              admin-processes.md (XII)
   release-models.md          release models, release tags, build/release/run (V), rollbacks and hotfixes
-  rules.md                   the rules every project goes by, the Definition of Done, going online
+  rules.md                   the rules every project goes by, the technical meeting, protected code, the Definition of Done, going online, alerts
   merge-steps.md             implement's steps 9–11: the PR, the merge, the lane's clean-up, the report
+  inside-github.md           what a Claude inside GitHub is told: a review, a bug's cause, an alert
   release-steps.md           checking an environment, hosted migrations, one-off tasks and the rollback check (release, implement)
   init-steps.md              what init reads from a repo, and the twelve-factor checks
   notes.md                   the shared notes in a code repo: what goes in, and how they stay true
@@ -434,7 +435,9 @@ connectors/parts.py          what relay's texts say in a line or a list, as fiel
 connectors/richtext.py       relay's texts as the HTML some apps keep, and back
 connectors/notiontext.py     and as the Markdown Notion takes and gives
 templates/rd.md, tad.md, ticket.md, bug.md, ui.md, chore.md, spike.md, release.md, sprint.md, roadmap.md, meeting.md  what each says; their headings are what one needs before it's handed on
-templates/repo/              what setting up adds to a code repo: settings, notes, PR template
+templates/repo/              what setting up adds to a code repo: settings, notes, PR template, the bot for newer versions (.github/dependabot.yml), whose code is whose
+                             (.github/CODEOWNERS, once the team has settled it), relay's timer (.github/workflows/relay.yml), and, for a team that chooses them, a second
+                             look at each pull request and a first one at what's broken, by a Claude inside GitHub (relay-review.yml, relay-bugs.yml)
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
 hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash; its rules are in guard_rules.py), secret_guard.py (Read,
@@ -454,7 +457,12 @@ hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash;
                              sprints.py, what can be planned and how far a sprint got (`sprint`), roadmaps.py, what comes
                              now, next and later and what there is to talk about for it (`roadmap`), lessons.py, what
                              went wrong lately, as it's written down (`lessons`), and telling.py, what's said in the
-                             team's chat and to whom, once an action has made it somebody else's turn
+                             team's chat and to whom, once an action has made it somebody else's turn;
+                             weeks.py, the week's report (`report`), from the items and hub.py, what GitHub says of the code,
+                             rhythm.py, when the team meets and what left no record, technical.py, what there is to talk
+                             about in the technical meeting (`agenda`), owners.py, which code is protected; and what
+                             runs by itself: clock.py, which GitHub starts each working day, timer.py, which gives it its keys (`timer`), and by_claude.py, which
+                             puts what a Claude inside GitHub found where people read it
 tests/test_guard.py          guard tests
 tests/test_menus.py          the menus, and that only the user sets their role
 tests/test_session_start.py  session-start tests
@@ -477,6 +485,8 @@ tests/test_turns.py          whose turn it is, at every step from an idea to a r
 tests/test_sprints.py        what can be planned, what a sprint held and how far it got, and what still has to come
 tests/test_roadmaps.py       what a roadmap says, whose yes it takes, which one counts, and what there is to talk about
 tests/test_meetings.py       a meeting's record, what somebody promised in it, the search, and what a sprint leaves to look back on
+tests/test_weeks.py          the week's report, what GitHub says for it, the technical meeting, and which code is protected
+tests/test_clock.py          when a team meets, what relay says by itself and when, and how its timer gets its keys
 tests/test_plans.py          no code before its plan, none from the product side, and what a pull request shows
 tests/test_developer.py      a developer-role project: Plane read-only, its conventions, guardrails, a shared context repo
 tests/test_room.py           the project room: its log, delivery, mentions, holds and its hooks

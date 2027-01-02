@@ -10,7 +10,7 @@ from tickets import DONE
 
 KINDS = {"rd": "RD", "tad": "TAD", "ticket": "Ticket", "bug": "Bug", "ui": "UI change", "chore": "Chore", "spike": "Spike",
          "release": "Release", "sprint": "Sprint", "meeting": "Meeting",
-         "roadmap": "Roadmap"}  # what each kind is called there
+         "roadmap": "Roadmap", "report": "Report"}  # what each kind is called there
 _WORK = {"backlog": "Backlog", "todo": "Todo", "in_progress": "In Progress", "in_review": "In Review", "staging": "Staging",
          "ready_for_release": "Ready for Release", "released": "Released", "cancelled": "Cancelled"}
 STAGES = {  # each kind's own
@@ -24,6 +24,7 @@ STAGES = {  # each kind's own
     "sprint": {"planning": "Draft", "planned": "Ready", "active": "In Progress", "closed": "Done", "cancelled": "Cancelled"},
     "meeting": {"expected": "Todo", "open": "In Progress", "closed": "Done"},
     "roadmap": {"draft": "Draft", "in_review": "In Review", "approved": "Approved", "closed": "Done", "cancelled": "Cancelled"},
+    "report": {"closed": "Done"},
 }
 SHUT = {"approved": "Done", "draft": "Cancelled"}  # a TAD's, once its RD is finished: whether it was approved is what's left to know
 

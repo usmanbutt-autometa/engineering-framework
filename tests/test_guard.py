@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -53,6 +54,8 @@ def setUpModule():
 
 
 def tearDownModule():
+    relay_config.deadline = relay_config._memo = None  # a guard run in this process leaves them, and the next file's tests may run in it too
+    del relay_config.timeouts[:]
     os.environ.clear()
     os.environ.update(_ENVIRON)
     base, tempfile.tempdir = tempfile.tempdir, None
@@ -227,6 +230,76 @@ class Commits(GuardCase):
         self.on("feature/thing", create=True)
         self.allowed("git commit -m \"$(cat <<'EOF'\nfeat(bot): handle silence\n\nBody here.\nEOF\n)\"")
         self.blocked("git commit -m \"$(cat <<'EOF'\nhandle silence\nEOF\n)\"", contains="Conventional Commits")
+
+    def test_a_command_in_quotes_is_a_command(self):
+        """What the shell runs inside "$( … )" looks like text, and isn't: a push, a tag and a merge there are judged like any other."""
+        self.on("feature/thing", create=True)
+        push = "git push --force origin main"
+        for command in (f'out="$({push} 2>&1)"; echo "$out"', f'echo "$({push})"', f'if [ -n "$({push})" ]; then echo x; fi', f'echo "`{push}`"', f'echo "a $(echo b; {push}) c"',
+                        f'echo "$(echo "$({push})")"', f'X="$(echo "it\'s (x")$({push})" true', f'gh pr create --body "$(cat <<E\n$({push})\nE\n)"', f'cat <<E\n`{push}`\nE',
+                        f'echo "$(cat <<\'E\'\n:) it\'s "x\nE\n{push}\n)"', f'echo "$({push}; cat <<\'E\'\nhello\nE\n)"', f'(echo "$({push})")',
+                        f'echo "$(sh -c \'{push}\')"'):
+            self.blocked(command, contains="Never push to main")
+        self.blocked('git fetch && echo "$(git tag v1.0.0 && git push origin v1.0.0)"', contains="v1.0.0")
+
+    def test_in_quotes_it_goes_by_what_the_line_has_set(self):
+        """The same command gets the same answer inside "$( … )" as outside: with the line's variables, its loops and the worktrees it made, over several lines, and
+        whatever stands beside it."""
+        self.on("feature/thing", create=True)
+        push = "git push --force origin"
+        for command in (f'B=main; out="$({push} "$B")"', f'B=main; out="$(git push origin "HEAD:$B" 2>&1)"', f'for b in main; do out="$({push} $b)"; done',
+                        f'git worktree add -q -b fix/y ../yy origin/staging && cd ../yy && out="$({push} main)"', f'out="$(git \\\n  push --force origin main)"',
+                        f'out="$(git -c user.name=\'a;b\' push --force origin main)"', f'echo $\'it\\\'s\'; out="$({push} main)"', f'out="$(\n# a ) here, and it\'s fine\n{push} main\n)"',
+                        f'out="$(({push} main) 2>&1)"', f'out="$(case $x in a) {push} main;; esac)"', f'echo "$((1 << 2)) $({push} main)"', f'x=$((1<<2))\n{push} main',
+                        f'out="$(echo "$(echo \'{push}\')"; {push} main)"', f'v="$(\n # what\'s the latest\n git tag -l\n)"\n{push} main', f'echo "$(echo "x # y :) it\'s")`{push} main`"',
+                        'echo "$((1+2))"; ' * 40 + f'out="$({push} main)"', 'echo "$(' * 30 + "date" + ')"' * 30 + f"; {push} main"):
+            self.blocked(command, contains="Never push to main")
+        for plain, within in (('TAG=v1.0.0; git tag -a "$TAG" -m x && git push origin "$TAG"', 'TAG=v1.0.0; out="$(git tag -a "$TAG" -m x && git push origin "$TAG")"'),
+                              ('T=v1.0.0; gh release create "$T"', 'T=v1.0.0; url="$(gh release create "$T")"'), ('PR=3; gh pr merge $PR --squash', 'PR=3; out="$(gh pr merge $PR --squash)"')):
+            self.assertEqual(outcome(plain, self.repo), outcome(within, self.repo))
+        other = make_repo(relay=False)
+        for command in (f'out="`{push} main`"; cd {other}', f'cat <<E\n$({push} main)\nE\ncd {other}', f'cd {other} && v="$(date)"; cd {self.repo} && out="$(\n{push} main\n)"'):
+            self.blocked(command, contains="Never push to main")
+        for command in (f'v="$(date)"; cd {other} && out="$(\n{push} main\n)"; cd {self.repo}', f'cd {other}; out="`{push} main`"; cd {self.repo}'):
+            self.allowed(command)
+
+    def test_ordinary_things_in_quotes(self):
+        self.on("feature/thing", create=True)
+        for command in ('v="$(git tag -l \'v*\' | tail -1)"  # what\'s the latest', 'cd "$REPO" && v="$(git tag -l)"', 'n="$(gh api repos/a/b --jq \'.x | "it\\\'s"\' 2>/dev/null)"; echo "$n"',
+                        "n=\"$(gh api repos/a/b # don't ask twice\n)\"; echo \"$n\"", 'echo "$(git log -1 --format=%s) (it\'s the last) $(date)"', 'out="$(git push origin feature/thing 2>&1)"; echo "$out"'):
+            self.allowed(command)
+
+    def test_it_reads_a_long_line_in_time(self):
+        self.on("feature/thing", create=True)
+        began = time.monotonic()
+        for command in ('echo "$(echo ' * 3000, 'echo "$((' * 3000, "echo \"$(date) $(echo 'git')\"; " * 600, 'echo "' + "git and gh " * 20000 + '$(date)"', 'echo "$(' * 900 + ")" * 900):
+            outcome(command, self.repo)
+        self.assertLess(time.monotonic() - began, 20)
+
+    def test_what_only_says_so_in_quotes(self):
+        self.on("feature/thing", create=True)
+        push = "git push --force origin main"
+        for command in (f"echo '$({push})'", f'echo "\\$({push})"', f'echo "\\`{push}\\`"', f'echo "$(cat <<\'E\'\n$({push})\nE\n)"', f"cat <<'E'\n`{push}`\nE", f"cat <<\\E\n$({push})\nE",
+                        f'echo "{push}"', f'echo x # "$({push})"', 'echo "$(git push --dry-run origin feature/thing)"', 'echo "$((1 + 2)) $(git status)"', f'grep "$(printf \'{push}\')" x.txt',
+                        'echo "$(git push', "x=\"$(git rev-parse HEAD)\"; git push origin \"$x\":feature/thing"):
+            code, err, asks, why = outcome(command, self.repo)
+            self.assertEqual((code, "Never push" in why), (0, False), (command, err, why))
+
+    def test_where_it_runs(self):
+        """A command in quotes is judged in the folder its step runs in."""
+        other = make_repo(relay=False)
+        push = "git push --force origin main"
+        self.allowed(f'cd {other} && out="$({push})"')
+        self.blocked(f'cd {other} && echo x; cd {self.repo} && out="$({push})"', cwd=other, contains="Never push to main")
+
+    def test_a_long_odd_line_is_read_in_time(self):
+        """The hook has half a minute for a command, and what it isn't done with by then runs unchecked."""
+        for line in ('echo "$(' + "case x in a) echo;; esac; " * 3000 + 'git push origin main)"',
+                     "echo " + '"$((1 ' * 5000 + "; git push origin main",
+                     "cat <<E > x.md\n" + "a $(b `c \"d\n" * 25000 + "E\ngit push origin main"):
+            at = time.monotonic()
+            self.assertNotEqual(outcome(line, self.repo)[0::2], (0, None), line[:40])
+            self.assertLess(time.monotonic() - at, 15, line[:40])
 
     def test_quotes_in_a_text_within_quotes(self):
         """A here-document inside "$( … )" is text, and what comes after it is a command as ever."""
@@ -3023,7 +3096,7 @@ class ConfigValidation(Checks):
         write(path, '{"project": "Bad", "voice": "terse",}')
         where, problem = relay_config.config_problem(repo)
         self.assertEqual(os.path.realpath(where), os.path.realpath(path))
-        self.assertIn("line 1, column 37", problem)
+        self.assertRegex(problem, "line 1, column 3[67]")  # a newer Python names the comma itself
         write(path, json.dumps({"voice": "Normal", "people": "x"}))
         self.assertIn('voice: must be "terse" or "normal"', relay_config.config_problem(repo)[1])
         self.assertIn("people: must be an object", relay_config.config_problem(repo)[1])
@@ -3071,7 +3144,7 @@ class InvalidConfigsInTheGuard(Checks):
         for command in self.ASKED:
             text = reason(command, repo)
             self.assertIn("relay.json at ", text, command)
-            self.assertIn("is invalid (line 1, column 37", text, command)
+            self.assertRegex(text, r"is invalid \(line 1, column 3[67]", command)
             self.assertIn("relay's checks are off until it's fixed. Fix it first, or go ahead only if the user says so.",
                           text, command)
         for command in self.SILENT:

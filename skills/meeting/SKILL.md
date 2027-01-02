@@ -29,7 +29,8 @@ A short list they can take along, from what's written down:
 - **Retro:** how the sprint went (`sprint`), and what went wrong on the way (`lessons`), by what keeps coming back. Never by whose work it was.
 - **A call with the client:** what the team waits for from them and the questions that are open (`waiting --role product_owner`), what they were promised (`list --kind meeting`), what on the roadmap they may hear of (`roadmap`), and what's new since they last saw it.
 - **Demo:** what's finished since the last one, each as something people can do now, in the order to show it.
-- **Grooming, or a technical one:** the items to go through, and what's unclear in each.
+- **Grooming:** the items to go through, and what's unclear in each.
+- **The engineers' technical one:** `agenda` has it, protected code first (`${CLAUDE_PLUGIN_ROOT}/reference/rules.md`, "The technical meeting").
 
 Then save it, so that any session can go on from it. It's only what to bring, so it needs no yes of its own. One that waits already (`list --kind meeting --stage expected`) is revised instead.
 ```

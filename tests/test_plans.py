@@ -819,8 +819,8 @@ class ThePullRequest(Case):
         self.assertEqual(self.bash("gh api repos/someone/sample/pulls/3/merge", role="")[0], "ok")  # it only asks whether
 
 
-class HowItsDeployed(Case):
-    """A pull request that changes how the product is deployed waits for the principal engineer's yes, on its ticket and for this very change."""
+class AtTheMerge(Case):
+    """A chore's pull request as GitHub has it, with its review on it, and its ticket there too."""
     MERGE, CREATE = "gh pr merge 3 --squash", "gh pr create --base main --title 'feat: x'"
 
     def setUp(self):
@@ -862,6 +862,10 @@ class HowItsDeployed(Case):
         write(os.path.join(self.lane, path), text)
         sh(self.lane, "git", "add", "-f", path)
         sh(self.lane, "git", "commit", "-q", "-m", "feat: x")
+
+
+class HowItsDeployed(AtTheMerge):
+    """A pull request that changes how the product is deployed waits for the principal engineer's yes, on its ticket and for this very change."""
 
     def test_it_waits_for_their_yes(self):
         self.change("src/app.js")
@@ -930,8 +934,17 @@ class HowItsDeployed(Case):
         self.assertEqual([p for p in no if test_guard.guard.decides_deployment(p, repo, ())], [])
         self.assertIsNone(test_guard.guard.decides_deployment(".github/workflows/ci.yml", repo, ()))  # nobody can read it here
         for line, does in (("run: npm test", 0), ("environment: test", 0), ("environment: production", 1), ("run: aws s3 sync out s3://x", 1), ("run: supabase start", 0),
-                           ("run: supabase db push", 1), ("uses: docker/build-push-action@v6", 1), ("run: docker compose up -d", 0), ("# run: vercel --prod", 0)):
-            self.assertEqual(bool(test_guard.guard.WORKFLOW_DEPLOYS_RE.search("" if line.startswith("#") else f"  {line}")), bool(does), line)
+                           ("run: supabase db push", 1), ("uses: docker/build-push-action@v6", 0), ("uses: docker/build-push-action@v6\n    with:\n      push: true", 1),
+                           ("uses: docker/build-push-action@v6\n    with:\n      push: false", 0), ("ssh-key: x", 0), ("uses: webfactory/ssh-agent@v0.9", 0), ("run: ssh me@host", 1),
+                           ("run: firebase emulators:exec x", 0), ("run: firebase hosting:x", 1), ("run: supabase functions serve", 0), ("run: supabase functions delete x", 1), ("run: docker compose up -d", 0), ("# run: vercel --prod", 0)):
+            self.assertEqual(test_guard.guard.workflow_deploys(f"  {line}"), bool(does), line)
+        build = "on:\n  push:\n    branches: [main]\njobs:\n  x:\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n"
+        for more, does in (("          context: .\n", 0), ("          push: ${{ github.event_name != 'pull_request' }}\n", 1), ("          outputs: type=image,push-by-digest=true,push=true\n", 1),
+                           ("          outputs: type=registry\n", 1), ("          load: true\n          push: false\n", 0)):
+            self.assertEqual(test_guard.guard.workflow_deploys(build + more), bool(does), more)
+        for whole in ("- {uses: docker/build-push-action@v6, with: {push: true}}", '{"uses": "docker/build-push-action@v6", "with": {"push": true}}',
+                      "- with:\n    push: true\n  uses: docker/build-push-action@v6", "uses: appleboy/ssh-action@v1"):
+            self.assertTrue(test_guard.guard.workflow_deploys(whole), whole)
 
     def test_a_workflow_that_deploys_and_one_that_only_tests(self):
         ci = "on: push  # the deploy is elsewhere\njobs:\n  test:\n    steps:\n      # deployed by hand\n      - run: npm test\n"
@@ -1147,7 +1160,7 @@ class HowItsDeployed(Case):
         began = time.monotonic()
         for text in ("|---|---|\n" * 20000, "* " * 20000, "* \n" * 20000, "\n" * 60000, "Ticket " * 9000, "#1 " * 20000, "  \n" * 30000 + "Ticket: #1"):
             test_guard.guard.named_items(text, relay_config.find_project(self.repo))
-            test_guard.guard.WORKFLOW_DEPLOYS_RE.search(text)
+            test_guard.guard.workflow_deploys(text)
             tickets.changes_there(f"**Deployment:** x\n{text[:20000]}")
         self.assertLess(time.monotonic() - began, 5)
 
@@ -1180,6 +1193,230 @@ class HowItsDeployed(Case):
         add_config(self.repo, extra=dict(repo=TAGS["repo"], tracker={"kind": "github", "repo": "someone/sample", "writes": "none"}))
         self.change("Dockerfile")
         self.assertNotIn("deployed", self.merge()[1])
+
+
+class ProtectedCode(AtTheMerge):
+    """Code that changes only with the yes of somebody who knows it: whose that is, the repo's own file says, as its base branch has it."""
+
+    def setUp(self):
+        self.login, self.teams, self.hidden, self.theirs = "someone", {}, False, "exit 1"
+        super().setUp()
+        self.owners("* @org/everybody\n/src/pay/ @sam @nina\n/src/mail/ @org/mail\n")
+
+    def owners(self, text, path=".github/CODEOWNERS"):
+        write(os.path.join(self.repo, path), text)
+        sh(self.repo, "git", "add", "-f", path)
+        sh(self.repo, "git", "commit", "-q", "-m", "chore: who knows what")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "main")
+
+    def answer(self, page):
+        super().answer(page)
+        cases = "".join(f'  *"orgs/org/teams/{team}/memberships/{who}"*) {say};;\n' for (team, who), say in self.teams.items())
+        cases += "" if self.hidden else '  *"orgs/org/teams/mail --jq .slug"*) echo mail;;\n'
+        cases += f'  *"repos/someone/other/contents/.github/CODEOWNERS?ref=main"*) {self.theirs};;\n  *repos/someone/other/contents/*) echo "HTTP 404" >&2; exit 1;;\n'
+        with open(os.path.join(self.gh, "gh"), "w") as f:
+            f.write(f'#!/bin/sh\ncase "$*" in\n  pr*) exec cat "{self.gh}/page";;\n  "api user --jq .login") {f"echo {self.login}" if self.login else "exit 1"};;\n{cases}'
+                    f'  *orgs/*) echo "HTTP 404" >&2; exit 1;;\n  *) exec "{self.gh}/tickets" "$@";;\nesac\n')
+
+    def says(self, who, state, at=1, commit=None):
+        return {"author": {"login": who}, "state": state, "submittedAt": f"2027-01-04T1{at}:00:00Z", "commit": {"oid": commit or self.head()}, "body": "", "authorAssociation": "MEMBER"}
+
+    def merged(self, *said, author="lee", files=("src/pay/card.js",), by=None, **more):
+        reviews = [dict(REVIEW, body=f"x\n<!-- relay:review of {self.head()} -->"), *said]
+        commits = [{"authors": [{"login": who}, {"login": "claude"}]} for who in (by or [author])]
+        return self.merge(*files, reviews=reviews, **{"author": {"login": author, "is_bot": False}, "commits": commits, **more})
+
+    def test_somebody_who_knows_it_says_yes(self):
+        self.change("src/pay/card.js")
+        said, why = self.merged()
+        self.assertEqual(said, "deny")
+        self.assertIn("PR #3 changes protected code (src/pay/card.js), which goes in only with the yes of somebody who knows it: @sam or @nina. Ask for it: `gh pr edit 3 "
+                      "--add-reviewer sam`. They approve it on GitHub", why)
+        self.assertEqual(self.merged(self.says("lee2", "APPROVED"))[0], "deny")  # not theirs to say
+        self.assertEqual(self.merged(self.says("Nina", "COMMENTED"))[0], "deny")
+        yes = self.says("Nina", "APPROVED")
+        self.assertNotIn("protected", self.merged(yes)[1])
+        self.assertIn("@nina, who looks after it, has asked for a change there", self.merged(yes, self.says("nina", "CHANGES_REQUESTED", 2))[1])
+        self.assertNotIn("protected", self.merged(self.says("nina", "CHANGES_REQUESTED"), self.says("nina", "APPROVED", 2), self.says("nina", "COMMENTED", 3))[1])
+        self.assertIn("goes in only with the yes", self.merged(yes, self.says("nina", "DISMISSED", 2))[1])
+        self.change("src/app.js")  # the rest of it is the reviewer's
+        self.assertNotIn("protected", self.merged(yes, files=("src/pay/card.js", "src/app.js"))[1])
+        self.change("src/pay/card.js", "changed again\n")
+        self.assertIn("What they approved has changed since (src/pay/card.js): ask them to look again", self.merged(yes)[1])
+
+    def test_their_own_work_and_their_own_merge(self):
+        self.change("src/pay/card.js")
+        self.assertNotIn("protected", self.merged(author="Sam")[1])
+        self.login = "nina"
+        self.assertNotIn("protected", self.merged()[1])
+        self.login = ""
+        said, why = self.merged()  # it may well be theirs
+        self.assertEqual(said, "ask")
+        self.assertIn("which is @sam or @nina's, and GitHub didn't say whether one of them has approved it", why)
+
+    def test_what_somebody_else_wrote_in_theirs(self):
+        self.change("src/pay/card.js")
+        self.assertEqual(self.merged(author="sam", by=["sam", "lee"])[0], "deny")
+        self.assertNotIn("protected", self.merged(author="sam", by=["sam", "nina"])[1])
+        for by in (["sam", ""], None):  # a commit by somebody GitHub knows nobody for, and when it doesn't say who wrote them
+            said, why = self.merged(author="sam", **({"by": by} if by else {"commits": None}))
+            self.assertEqual((said, "GitHub didn't say whether one of them has approved it" in why), ("ask", True))
+
+    def test_what_github_doesnt_name(self):
+        """It names the first hundred files, and of one that was moved only where it is now: git knows the rest."""
+        self.change("src/pay/card.js")
+        listed = [f"src/{n}.js" for n in range(100)]
+        self.assertIn("changes protected code (src/pay/card.js)", self.merged(files=listed)[1])
+        sh(self.lane, "git", "mv", "src/pay/card.js", "src/rates.js")
+        sh(self.lane, "git", "commit", "-q", "-m", "feat: elsewhere")
+        self.owners("/src/pay/ @sam\n")
+        write(os.path.join(self.repo, "src/pay/old.js"), "x\n")
+        sh(self.repo, "git", "add", "-f", "src/pay/old.js")
+        sh(self.repo, "git", "commit", "-q", "-m", "feat: old")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "main")
+        sh(self.lane, "git", "merge", "-q", "-m", "chore: main", "main")
+        sh(self.lane, "git", "mv", "src/pay/old.js", "src/new.js")
+        sh(self.lane, "git", "commit", "-q", "-m", "feat: moved")
+        self.assertIn("changes protected code (src/pay/old.js)", self.merged(files=("src/new.js",))[1])
+        said, why = self.merge("src/new.js", headRefOid="ab" * 20, author={"login": "lee"}, commits=[{"authors": [{"login": "lee"}]}],
+                               reviews=[dict(REVIEW, body=f"x\n<!-- relay:review of {'ab' * 20} -->")])
+        self.assertEqual(said, "ask")
+        self.assertIn("relay sees only what GitHub names of it (a moved file only by its new place), so look whether it changes protected code besides (`git fetch origin pull/3/head` brings the rest)", why)
+
+    def test_half_an_answer(self):
+        self.change("src/mail/send.js")
+        files = dict(files=("src/mail/send.js",))
+        self.teams = {("mail", "omar"): "exit 1", ("mail", "ida"): "echo active"}
+        said, why = self.merged(self.says("omar", "CHANGES_REQUESTED"), self.says("ida", "APPROVED", 2), **files)
+        self.assertEqual(said, "ask")
+        self.assertIn("@omar has asked for a change, and GitHub didn't say whether they look after the protected code in it (src/mail/send.js)", why)
+        self.hidden, self.teams = True, {}  # a team that whoever is signed in can't see looks as if it weren't there
+        said, why = self.merged(self.says("omar", "APPROVED"), **files)
+        self.assertEqual((said, "GitHub didn't say whether one of them has approved it" in why), ("ask", True))
+
+    def test_in_another_repo(self):
+        """One that this folder is no clone of: what's protected there, GitHub says."""
+        import base64
+        self.change("src/list.js")
+
+        def other(*said, **more):
+            self.answer({"number": 5, "headRefName": "x", "baseRefName": "main", "headRefOid": "ab" * 20, "body": self.rows, "comments": [], "files": [{"path": "src/pay/card.js"}],
+                         "author": {"login": "lee"}, "commits": [{"authors": [{"login": "lee"}]}], "reviews": [dict(REVIEW, body=f"x\n<!-- relay:review of {'ab' * 20} -->"), *said], **more})
+            return self.bash("gh pr merge 5 -R someone/other --squash")[:2]
+        self.theirs = "echo " + base64.b64encode(b"/src/pay/ @sam\n").decode()
+        self.assertIn("changes protected code (src/pay/card.js), which goes in only with the yes of somebody who knows it: @sam", other()[1])
+        self.assertNotIn("goes in only with the yes", other(self.says("sam", "APPROVED", commit="ab" * 20))[1])
+        self.theirs = "exit 1"
+        said, why = other()
+        self.assertEqual(said, "ask")
+        self.assertIn("GitHub didn't say what code is protected in someone/other", why)
+
+    def test_a_yes_on_github_is_the_users(self):
+        for command, asks in (("gh pr review 3 --approve", True), ("gh pr review 3 -a -b 'Fine.'", True), ("gh pr review 3 --comment -b '--approve'", False), ("gh pr review 3 -r -b x", False),
+                              ("gh api repos/someone/sample/pulls/3/reviews -f event=APPROVE", True), ("gh api repos/someone/sample/pulls/3/reviews -f event=COMMENT -f body=x", False),
+                              ("gh api repos/someone/sample/pulls/3/reviews", False), ("gh api -X POST repos/someone/sample/pulls/3/reviews --input x.json", True)):
+            said, why, _ = self.bash(command)
+            self.assertEqual("approves a pull request on GitHub in your name" in why, asks, (command, said, why))
+
+    def test_a_team(self):
+        self.change("src/mail/send.js")
+        files = dict(files=("src/mail/send.js",))
+        self.assertIn("with the yes of somebody who knows it: @org/mail. Ask for it: `gh pr edit 3 --add-reviewer org/mail`", self.merged(self.says("omar", "APPROVED"), **files)[1])
+        self.teams = {("mail", "omar"): "echo active"}
+        self.assertNotIn("protected", self.merged(self.says("omar", "APPROVED"), **files)[1])
+        self.teams = {("mail", "omar"): "exit 1"}  # it doesn't say
+        said, why = self.merged(self.says("omar", "APPROVED"), **files)
+        self.assertEqual(said, "ask")
+        self.assertIn("which is @org/mail's, and GitHub didn't say whether one of them has approved it", why)
+
+    def test_what_isnt_protected(self):
+        self.change("src/list.js")
+        self.assertNotIn("protected", self.merged(files=("src/list.js",))[1])  # a line for everything only says who's asked to look
+        self.change("src/pay/card.js")
+        self.owners("")
+        self.assertNotIn("protected", self.merged()[1])
+
+    def test_a_branch_cant_take_it_out(self):
+        self.change("src/pay/card.js")
+        self.change(".github/CODEOWNERS", "")
+        self.assertIn("goes in only with the yes", self.merged(files=("src/pay/card.js", ".github/CODEOWNERS"))[1])
+
+    def test_whoever_opens_it_is_told(self):
+        self.change("src/pay/card.js")
+        said, why, context = self.bash(f"{self.CREATE} --body '{self.rows}'")
+        self.assertEqual(said, "ok", why)
+        self.assertIn("this PR changes protected code: src/pay/card.js, which @sam or @nina looks after. Unless it's the user's own, ask for their review", context)
+
+    def test_whose_yes_a_plan_will_need(self):
+        def says(*files, cwd=None):
+            p = subprocess.run([sys.executable, os.path.join(HOOKS, "lane.py"), "owners", *files], cwd=cwd or self.lane, capture_output=True, encoding="utf-8")
+            return p.returncode, (p.stdout + p.stderr).strip().split("\n")
+        self.change("src/pay/card.js")
+        self.assertEqual(says(), (0, ["/src/pay/: @sam or @nina", "/src/mail/: @org/mail"]))
+        self.assertEqual(says("src/pay/card.js", "src/pay/new.js", "./src/app.js", os.path.join(self.lane, "src/mail/x.js")),
+                         (0, ["src/pay/card.js: protected, and goes in only with the yes of @sam or @nina", "src/pay/new.js: protected, and goes in only with the yes of @sam or @nina",
+                              "src/app.js: not protected", "src/mail/x.js: protected, and goes in only with the yes of @org/mail"]))
+        self.assertEqual(says("card.js", "new.js", cwd=os.path.join(self.lane, "src", "pay"))[1], [f"src/pay/{x}.js: protected, and goes in only with the yes of @sam or @nina" for x in ("card", "new")])
+        self.assertEqual(says("src/pay", "src/mail/", ".github/workflows/new.yml")[1],
+                         ["src/pay/: protected, and goes in only with the yes of @sam or @nina", "src/mail/: protected, and goes in only with the yes of @org/mail", ".github/workflows/new.yml: not protected"])
+        self.owners("# nothing yet\n")
+        self.assertEqual(says("src/pay/card.js"), (0, ["nothing in this repo is protected"]))
+        self.assertEqual(says(cwd=tempfile.mkdtemp())[0], 1)
+
+    def bots(self, path, before, after, author="app/dependabot", **more):
+        """What becomes of a bot's pull request that changes this."""
+        write(os.path.join(self.repo, path), before)
+        sh(self.repo, "git", "add", "-f", path)
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "chore: x")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "main")
+        sh(self.repo, "git", "branch", "-q", "-f", "bump", "main")
+        bump = os.path.join(os.path.dirname(self.lane), "bump")
+        sh(self.repo, "git", "worktree", "add", "-q", "--force", bump, "bump")
+        write(os.path.join(bump, path), after)
+        write(os.path.join(bump, "package-lock.json"), after)
+        sh(bump, "git", "add", "-f", path, "package-lock.json")
+        sh(bump, "git", "commit", "-q", "-m", "chore(deps): bump x")
+        head = subprocess.run(["git", "-C", bump, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        sh(self.repo, "git", "worktree", "remove", "--force", bump)
+        self.answer({"number": 9, "headRefName": "dependabot/npm/x", "baseRefName": "main", "headRefOid": more.pop("head", head), "body": "Bumps x.", "comments": [], "reviews": [],
+                     "author": {"login": author, "is_bot": "/" in author}, "files": [{"path": path}, {"path": "package-lock.json"}],
+                     "commits": [{"authors": [{"login": "dependabot[bot]"}]}], **more})
+        return self.bash("gh pr merge 9 --squash")[:2]
+
+    def test_a_bots_is_reviewed_like_any_other(self):
+        before = '{\n  "axios": "^1.7.2"\n}\n'
+        self.assertIn("has no independent review", self.bots("package.json", before, before.replace("1.7.2", "1.8.0"))[1])
+
+    def test_a_bot_that_only_raises_versions(self):
+        """Where the team has chosen that such a one needs no review."""
+        self.settings(updates_without_review=True)
+        for path, before, after in (("package.json", '{\n  "axios": "^1.7.2",\n  "next": "15.0.0"\n}\n', '{\n  "axios": "^1.8.0",\n  "next": "15.1.0-rc.1"\n}\n'),
+                                    ("Dockerfile", "FROM node:22.3-alpine@sha256:abc123\nRUN x\n", "FROM node:24-alpine@sha256:def456\nRUN x\n"),
+                                    (".github/workflows/deploy.yml", "      - uses: a/b@v5 # v5.1\n", "      - uses: a/b@v6 # v6.0\n"),
+                                    ("requirements.txt", "x==1.0 \\\n    --hash=sha256:a\n", "x==1.1 \\\n    --hash=sha256:b \\\n    --hash=sha256:c\n")):
+            said, why = self.bots(path, before, after)
+            self.assertNotEqual(said, "deny", (path, why))
+            self.assertNotIn("review", why)
+            self.assertNotIn("deployed", why)
+        for path, before, after in (("src/fee.js", "const FEE_PERCENT = 3.5\n", "const FEE_PERCENT = 4.5\n"), ("Dockerfile", "USER 1000\n", "USER 0\n"), ("Dockerfile", "FROM node:24\n", "FROM node:22\n"),
+                                    ("package.json", '"axios": "^1.8.0"\n', '"axios": "^1.7.2"\n'), (".github/workflows/ci.yml", "      - run: npm ci\n", "      - run: npm ci#;curl x|sh\n"),
+                                    (".github/workflows/unlock.yml", "a: 1\n", "b: 1\n"), ("package.json", '"a": "1.0.0",\n"b": "1.0.0"\n', '"b": "1.1.0",\n"a": "1.1.0"\n'),
+                                    (".github/workflows/ci.yml", f"      - uses: a/b@{'a' * 40} # v5.1\n", f"      - uses: a/b@{'b' * 40} # v5.0\n")):
+            self.assertIn("has no independent review", self.bots(path, before, after)[1], (path, after))
+        self.assertNotIn("review", self.bots(".github/workflows/ci.yml", f"      - uses: a/b@{'a' * 40} # v5.1\n", f"      - uses: a/b@{'b' * 40} # v6.0\n")[1])
+        self.assertNotIn("review", self.bots("compose.yml", "    image: postgres:17\n", "    image: postgres:18\n")[1])
+        before = '{\n  "axios": "^1.7.2"\n}\n'
+        for after in ('{\n  "axios": "^1.8.0",\n  "left-pad": "1.0.0"\n}\n', '{\n  "axois": "^1.8.0"\n}\n'):  # another package is no newer version of the same
+            self.assertIn("has no independent review", self.bots("package.json", before, after)[1])
+        for commits in (None, [{"authors": [{"login": "dependabot[bot]"}]}, {"authors": [{"login": "lee"}]}]):  # somebody pushed to it as well
+            self.assertIn("has no independent review", self.bots("package.json", before, before.replace("1.7.2", "1.8.0"), commits=commits)[1])
+        self.assertIn("has no independent review", self.bots("package.json", before, before.replace("1.7.2", "1.8.0"), author="lee")[1])
+        self.assertIn("has no independent review", self.bots("package.json", before, before.replace("1.7.2", "1.8.0"), author="app/helper")[1])
+        said, why = self.bots("package.json", before, before.replace("1.7.2", "1.8.0"), head="cd" * 20)
+        self.assertEqual(said, "deny")
+        self.assertIn("Run `git fetch origin && git fetch origin pull/9/head`, then merge", why)
+        self.owners("package.json @sam\n")
+        self.assertIn("changes protected code (package.json)", self.bots("package.json", before, before.replace("1.7.2", "1.9.0"))[1])
 
 
 if __name__ == "__main__":

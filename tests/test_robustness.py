@@ -211,6 +211,7 @@ class SlowGit(unittest.TestCase):
         with open(os.path.join(d, "git"), "w") as f:
             f.write(SLOW_GIT % shutil.which("git"))
         os.chmod(os.path.join(d, "git"), 0o755)
+        subprocess.run([os.path.join(d, "git"), "--version"], capture_output=True)  # macOS looks at a new program before its first run: a second, now and then
         os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
         os.environ["RELAY_TEST_SLOW"] = arg
         self.arm(budget)
@@ -293,8 +294,53 @@ class SlowGit(unittest.TestCase):
         repo = app_repo()
         write(os.path.join(repo, "app", ".env"), "A=b\n")
         self.assertTrue(outcome("vercel --cwd app", repo).startswith("block: "))  # the untracked .env would go up
-        self.slow("--ignored=matching")
-        self.assertIn("couldn't read the repo in time", outcome("vercel --cwd app", repo))
+        for asked in ("--ignored=matching", "--show-toplevel"):  # what would go up, and before that where the repo is
+            self.slow(asked)
+            self.assertIn("couldn't read the repo in time", outcome("vercel --cwd app", repo), asked)
+
+    def test_git_may_stop_answering_at_any_of_its_calls(self):
+        """From its first call on, from its second on, …: what's refused while git answers isn't let through without a word, and what's fine isn't refused."""
+        real, asked, until = relay_config.git, [], [None]
+
+        def stops(cwd, *args, strict=False, raw=False, limit=None):
+            asked.append(args)
+            if until[0] is None or len(asked) <= until[0]:
+                return real(cwd, *args, strict=strict, raw=raw, limit=limit)
+            if strict:
+                relay_config.timeouts.append(f"git {args[0]}")
+            return None
+
+        def has(path, text, branch="feature/x"):
+            d = make_repo()
+            sh(d, "git", "switch", "-q", "-c", branch) if branch else None
+            write(os.path.join(d, "app", "package.json"), '{"dependencies": {}}\n')
+            write(os.path.join(d, "app", "package-lock.json"), "{}\n")
+            sh(d, "git", "add", "-A"), sh(d, "git", "commit", "-q", "-m", "chore: app")
+            write(os.path.join(d, path), text)
+            sh(d, "git", "add", "-A", "-f")
+            return d
+        loose, tidy = app_repo(), app_repo()
+        write(os.path.join(loose, "app", ".env"), "A=b\n")
+        more, script = '{"dependencies": {"zod": "4.0.0"}}\n', '{"dependencies": {}, "scripts": {"x": "y"}}\n'
+        commit = 'git commit -m "feat(app): x"'
+        refused = [("vercel --cwd app", loose), (commit, has("a.txt", "x\n", None)), (commit, has(".env", "A=b\n")), (commit, has("app/package.json", more)),
+                   (f"cd app && {commit} package.json", has("app/package.json", more)), (commit, has("src/a.ts", f'const key = "{STRIPE}"\n')),
+                   ("git push", has("a.txt", "x\n", None)), ("git push origin HEAD", has("a.txt", "x\n", None)), ('echo "$(git push origin main)"', has("a.txt", "x\n"))]
+        fine = [("vercel --cwd app", tidy), (commit, has("src/a.ts", "x\n")), (commit, has("app/package.json", script)), ("git push -u origin feature/x", has("a.txt", "x\n")),
+                ("git push origin HEAD", has("a.txt", "x\n"))]
+        for module in [m for m in list(sys.modules.values()) if getattr(m, "git", None) is real]:
+            module.git = stops
+            self.addCleanup(setattr, module, "git", real)
+        for command, repo in refused + fine:
+            until[0] = None
+            del asked[:]
+            usual, calls = outcome(command, repo), list(asked)
+            self.assertEqual(usual[:5], "block" if (command, repo) in refused else "", command)
+            for n in range(len(calls)):
+                until[0] = n
+                del asked[:]
+                said = outcome(command, repo)
+                self.assertFalse(usual and not said or not usual and said.startswith("block"), f"{command!r}, no answer from {calls[n]} on: {said[:200]!r}")
 
     def test_the_budget_keeps_the_hook_inside_its_timeout(self):
         self.slow("--cached", budget=1)

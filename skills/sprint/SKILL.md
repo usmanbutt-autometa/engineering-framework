@@ -28,6 +28,7 @@ Give them what they need to choose, in this order, each thing in a line that say
 3. **Ready to choose from:** what belongs to that first, after anything urgent, and then what matters most, by the priority it has, and else by what you know of it: something broken that stops people, a promise to a client, what other work waits for. Say why the first few are first. With its size, when it has one.
 4. **Not ready yet:** each with what it waits for and from whom, and what they could do about it before the meeting. A question the client hasn't answered, or a key that hasn't come, is theirs to chase; a design or tickets that aren't there are the engineering owner's.
 5. **How much fits:** how much the last sprints finished, as they were. None yet: say so, and that the engineering owner's word counts in the meeting.
+6. **Worth the principal engineer's word:** what `sprint` names there. They needn't be in the meeting: the team's chat tells them once the list is saved, and what they say is on the sprint (`show <sprint> --notes`). If they haven't answered by the meeting, the team knows what it's deciding without them.
 
 Leave out what isn't there: a short list needs no headings.
 

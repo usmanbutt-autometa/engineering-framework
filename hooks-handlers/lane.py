@@ -1420,6 +1420,30 @@ def fail(message):
     return 1
 
 
+def protected(args):
+    """lane.py owners [<file> …]: whose yes a change to these files needs before it's merged, by what the repo's base branch says of its protected code
+    (owners.py); without files, all that's protected."""
+    import owners
+    here, project = os.getcwd(), relay_config.find_project(os.getcwd())
+    top = relay_config.git(here, "rev-parse", "--show-toplevel")
+    if not top:
+        return fail("this folder isn't in a code repo: run it in the lane, or in the repo's main checkout.")
+    base = project.base if project else "main"
+    text = next((t for path in owners.FILES for t in [relay_config.git(top, "show", f"origin/{base}:{path}")] if t is not None), None)
+    found = owners.protected(text)
+    if not found:
+        print("nothing in this repo is protected")
+        return 0
+    for line in found if not args.files else ():
+        print(f"{line.pattern}: {' or '.join(line.owners)}")
+    for name in args.files:  # from the folder this runs in, as any command takes them, also one that isn't there yet
+        at = os.path.realpath(os.path.join(here, name))
+        path = os.path.relpath(at, os.path.realpath(top)) + "/" * (os.path.isdir(at) or name.endswith("/"))
+        line = owners.of(text, path)
+        print(f"{path}: " + (f"protected, and goes in only with the yes of {' or '.join(line.owners)}" if line else "not protected"))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lane.py", description="relay's lanes: one worktree per session.")
     sub = parser.add_subparsers(dest="command")
@@ -1468,6 +1492,8 @@ def main(argv=None):
     p.add_argument("--session", help=session_help)
     p = sub.add_parser("who", help="who holds a lane, its stage, and whether its session is busy, idle or closed")
     p.add_argument("query", nargs="+", help="a session's name, a ticket, or a lane's folder name")
+    p = sub.add_parser("owners", help="whose yes a change to these files needs before it's merged; without any, all that's protected")
+    p.add_argument("files", nargs="*")
     sub.add_parser("room", help="the project room: its last lines (--all, -n N), say \"<text>\" to post, or "
                    "--follow to watch it")
     argv = sys.argv[1:] if argv is None else list(argv)
@@ -1488,7 +1514,7 @@ def main(argv=None):
         return fail("this shell's folder no longer exists (was its lane removed?): cd to the project's folder, then "
                     "run it again.")
     return {"add": add, "claim": claim, "list": show, "release": release, "ports": ports, "name": name,
-            "stage": stage, "hold": hold, "who": who}[args.command](args)
+            "stage": stage, "hold": hold, "who": who, "owners": protected}[args.command](args)
 
 
 if __name__ == "__main__":

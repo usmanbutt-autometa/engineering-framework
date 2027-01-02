@@ -257,7 +257,7 @@ def topics(tool, opened, every, roadmap, after):
         out += few(head, [f"  - {line} ({i.title}, {i.id})" for i, line in said])
     before = next(noted(tool, [i for i in every.values() if i.kind == "roadmap" and i.stage == "closed" and order(i) < order(roadmap)]), None) if roadmap else None
     left = [(r, n) for r in (before, roadmap, after) if r for n in tickets.ours(r.notes) if r is after or n.at >= at and not handed(r, n)
-            if not MARK_RE.search(n.text) and not turns.REVISED_RE.match(n.text) and not TOOK_RE.search(n.text)]
+            if not MARK_RE.search(n.text) and not any(x.match(n.text) for x in (turns.REVISED_RE, tickets.HANDED_RE)) and not TOOK_RE.search(n.text)]
     out += few("What somebody left for it", [f"  - {' and '.join(ROLES[x] for x in turns.heading(n.text)[0]) or n.author or 'somebody'}: "
                                              f"{turns.gist(n, 300)} (on {r.id})" for r, n in left])
     urgent = sorted((i for i in opened if i.id not in on), key=lambda i: (tickets.urgency(i, every), i.at))

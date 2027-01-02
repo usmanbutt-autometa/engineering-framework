@@ -113,6 +113,8 @@ blocked), commit messages read from a file (-F <file>), local tag deletion, tags
 releases made in GitHub's web UI, make targets, Go and Rust lockfiles, and commits made by
 cherry-pick, revert or rebase (they replay commits that were checked when they were made).
 """
+import collections
+import functools
 import os
 import sys
 
@@ -390,7 +392,17 @@ def section(cfg, key):
 # ---------------------------------------------------------------- parsing
 
 
-def preprocess(command):
+# What relay looks at also where it stands in a "$( … )" within double quotes, which otherwise is only part of a word: a push, a tag, a merge, a release and
+# GitHub's API, which nobody takes back by reading the line again. Of a line with more in between it's no harm to look at too much.
+WITHIN_RE = re.compile(r"\bgit\b.{0,300}?\s(?:push\b|send-pack\b|tag\b(?!\s+(?:-[ln]|--(?:list|sort|contains|no-contains|points-at|merged|no-merged|format|column))\b))|"
+                       r"\bgh\b.{0,300}?\s(?:pr\s+merge|release\s+create|api)\b")
+CASE_RE = re.compile(r"(?:^|[;&|(]|\b(?:then|do|else))\s*(case)\s+\S+\s+in\b|(?:^|[;\s])(esac)\b")
+DEEPEST, VAIN = 20, 1_000_000  # how deep in one another such captures are read, and how many characters for ones that nothing closes before no more are looked for
+
+Capture = collections.namedtuple("Capture", "text bodies end own runs")  # own: whether it does one of those itself; runs: the captures that its here-documents hold
+
+
+def preprocess(command, captures=False):
     """Return (text, heredoc_bodies).
 
     Unquoted heredoc bodies are cut out and replaced by a placeholder word, unquoted newlines
@@ -399,15 +411,49 @@ def preprocess(command):
     stand on their own (it keeps them only in the shape it notes). A $'…' string becomes the
     plain '…' word it stands for, and SUBST_GLUE follows a $( … ) whose word goes on after it. Quoted text is
     untouched.
+
+    captures: with what a "$( … )" runs, when it's one of WITHIN_RE, written outside its quotes. So split_commands has its commands where the shell runs them,
+    with the folder, the variables and the loops of that place. What a here-document's text runs, where its delimiter isn't quoted, comes after its line.
     """
-    command = CURRENT_BRANCH_SUBST_RE.sub(CURRENT_BRANCH_TOKEN, command)
-    out, bodies, pending = [], [], []
-    i, n, quote, backtick = 0, len(command), None, False
+    found = take_apart(CURRENT_BRANCH_SUBST_RE.sub(CURRENT_BRANCH_TOKEN, command), tried={} if captures else None)
+    return found.text, found.bodies
+
+
+class Runs(str):
+    """What a here-document's text runs, in the text that preprocess gives: no part of the command it's fed to."""
+
+
+def take_apart(command, i=0, tried=None, depth=0, whole=True):
+    """What preprocess does, from i on, as a Capture. tried: {where a capture begins: what it is}, or None where those in quotes stay as they are. depth: in how many
+    captures this is. whole: to the end of the command, and otherwise up to the ) that nothing in it has opened: None when there's none."""
+    out, bodies, pending, runs = [], [], [], []
+    n, quote, backtick = len(command), None, False
     parens, dollar = [], -2  # for each open (: whether it's a $( … ); where the last unquoted $ was
+    cases, read = 0, 0  # how many a case is open here, by what of out was looked through for that
+    summed = 0  # where the last sum ends: a << in one shifts a number, and opens no here-document
+
+    def put(text, more):
+        """A capture's text, with its here-documents counted on from the ones there are."""
+        text = re.sub(r"RELAYHEREDOC(\d+)", lambda m: f"RELAYHEREDOC{len(bodies) + int(m.group(1))}", text)
+        bodies.extend(more)
+        return text
+
+    def done(end):
+        own = "".join(x for x in out if not isinstance(x, Runs))
+        return Capture("".join(out), bodies, end, bool(WITHIN_RE.search(own)), runs)
     while i < n:
         c = command[i]
         if quote:
-            inner = quoted_heredoc(command, i) if quote == '"' and command.startswith("$(", i) else None
+            found = capture(command, i, tried, depth) if tried is not None and quote == '"' and c in "$`" else None
+            if not found and not whole and in_vain(tried):
+                return None
+            if found and found.own:
+                out.append(f'"$({put(found.text, found.bodies)}){SUBST_GLUE}"')
+                i = found.end
+                continue
+            for text, more in found.runs if found else ():  # its word stays as it is, since it may be a text that somebody reads
+                out.append(f'"$({put(text, more)}){SUBST_GLUE}"')
+            inner = found.end if found else quoted_heredoc(command, i) if quote == '"' and command.startswith("$(", i) else None
             if inner:  # the text in it may have any quote, which ends nothing: written so that the word keeps it as it is
                 out.append(re.sub(r'(["\\])', r"\\\1", command[i:inner]))
                 i = inner
@@ -455,22 +501,25 @@ def preprocess(command):
             out.append(f" RELAYBRACE{'OPEN' if c == '{' else 'CLOSE'} ")  # the reserved word of a brace group, { …; }
             i += 1
             continue
-        if command.startswith("<<<", i):
+        if command.startswith("$((", i) and i >= summed:
+            summed = is_sum(command, i) or i
+        if command.startswith("<<<", i) and i >= summed:
             out.append(" <<< ")
             i += 3
             continue
-        if command.startswith("<<", i):
+        if command.startswith("<<", i) and i >= summed:
             m = HEREDOC_OPEN_RE.match(command, i)
             if m:
-                out.append(f" RELAYHEREDOC{len(bodies) + len(pending)} ")
-                pending.append((HEREDOC_QUOTING_RE.sub(lambda q: next(g for g in q.groups() if g is not None),
-                                                       m.group(2)), m.group(1) == "-"))
+                out.append(f" RELAYHEREDOC{len(bodies)} ")
+                delimiter = HEREDOC_QUOTING_RE.sub(lambda q: next(g for g in q.groups() if g is not None), m.group(2))
+                pending.append((len(bodies), delimiter, m.group(1) == "-", delimiter != m.group(2)))
+                bodies.append("")
                 i = m.end()
                 continue
         if c == "\n":
             out.append(" ; ")
             i += 1
-            for delimiter, strip_tabs in pending:
+            for at, delimiter, strip_tabs, literal in pending:
                 lines = []
                 while i < n:
                     j = command.find("\n", i)
@@ -479,9 +528,20 @@ def preprocess(command):
                     if (line.lstrip("\t") if strip_tabs else line).rstrip() == delimiter:
                         break
                     lines.append(line)
-                bodies.append("\n".join(lines))
+                bodies[at] = "\n".join(lines)
+                for text, more in in_text(bodies[at], depth) if tried is not None and not literal else ():
+                    runs.append((text, more))
+                    out.append(Runs(f"( {put(text, more)} ) ; "))
             pending = []
             continue
+        if c == ")" and not whole and not parens:
+            cases += sum(1 if begun else -1 for begun, _ in CASE_RE.findall("".join(out[read:])))
+            if cases > 0:  # case $x in a) …
+                read = len(out)
+                out.append(" ; ")
+                i += 1
+                continue
+            return done(i + 1)
         if c == "(":
             parens.append(dollar == i - 1)
         elif c == ")" and parens and parens.pop() and i + 1 < n and command[i + 1] not in WORD_ENDS:
@@ -492,8 +552,66 @@ def preprocess(command):
             dollar = i
         out.append(c)
         i += 1
-    bodies.extend("" for _ in pending)
-    return "".join(out), bodies
+    return done(n) if whole else None
+
+
+def capture(command, i, tried, depth):
+    """What a $( … ) or ` … ` at i runs, where it stands in double quotes, as take_apart gives it. None when none begins there, nothing closes it, or it's too deep,
+    and after many that nothing closes: each of them is read to the end of the command."""
+    if i in tried:
+        return tried[i]
+    if depth >= DEEPEST or in_vain(tried) or command[i] == "$" and not command.startswith("(", i + 1):
+        return None
+    found, closed = None, True
+    if command[i] == "`":
+        m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(command, i)
+        inner = m and take_apart(re.sub(r'\\([`$\\"])', r"\1", m.group(1)), 0, {}, depth + 1)
+        found, closed = inner and inner._replace(end=m.end()), bool(m)
+    else:
+        a_sum = is_sum(command, i)
+        found = None if a_sum else take_apart(command, i + 2, tried, depth + 1, whole=False)
+        closed = a_sum is not None and (a_sum or found is not None)
+    if not closed:
+        tried["vain"] = tried.get("vain", 0) + len(command) - i
+    tried[i] = found
+    return found
+
+
+def in_vain(tried):
+    """Whether so much was read already for captures that nothing closes, each of them to the end of the command, that no more are looked for."""
+    return bool(tried) and tried.get("vain", 0) > VAIN
+
+
+def in_text(text, depth):
+    """[(what it runs, its here-documents)] for each capture of WITHIN_RE in a here-document's text, which the shell reads as if it stood in double quotes, but for
+    the quotes in it, which are only text."""
+    found, tried, i = [], {}, 0
+    while i < len(text):
+        inner = capture(text, i, tried, depth) if text[i] in "$`" else None
+        if inner:
+            found += [(inner.text, inner.bodies)] if inner.own else inner.runs
+        i = inner.end if inner else i + (2 if text[i] == "\\" else 1)
+    return found
+
+
+def is_sum(command, i):
+    """Where a sum ends, $((…)), that stands at i. 0 when it's a $( … ), also one that begins with a ( … ), and None when nothing closes it."""
+    if not command.startswith("$((", i):
+        return 0
+    end = pairs(command).get(i + 2)
+    return None if end is None else end + 2 if command.startswith(")", end + 1) else 0
+
+
+@functools.lru_cache(maxsize=8)
+def pairs(command):
+    """Where the ) stands that closes each ( of a command, whatever quotes they stand in."""
+    found, opened = {}, []
+    for m in re.finditer(r"[()]", command):
+        if m.group() == "(":
+            opened.append(m.start())
+        elif opened:
+            found[opened.pop()] = m.start()
+    return found
 
 
 QUOTED_HEREDOC_RE = re.compile(r"""\$\([^\n"'`()]*<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))[^\n"'`]*\n""")
@@ -1736,7 +1854,7 @@ def committed_files(args, repo, gone=False):
     if paths and not any("$" in p for p in paths):
         named = git_paths(repo.dir, "diff", "--name-only", which, "HEAD", "--", *paths)
     if named is not None:
-        top = git(repo.dir, "rev-parse", "--show-toplevel") or repo.dir
+        top = git(repo.dir, "rev-parse", "--show-toplevel", strict=True) or repo.dir
         prefixes = [posixpath.normpath(os.path.relpath(os.path.join(repo.dir, p), top)) for p in paths]
         from_tree = set(named) | {
             a for a in added if any(pre == "." or a == pre or a.startswith(pre + "/") for pre in prefixes)
@@ -1900,7 +2018,7 @@ def check_lockfiles(files, repo, from_tree):
     manifests = sorted(p for p in committed if posixpath.basename(p) in LOCKFILES)
     if not manifests or git(repo.dir, "rev-parse", "-q", "--verify", "MERGE_HEAD") is not None:
         return  # concluding a merge: each side was checked when it was committed
-    top = git(repo.dir, "rev-parse", "--show-toplevel")
+    top = git(repo.dir, "rev-parse", "--show-toplevel", strict=True)
     if not top:
         return
     for path in manifests:
@@ -1916,8 +2034,10 @@ def check_lockfiles(files, repo, from_tree):
             except (OSError, UnicodeDecodeError):
                 continue
         else:
-            new = git(top, "show", f":{path}")
-        old = git(top, "show", f"HEAD:{path}")  # None for a new manifest
+            new = git(top, "show", f":{path}", strict=True)
+        old = git(top, "show", f"HEAD:{path}", strict=True)  # None for a new manifest
+        if relay_config.timeouts:
+            return  # what git didn't say in time is no answer: evaluate asks
         if new is None:
             continue
         before = dependency_view(manifest, "{}" if old is None and manifest == "package.json" else old or "", lock)
@@ -1950,7 +2070,7 @@ def find_lockfile(top, manifest_path, manifest):
     while True:
         if d == own or is_workspace_member(top, d, own, manifest):
             candidates = [posixpath.join(d, name) for name in lockfiles]
-            tracked = set((git(top, "ls-files", "--", *candidates) or "").splitlines())
+            tracked = set((git(top, "ls-files", "--", *candidates, strict=True) or "").splitlines())
             for name, path in zip(lockfiles, candidates):
                 if path in tracked:
                     return path, lockfiles[name], True
@@ -5963,6 +6083,20 @@ def gh_api_request(args):
     return method or ("POST" if fields or body else "GET"), endpoint or "", fields
 
 
+def approves(cleaned, cwd):
+    """Whether a gh command approves a pull request, which GitHub takes for the word of whoever is signed in."""
+    if cleaned[:2] == ["pr", "review"]:
+        said = [a for a, before in zip(cleaned[2:], cleaned[1:]) if before not in ("-b", "--body", "-F", "--body-file")]  # not what somebody writes in it
+        return any(a == "--approve" or re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*", a) for a in said)
+    if cleaned[:2] == ["api", "graphql"]:
+        said = gh_api_text(cleaned, cwd)
+        return bool(re.search(r"(?:add|submit)PullRequestReview\b", said) and "APPROVE" in said)
+    if cleaned[:1] != ["api"]:
+        return False
+    method, endpoint, fields = gh_api_request(cleaned[1:])
+    return method in ("POST", "PUT") and bool(re.search(r"/pulls/\d+/reviews(?:/\d+/events)?/?$", endpoint)) and (fields.get("event", "").upper() == "APPROVE" or not fields)
+
+
 def check_pr_base(base, head, repo, api=False):
     """A new PR targets the base branch, and under branches the release PR (staging into main) is the user's. A product
     owner's session opens none."""
@@ -6166,10 +6300,69 @@ def since_review(marks, head, repo, counts=plans.is_code):
     return [] if [] in found else found[0]
 
 
-def check_page(page, lane, repo, pr, elsewhere=False):
+# The bots that keep a repo's packages up to date, and where they raise a version: in a lockfile, which a tool writes; on a line of a manifest; and where an image or an
+# action is named. Any other line, and any other file, is code like all code.
+UPDATERS = ("dependabot", "renovate")
+TOOLS_WRITE = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "deno.lock", "uv.lock", "poetry.lock", "pdm.lock",
+               "Pipfile.lock", "Cargo.lock", "composer.lock", "Gemfile.lock", "go.sum", "mix.lock", "pubspec.lock", "packages.lock.json", "gradle.lockfile", ".terraform.lock.hcl"}
+MANIFEST_RE = re.compile(r"(?:^|/)(?:package\.json|pyproject\.toml|requirements[\w.-]*\.(?:txt|in)|Pipfile|Cargo\.toml|go\.mod|composer\.json|Gemfile|build\.gradle(?:\.kts)?|"
+                         r"libs\.versions\.toml|pom\.xml|mix\.exs|pubspec\.yaml|[\w.-]+\.csproj|Directory\.Packages\.props|\.pre-commit-config\.yaml)$")
+IMAGES_RE = re.compile(r"(?:^|/)(?:[\w.-]*(?:Dockerfile|Containerfile)[\w.-]*|(?:docker-)?compose[\w.-]*\.ya?ml)$")
+VERSION_IN_FILE_RE = re.compile(r"[\^~<>=]*\bv?\d+(?:\.[\w*+]+)+(?:-?(?:alpha|beta|canary|dev|next|pre|preview|rc)[\w.]*)?")
+# The line of those, and of a workflow, that names an image or an action: (how it begins, the name, its tag, what it's pinned to, the rest, what's written after it).
+NAMES_ONE_RE = re.compile(r"""(\s*(?:FROM\s+(?:--\S+\s+)*|image:\s*|(?:-\s+)?uses:\s*)["']?)([^\s"'@]+?)(?::([\w.-]+))?(?:@([\w:.-]+))?["']?((?:\s+(?!#)\S+)*)(?:\s+#\s*(.*?))?\s*""")
+NUMBER_RE = re.compile(r"v?\d+(?:\.\d+)*")
+
+
+def is_update(page, repo):
+    """Whether a pull request is one of a bot's that raises versions and does nothing else, by what it changes here and by who wrote each of its commits: False for
+    any other, and None when that can't be told, since this clone hasn't got it."""
+    def a_bot(who):
+        return re.sub(r"^app/|\[bot\]$", "", str((who or {}).get("login") or "").casefold()).partition("-")[0] in UPDATERS
+    author, commits = page.get("author") or {}, page.get("commits")
+    if not author.get("is_bot") or not a_bot(author) or not commits or not all(a_bot((c.get("authors") or [None])[0]) for c in commits):
+        return False
+    changed = own_change(page.get("headRefOid"), repo, lambda path: os.path.basename(path) not in TOOLS_WRITE) if page.get("headRefOid") else None
+    return None if changed is None else all(only_raised(path, lines) for path, lines in changed.items())
+
+
+def only_raised(path, lines):
+    """Whether the lines taken out of a file and put in say the same, in the same order, but for a version that's no older."""
+    named = bool(IMAGES_RE.search(path) or WORKFLOW_RE.match(path))
+    if not (named or MANIFEST_RE.search(path)) or not lines or any(x[:1] not in ("+", "-") for x in lines):
+        return False
+    old, new = ([(one_named if named else one_listed)(x[1:]) for x in lines if x[0] == sign and "--hash=" not in x] for sign in "-+")
+    return len(old) == len(new) and all(was and now and was[0] == now[0] and now[1] >= was[1] for was, now in zip(old, new))
+
+
+def numbers(text):
+    """The first version in a text, in numbers: [5, 1] of "v5.1", or []."""
+    m = NUMBER_RE.search(text or "")
+    return [int(n) for n in re.findall(r"\d+", m.group())] if m else []
+
+
+def one_listed(line):
+    """(a manifest's line without its versions, its first version), or None when it has none."""
+    found = VERSION_IN_FILE_RE.search(line)
+    return (VERSION_IN_FILE_RE.sub("", line).strip(), numbers(found.group())) if found else None
+
+
+def one_named(line):
+    """(what a line says of an image or an action besides its version, which one that is), or None for any other line. One that's pinned to a commit has its version in
+    what's written after it."""
+    m = NAMES_ONE_RE.fullmatch(line)
+    if not m:
+        return None
+    begins, name, tag, pinned, rest, after = m.groups()
+    version = next(filter(None, map(numbers, (tag, None if re.fullmatch(r"sha\d+:\w+|[0-9a-f]{40}", pinned or "") else pinned, after))), None)
+    return ((begins, name, NUMBER_RE.sub("", tag or "", count=1), rest), version) if version else None
+
+
+def check_page(page, lane, repo, pr, elsewhere=""):
     """What a PR has to show before it's merged, from its page on GitHub (pr_page): the independent review, when it
     changes code, who decided and approved it, when it's a ticket's, and the principal engineer's yes, when it changes how the
-    product is deployed. Returns what can't be told, for the user, each None when it can."""
+    product is deployed, and the yes of somebody who knows it, when it changes protected code. Where the team has said so, a bot's that only raises versions needs the last one alone.
+    Returns what can't be told, for the user, each None when it can."""
     if not isinstance(page, dict) or not isinstance(page.get("files"), list):
         return ("relay couldn't read this PR on GitHub, so it can't tell whether its review is on it, or whether it changes how the product is deployed: look "
                 "there first",)
@@ -6180,6 +6373,11 @@ def check_page(page, lane, repo, pr, elsewhere=False):
     marks = [fixed or read for x in said if x.get("authorAssociation") in TEAM for read, fixed in
              REVIEW_RE.findall(x.get("body") or "")]
     n = page.get("number") or pr or "<n>"
+    update = repo.project.cfg.get("updates_without_review") is True and is_update(page, repo)  # a team's own choice (config.md)
+    if update is None and not elsewhere:
+        raise Block(f"PR #{n} is a bot's, and relay can't see here whether it only raises versions. Run `git fetch origin && git fetch origin pull/{n}/head`, then merge.")
+    if update:
+        return (check_owners(page, repo, n, elsewhere),)
     if code and not marks:
         raise Block(f"PR #{n} changes code ({', '.join(code[:3])}{', …' if len(code) > 3 else ''}) and has no independent review "
                     "on it yet. Get one from the relay:reviewer agent and post it on the PR, with what was done about each "
@@ -6202,7 +6400,143 @@ def check_page(page, lane, repo, pr, elsewhere=False):
         raise
     except Exception:  # anything else would let the merge run as if it had been checked
         deployment = "relay couldn't check whether it changes how the product is deployed: look at its files first, and ask the principal engineer when it does"
-    return problem, deployment
+    return problem, deployment, check_owners(page, repo, n, elsewhere)
+
+
+# ---------- protected code ----------
+
+def owners_text(repo, page=None, elsewhere=""):
+    """What the base branch says of whose code is whose (owners.py), or None when it has no such file. elsewhere: the repo on GitHub, when this clone isn't of it."""
+    import owners
+    for path in owners.FILES:
+        if elsewhere:
+            said = gh_says(repo.dir, "api", f"repos/{elsewhere}/contents/{path}?ref={page.get('baseRefName') or ''}", "--jq", ".content")
+            if said is None:
+                raise LookupError(path)  # it didn't say, which isn't the same as that there's none
+            text = None if said == "404" else base64.b64decode(said).decode("utf-8", "replace")
+        else:
+            text = git(repo.dir, "show", f"origin/{repo.base}:{path}", strict=True)
+        if text is not None:
+            return text
+    return None
+
+
+def changed_paths(page, repo, elsewhere=""):
+    """(the files a pull request changes, one that was moved by both its places, whether that's all of them). GitHub names no more than the first hundred, and a moved
+    one only by where it is now, so git is asked as well, where this clone has the PR's newest commit."""
+    listed = [str(f.get("path")) for f in page["files"] if isinstance(f, dict)]
+    head, base = page.get("headRefOid"), f"origin/{repo.base}"
+    here = git_paths(repo.dir, "diff", "--name-only", "--no-renames", f"{base}...{head}") if not elsewhere and in_clone(repo, head) and in_clone(repo, base) else None
+    return list(dict.fromkeys([*listed, *(here or ())])), here is not None
+
+
+def gh_says(d, *args):
+    """What the GitHub CLI answers, in words, or None: where it can't, or takes too long."""
+    gh = shutil.which("gh")
+    if not gh or d == UNKNOWN:
+        return None
+    try:
+        p = subprocess.run([gh, *args], cwd=d, capture_output=True, text=True, timeout=time_left(PR_LOOKUP_SECONDS), stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return p.stdout.strip() if p.returncode == 0 else "404" if "404" in p.stderr else None
+
+
+@functools.lru_cache(maxsize=None)
+def in_team(team, login, d):
+    """Whether somebody is in a team on GitHub ("@org/money"), or None when it doesn't say: of a team that whoever is signed in can't see it says that there's none."""
+    org, _, name = team.lstrip("@").partition("/")
+    said = gh_says(d, "api", f"orgs/{org}/teams/{name}/memberships/{login}", "--jq", ".state")
+    if said == "404":
+        return False if gh_says(d, "api", f"orgs/{org}/teams/{name}", "--jq", ".slug") not in (None, "404") else None
+    return None if said is None else said == "active"
+
+
+def one_of(owners_, logins, repo):
+    """Whether one of these people is among a part's owners: True, False, or None when that hangs on who's in a team, or on an address."""
+    people, teams = {o.lstrip("@").casefold() for o in owners_ if "/" not in o}, [o for o in owners_ if "/" in o]
+    if people & set(logins):
+        return True
+    said = [in_team(team, login, repo.dir) for team in teams for login in logins if login]
+    return True if True in said else None if None in said or "" in logins or any("@" in o[1:] for o in owners_ if "/" not in o) else False
+
+
+def wrote(page):
+    """The logins of whoever wrote a pull request: of each of its commits, and not only of whoever opened it. "" for one that GitHub knows nobody for."""
+    commits = page.get("commits")
+    return {str((x or {}).get("login") or "").casefold() for x in [page.get("author"), *((c.get("authors") or [None])[0] for c in commits or ())]} | ({""} if commits is None else set())
+
+
+def check_owners(page, repo, n, elsewhere=""):
+    """A pull request that changes protected code isn't merged before somebody who knows that code has said yes to it on GitHub, as it is now, or has written it,
+    or merges it themself. elsewhere: the repo it's in, when this clone isn't of that one. Returns what can't be told, for the user, or None."""
+    import owners
+    try:
+        text = owners_text(repo, page, elsewhere)
+    except (LookupError, ValueError):
+        return f"GitHub didn't say what code is protected in {elsewhere}, so relay can't tell whether it changes some: look there first"
+    if not text or not owners.protected(text):
+        return None
+    paths, whole = changed_paths(page, repo, elsewhere)
+    touched = owners.touched(text, paths)
+    hidden = None if whole else f"relay sees only what GitHub names of it ({'the first hundred files' if len(paths) >= MANY_FILES else 'a moved file only by its new place'}), so look " \
+        "whether it changes protected code besides" + ("" if elsewhere else f" (`git fetch origin pull/{n}/head` brings the rest)")
+    if not touched:
+        return hidden
+    last = {}
+    for r in sorted((r for r in page.get("reviews") or () if isinstance(r, dict)), key=lambda r: str(r.get("submittedAt") or "")):
+        who = str((r.get("author") or {}).get("login") or "").casefold()
+        if who and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):  # a comment takes back nothing
+            last[who] = r["state"], str((r.get("commit") or {}).get("oid") or "")
+    authors, unclear, mine = wrote(page), [hidden] if hidden else [], None
+    for pattern, (whose_, paths) in touched.items():
+        part = f"PR #{n} changes protected code ({few(paths)})"
+        against = {who: one_of(whose_, [who], repo) for who, (state, _) in last.items() if state == "CHANGES_REQUESTED"}
+        if True in against.values():
+            raise Block(f"{part}, and @{next(who for who, so in against.items() if so)}, who looks after it, has asked for a change there. Make it, and ask them to look again.")
+        unclear += [f"@{who} has asked for a change, and GitHub didn't say whether they look after the protected code in it ({few(paths)}): look there first"
+                    for who, so in against.items() if so is None]
+        yes = [(who, commit) for who, (state, commit) in last.items() if state == "APPROVED"]
+        each = [one_of(whose_, [who], repo) for who in authors]  # somebody else's commit in it is nobody's own work
+        known = False if False in each else None if None in each else True
+        given = [commit for who, commit in yes if not known and one_of(whose_, [who], repo)]
+        since = ([] if page.get("headRefOid") in given else None) if elsewhere else since_review(given, page.get("headRefOid"), repo, set(paths).__contains__) if given else None
+        if known or given and since == []:
+            continue
+        mine = mine if mine is not None else str(gh_says(repo.dir, "api", "user", "--jq", ".login") or "").casefold()
+        merges = one_of(whose_, [mine], repo) if mine else None
+        if merges:
+            continue
+        names = " or ".join(whose_)
+        if given and since is None:
+            unclear.append(f"it changes protected code ({few(paths)}), and relay can't compare that with what was approved, since a commit isn't in this clone (`git fetch "
+                           "origin` may bring it)")
+        elif known is None or merges is None or any(one_of(whose_, [who], repo) is None for who, _ in yes):
+            unclear.append(f"it changes protected code ({few(paths)}), which is {names}'s, and GitHub didn't say whether one of them has approved it: look there first")
+        else:
+            raise Block(f"{part}, which goes in only with the yes of somebody who knows it: {names}. " + (
+                f"What they approved has changed since ({few(since)}): ask them to look again" if given else "Ask for it: " + (
+                    f"`gh pr edit {n} --add-reviewer {whose_[0].lstrip('@')}`")) + ". They approve it on GitHub, and then it can be merged (rules.md, \"Protected code\").")
+    return "; ".join(unclear) or None
+
+
+def note_owners(head, repo):
+    """A pull request that's opened with a change to protected code: tell Claude now whom to ask, and not only at the merge. Never raises."""
+    global owners_hint
+    try:
+        import owners
+        text = owners_text(repo) if plans.applies(repo.project) else None
+        if not text or repo.base != repo.release and (head or repo.branch()) in (repo.base, repo.release):
+            return
+        files = git_paths(repo.dir, "diff", "--name-only", "--no-renames", f"origin/{repo.base}...{head or 'HEAD'}") or ()
+        touched = owners.touched(text, [*files, *(repo.session.committed.get(repo.root, ()) if not head or head == repo.branch() else ())])
+        if touched:
+            owners_hint = ("this PR changes protected code: " + "; ".join(f"{few(paths)}, which {' or '.join(whose_)} looks after" for whose_, paths in touched.values()) +
+                           ". Unless it's the user's own, ask for their review as soon as it's open, and say what changes there: `gh pr edit <n> --add-reviewer "
+                           f"{next(iter(touched.values()))[0][0].lstrip('@')}` (rules.md, \"Protected code\").")
+    except Exception:
+        pass
 
 
 # The files that decide how the product is deployed, besides DEPLOY_CONFIGS: what it's built into, where it runs, and what it has there.
@@ -6218,11 +6552,21 @@ ONLY_LOCAL_RE = re.compile(r"(?:^|/)(?:\.devcontainer/|(?:Dockerfile|Containerfi
 WORKFLOW_RE = re.compile(r"^\.github/(?:workflows|actions)/.+\.ya?ml$")
 # What a workflow says that deploys, and one that only tests doesn't.
 WORKFLOW_DEPLOYS_RE = re.compile(
-    r"deploy|^[ \t]*environment[ \t]*:(?![ \t]*[\"']?(?:test|testing|ci)\b)|\b(?:vercel|netlify|flyctl|wrangler|railway|heroku|firebase|gcloud|kubectl|helm|terraform|"
-    r"tofu|pulumi|ansible|eas|gh-pages|rsync|scp|ssh)\b|superfly/|cloudflare/|aws-actions/|google-github-actions/|azure/|docker/build-push-action|"
-    r"\bdocker[ \t]+(?:image[ \t]+)?push\b|--push\b|--linked\b|\baws[ \t]+(?:s3|ecs|lambda|cloudformation)\b|supabase[ \t]+(?:link|db[ \t]+push|functions|secrets|config[ \t]+push)",
+    r"deploy|^[ \t]*environment[ \t]*:(?![ \t]*[\"']?(?:test|testing|ci)\b)|\b(?:vercel|netlify|flyctl|wrangler|railway|heroku|gcloud|kubectl|helm|terraform|"
+    r"tofu|pulumi|ansible|eas|gh-pages|rsync|scp)\b|\bssh\b(?!-(?:keys?|agent|keyscan)\b)|\bfirebase\b(?![ \t]+emulators)|superfly/|cloudflare/|aws-actions/|"
+    r"google-github-actions/|azure/|"
+    r"\bdocker[ \t]+(?:image[ \t]+)?push\b|--push\b|--linked\b|\baws[ \t]+(?:s3|ecs|lambda|cloudformation)\b|supabase[ \t]+(?:link|db[ \t]+push|functions[ \t]+(?!serve\b|new\b)|secrets|config[ \t]+push)",
     re.I | re.M)
+# An action that builds an image does no more than that, unless it's told somewhere to push it: push: true, "push": true, push=true, or an output that's a registry.
+BUILDS_IMAGE_RE = re.compile(r"docker/(?:build-push|bake)-action", re.I)
+PUSHES_IMAGE_RE = re.compile(r"""\bpush["']?[ \t]*[:=][ \t]*["']?(?!false\b)[^\s"'{\[,}]|\btype=registry\b""", re.I)
 MANY_FILES = 100  # as many as GitHub names of a pull request's files
+
+
+def workflow_deploys(text):
+    """Whether what a workflow says deploys something, or puts out what's to be deployed."""
+    text = re.sub(r"(?:^|(?<=\s))#.*", "", text)
+    return bool(WORKFLOW_DEPLOYS_RE.search(text) or BUILDS_IMAGE_RE.search(text) and PUSHES_IMAGE_RE.search(text))
 
 
 def few(paths):
@@ -6251,7 +6595,7 @@ def decides_deployment(path, repo, refs):
     if not WORKFLOW_RE.match(path):
         return False
     texts = [t for t in (git(repo.dir, "show", f"{ref}:{path}") for ref in refs if ref) if t is not None]
-    return any(WORKFLOW_DEPLOYS_RE.search(re.sub(r"(?:^|(?<=\s))#.*", "", t)) for t in texts) if texts else None
+    return any(map(workflow_deploys, texts)) if texts else None
 
 
 def in_clone(repo, ref):
@@ -6529,13 +6873,13 @@ def pr_branches(pr, d, target=None):
 
 
 def pr_page(pr, d, target=None):
-    """Pull request pr (a number, a URL or a branch; None for the current branch's) as GitHub shows it: {"number", "body",
-    "files", "reviews", "comments", "headRefOid"}, or None when gh isn't there, fails or doesn't answer within PR_LOOKUP_SECONDS. Looked
+    """Pull request pr (a number, a URL or a branch; None for the current branch's) as GitHub shows it: {"number", "author", "body",
+    "files", "reviews", "comments", "commits", "baseRefName", "headRefOid"}, or None when gh isn't there, fails or doesn't answer within PR_LOOKUP_SECONDS. Looked
     up only for gh pr merge, which reaches GitHub anyway."""
     gh = shutil.which("gh")
     if not gh or d == UNKNOWN:
         return None
-    command = [gh, "pr", "view", *([pr.lstrip("#")] if pr else []), "--json", "number,body,files,reviews,comments,headRefOid"] + (
+    command = [gh, "pr", "view", *([pr.lstrip("#")] if pr else []), "--json", "number,author,body,files,reviews,comments,commits,baseRefName,headRefOid"] + (
         ["-R", target] if target else [])
     try:
         p = subprocess.run(command, cwd=d, capture_output=True, text=True, timeout=time_left(PR_LOOKUP_SECONDS),
@@ -6646,7 +6990,7 @@ def check_pr_merge(rest, repo, target=None):
         other = repo_slug(target) if target and "$" not in target else None
         link = re.search(r"://[^/]+/([^/]+/[^/]+)/pull/\d", pr or "")
         other = link.group(1).lower() if link else other
-        problems += filter(None, check_page(page, lane, repo, pr, elsewhere=bool(other and other != github_of(None, repo.dir))))
+        problems += filter(None, check_page(page, lane, repo, pr, elsewhere=other if other and other != github_of(None, repo.dir) else ""))
     if plans.applies(repo.project) and repo.base != repo.release:
         into = found or (head and head.startswith("hotfix/") and "$" not in head and pr_branches(head, repo.dir, target)) or \
             (head, repo.release if head == repo.base else repo.base)
@@ -6744,6 +7088,7 @@ def handle_gh(args, repo):
         check_notes(base, head, repo)
         check_record(pr_head(head), cleaned, repo)
         note_deployment(pr_head(head), repo)
+        note_owners(pr_head(head), repo)
         note_pr_opened(base, cleaned, repo)
     if cleaned[:2] == ["pr", "edit"] and option_value(cleaned, "--base", "-B") is not None:  # retargeting a PR
         check_pr_base(option_value(cleaned, "--base", "-B"), None, repo)
@@ -6772,6 +7117,9 @@ def handle_gh(args, repo):
         ask_settings("the GitHub repo's settings" if cleaned[1] == "edit" else
                      f"the GitHub repo itself (gh repo {cleaned[1]})", repo)
 
+    if approves(cleaned, repo.session.cwd) and plans.applies(repo.project):
+        repo.session.ask = ("This approves a pull request on GitHub in your name. For protected code that counts as your yes to it, as you'd give it yourself. Go ahead only if "
+                            "you've looked at what it changes there.")
     if is_merge(cleaned, repo.session.cwd) and repo.merger:
         raise merge_block(repo)
     if cleaned[:2] == ["pr", "merge"] or is_merge(cleaned, repo.session.cwd) and (
@@ -6843,6 +7191,7 @@ def handle_gh(args, repo):
             check_notes(fields.get("base"), fields.get("head"), repo)
             check_record(pr_head(fields.get("head")), cleaned, repo)
             note_deployment(pr_head(fields.get("head")), repo)
+            note_owners(pr_head(fields.get("head")), repo)
         elif method == "PATCH" and re.match(r"^/?repos/[^/]+/[^/]+/pulls/\d+$", endpoint) and "base" in fields:
             check_pr_base(fields["base"], None, repo, api=True)  # retargeting a PR
         config = GH_CONFIG_RE.match(endpoint)
@@ -9890,7 +10239,7 @@ def listed(items, noun):
 def loose_secrets(cli, args, where):
     """(the env and key files that a Vercel preview or a Docker build from where would upload though git doesn't track them,
     the file that says what goes up). Git says what it ignores; the platform's own rules say which of those go up."""
-    top = repo_top(where)
+    top = git(where, "rev-parse", "--show-toplevel", strict=True)
     if not top:
         return [], None
     top, where = os.path.realpath(top), os.path.realpath(where)  # git reports the root with symlinks resolved
@@ -10112,6 +10461,7 @@ UNSURE_HINT = ("relay posts what this command does to the project room, but its 
                "that step worked (a pipe, ||, ; or & after it), so the line says relay can't tell. To keep a | tail "
                "or | grep, start the command with set -o pipefail; otherwise run that step on its own.")
 room_hint = None  # UNSURE_HINT, once a session, for this command's hook output (queue_room; wiring, ask_user)
+owners_hint = None  # whom to ask about a pull request that changes protected code, for the one who opens it (note_owners)
 deploy_hint = None  # and what the one who opens a pull request is to do next about what it changes in how the product is deployed (note_deployment)
 ROOM_HINTS = ("relay-room-", "relay-roster")  # the path of every one of the room's own files has one (room.own_file)
 ROOM_COMMANDS = ("room", "hold", "stage")  # lane.py's commands that post to the room as this session
@@ -10868,9 +11218,20 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
     if depth == 0:
         del relay_config.timeouts[:]
         del tickets_runs[:]
+        in_team.cache_clear()
         hook_command = command
-    text, bodies = preprocess(command)
+    text, bodies = preprocess(command, captures=True)
+    unread = None  # what of it can't be read, where the rest can
+    try:
+        items = split_commands(text)
+    except Unparsed as e:  # then as it's read without what stands in quotes, so that one such thing stops the check of nothing else
+        as_words, its = preprocess(command)
+        if as_words == text:
+            raise
+        items, text, bodies, unread = split_commands(as_words), as_words, its, e
     session = Session(cwd, bodies)
+    if unread:
+        session.ask = unparsed(command, cwd, unread)
     session.new_shell = new_shell
     if outer is not None:
         session.guessed = outer.guessed or outer.step_guess
@@ -10897,7 +11258,6 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
             "app's Dockerfile or setup docs). Go ahead only if the user agrees."
         )
     dirs, passed, restore = [], [], None
-    items = split_commands(text)
     first = len(room_events)  # this line's room lines start here (settle_events)
     def step(index, item, session):
         """Check one command of the line (items[index]), in the folder the shell is in by then (session.cwd)."""
@@ -11382,14 +11742,14 @@ def main():
 def wiring(cwd=None):
     """After a silent allow: once per session, the note that this session's hooks are older than the relay installed,
     and in a relay project what the project's roster has for this session (relay_config.wiring_output, given cwd from
-    0.15.3), and the hints (deploy_hint, room_hint), printed as the hook's output."""
+    0.15.3), and the hints (deploy_hint, owners_hint, room_hint), printed as the hook's output."""
     try:
         output = getattr(relay_config, "wiring_output", None)
         try:
             out = output(sys.argv, session_id, cwd=cwd) if output else None
         except TypeError:  # a relay_config from before 0.15.3
             out = output(sys.argv, session_id)
-        for hint in filter(None, (deploy_hint, room_hint)):
+        for hint in filter(None, (deploy_hint, owners_hint, room_hint)):
             out = relay_config._merge_output(out, {"hookSpecificOutput": {"additionalContext": f"relay: {hint}"}}, "PreToolUse")
         if isinstance(out, dict):
             sys.stdout.write(json.dumps(out))
@@ -11398,8 +11758,8 @@ def wiring(cwd=None):
 
 
 def check_command(beat):
-    global session_id, transcript, tool_use_id, agent_id, in_background, room_hint, deploy_hint
-    command, cwd, in_background, room_hint, deploy_hint = None, None, False, None, None
+    global session_id, transcript, tool_use_id, agent_id, in_background, room_hint, deploy_hint, owners_hint
+    command, cwd, in_background, room_hint, deploy_hint, owners_hint = None, None, False, None, None, None
     del written[:]
     del named_paths[:]
     del room_events[:]
@@ -11440,7 +11800,7 @@ def check_command(beat):
         return 2
     except Ask as a:  # the files it writes aren't recorded: the user may say no, and no hook runs after it
         queue_room(cwd)  # posted only if it runs and succeeds (room_events.py)
-        ask_user(f"relay guard: {a}", " ".join(t for t in (getattr(a, "context", None), deploy_hint, room_hint) if t) or None)
+        ask_user(f"relay guard: {a}", " ".join(t for t in (getattr(a, "context", None), deploy_hint, owners_hint, room_hint) if t) or None)
         return 0
     except Unparsed as e:
         try:
@@ -11449,6 +11809,9 @@ def check_command(beat):
             reason = None
         if reason:
             ask_user(reason)
+        return 0
+    except RecursionError:
+        ask_user("relay couldn't check this command: what's in it is nested too deeply to be read. Write it as separate commands; go ahead as it is only if the user says so.")
         return 0
     except Exception:
         return 0

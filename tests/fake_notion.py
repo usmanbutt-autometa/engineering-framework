@@ -15,7 +15,7 @@ PEOPLE = {"sam": ("Sam Reed", True, True), "nina": ("Nina Shah", True, True), "o
 TOP = "11111111-1111-4111-8111-111111111111"  # the page of the team's
 # The databases the connector makes, by what stands in their numbers before the number itself, and what's in each but the first.
 DATABASES = {"": ("Tickets", ""), "RD": ("Requirements", "RD"), "TAD": ("Designs", "TAD"), "SPR": ("Sprints", "Sprint"), "REL": ("Releases", "Release"),
-             "MTG": ("Meetings", "Meeting"), "ROAD": ("Roadmaps", "Roadmap"), "N": ("Notes", "")}
+             "MTG": ("Meetings", "Meeting"), "ROAD": ("Roadmaps", "Roadmap"), "RPT": ("Reports", "Report"), "N": ("Notes", "")}
 MOST = 100  # in a page
 
 

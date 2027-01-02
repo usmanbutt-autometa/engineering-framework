@@ -84,3 +84,16 @@ What each relay version changed in a project's files, for `/relay:init`'s step 0
   - **Two more roles,** chief product officer and client expectation manager. Whoever has one says so once ("I'm the chief product officer here"); everybody else keeps theirs. One person may hold several, such as a product owner who is the chief product officer too. Like the product owner, they read the code and change none of it
   - **A meeting's record says which meeting it was,** `**Meeting:** demo`, and a new one isn't saved without it. Older ones go by their titles
   - Somebody with an older relay sees no roadmap, and has none of the two roles there: update everybody's
+- 0.39.0: what relay does by itself, and whose code is whose. Nothing has to change in a project's files, and each of these is off until the team wants it. Where the tickets are on a board, somebody runs `tickets.py setup` once more, for the reports' place there
+  - **The week's report** (`report`, `/relay:weekly-report`) is worked out from the tickets and GitHub, in any app. Before, it was written by hand, and only in Notion the older way
+  - **relay's timer** (config.md, "What runs by itself"): offer `reports` and `meetings` in `.claude/relay.json`, `.github/workflows/relay.yml`, and then `tickets.py timer` for its keys. It makes each week's report, writes down what there is to talk about before a meeting, and says in a morning what left no record or has waited long
+  - **The engineers' technical meeting** (`agenda`; rules.md)
+  - **Protected code** (rules.md): a repo that has a `CODEOWNERS` already has some, as of now. relay refuses a merge that changes such a part until one of those it names has approved it. So look at that file with the team before everybody updates: a line from long ago may name somebody who has left
+  - **Newer versions of packages** come as pull requests: offer `.github/dependabot.yml`, and ask whether those that only raise version numbers need a review (`updates_without_review`)
+  - **Public docs made from the code:** offer a `docs` command in `checks`
+  - **Answers in the team's chat** reach the ticket where the team lets relay read its own threads (`chat.reads`), which everybody signs in for once more
+  - **Claude inside GitHub** (rules.md), a second look at each pull request and a first one at each bug: only for a team that asks for it
+  - **Alerts** (rules.md): a table for them in `ENVIRONMENTS.md`
+  - **A session nobody can answer in** (`claude -p "…"`) is told so as it opens, and leaves what needs a yes on the item instead of asking nobody. `/relay:fix next` works through a team's bugs that way: it leaves a plan on one, and builds one whose plan was approved, up to the pull request
+  - **The principal engineer** hears of a planning and a release that hold something they may want a say in, somebody new is offered a small ticket to begin with, and a product owner who may still write to the code on GitHub is told so
+  - A merge, a push or a tag inside `"$( … )"` is checked like any other now, and an approval on GitHub through Claude (`gh pr review --approve`) asks the user

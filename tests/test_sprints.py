@@ -753,6 +753,43 @@ class SayingIt(Case):
         self.assertIn("its text isn't complete: “What's in it” has a line with no number to go by (- 14: …): - the other one", self.says())
 
 
+class WorthAWord(Case):
+    """What the principal engineer may want a say in before it's planned. They needn't be at a planning."""
+
+    def deployed(self, title="Nightly jobs"):
+        rd = self.rd(title)
+        tad = self.act(EO).create("tad", title, ready_tad(**{"What changes": "A job.\n\n**Deployment:** `fly.toml`: a machine for it."}), parent=rd.id, stage="in_review")
+        self.act(PE).answer(tad.id, True, seen=".".join(self.act(PE).versions(tad)))
+        return rd
+
+    def test_whats_large_or_changes_how_its_deployed(self):
+        big, small, rd = self.ticket(self.designed(), "Search", size="large"), self.bug(), self.deployed()
+        one, two = self.ticket(rd, "The job"), self.ticket(rd, "Its page", size="large")
+        self.assertEqual(self.under("Worth the Principal engineer's word before it's planned:"), [
+            f"ticket {big.id} “Search”: it's large", f"ticket {one.id} “The job”: its design changes how the product is deployed", f"ticket {two.id} “Its page”: it's large"])
+        every = sprints.everything(self.tool)
+        self.assertEqual(sprints.weighs(every[small.id], every), [])
+        self.assertEqual([why for _, why in sprints.worth_a_word([rd.id], every)], [])  # it has its tickets
+        new = self.deployed("Backups")
+        self.assertEqual([why for _, why in sprints.worth_a_word([new.id, "999"], sprints.everything(self.tool))], ["its design changes how the product is deployed"])
+
+    def test_it_waits_for_them_until_they_say_something(self):
+        big = self.ticket(self.designed(), "Search", size="large")
+        sprint = self.act(PO).create("sprint", "Sprint 1", ready_sprint(big.id), stage="planning")
+
+        def waits():
+            return [t.what for t in turns.Board(self.tool, self.today).turns if t.role == PE[0]]
+        self.assertEqual(waits(), ["say what you think of this before it's planned, or that it's fine: Search, since it's large"])
+        self.act(PE).note(sprint.id, "Fine.")
+        self.assertEqual(waits(), [])
+
+    def test_nothing_is(self):
+        self.bug()
+        self.assertNotIn("Worth the", self.says())
+        self.act(PO).create("sprint", "Sprint 1", "A list for the meeting.", stage="planning")
+        self.assertEqual([t.what for t in turns.Board(self.tool, self.today).turns if t.role == PE[0]], [])
+
+
 class WhoseTurn(Case):
     def turns(self, role):
         return [f"{t.item.id} {t.what}" for t in turns.Board(self.tool, self.today).turns if t.role == role[0]]

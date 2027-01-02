@@ -75,7 +75,7 @@ def brief(text):
 
 # ---------- what each action makes whose turn ----------
 
-def created(args, item, _):
+def created(args, item, tool):
     this = link(item)
     if item.kind == "bug":
         return [News((EO,), ["I found a bug: ", this], run=building(item))]
@@ -83,7 +83,23 @@ def created(args, item, _):
         return [News((EO,), ["I'd like this to look or read differently: ", this], run=building(item))]
     if item.kind == "meeting" and item.stage == "open":
         return took_on(item, item.body)
-    return arrived(item, None, "")
+    return arrived(item, None, "") + worth_a_word(item, tool)
+
+
+def worth_a_word(item, tool):
+    """To the principal engineer, who needn't be at a planning or a release: what in this one they may want a say in, before it's too late for that."""
+    at = (item.kind, item.stage)
+    if at not in (("sprint", "planning"), ("release", "in_review")):
+        return []
+    import sprints
+    every = {i.id: i for i in tool.find()}
+    if item.kind == "sprint":
+        lines = [f"- {i.title}: {why}" for i, why in sprints.worth_a_word(tickets.listed(item.body), every)]
+        return [News((PE,), ["We plan ", link(item), " next. You may want a say in this before we do:"], "\n".join(lines), "/relay:status")] if lines else []
+    within = [every[i] for i in tickets.listed(item.body) if i in every]
+    deployed = [i.title for i in within if tickets.deployment(tool.notes(i.id))[0] == "approved" or any("deployed" in why for why in sprints.weighs(i, every))]
+    return [News((PE,), [link(item), " waits for both owners. It changes how the product is deployed, so you may want to be there when it goes out:"],
+                 "\n".join(f"- {title}" for title in deployed))] if deployed else []
 
 
 def took_on(item, text, before=()):
@@ -102,6 +118,7 @@ def moved(args, item, tool):
         if changes is not None:  # they have seen it before, so what they want to know is what's different
             state, left = tickets.judge(item, notes, item.parent and tool.get(item.parent))
             news = [] if state == "approved" else [look_again(item, args.text or changes, left)]
+    news += worth_a_word(item, tool)
     if item.then:  # the sprint that was planned begins as this one closes
         news = arrived(item.then, "planned", "")
         for n in news:
@@ -378,6 +395,102 @@ def tell(chat, people, n, mine, thread=""):
         "(each person does once, `tickets.py sign-in chat`)"] * bool(nobody)), thread
 
 
+# ---------- what was answered there ----------
+
+def reads(project):
+    """Whether the team lets relay read the answers in its own threads in the chat (chat.reads)."""
+    return bool(project and project.chat and project.chat.get("reads") is True)
+
+
+def answered(project, item, chat=None, above=None):
+    """What the team has said in the chat on an item since relay began its thread there, where the settings let relay read that (chat.reads): [(the roles of whoever
+    said it, what they're called on the tickets, the words, when)], without what's on the item already. Talk until somebody brings it here. above: the notes of the
+    item it's talked about with, for a design (subject)."""
+    if not reads(project):
+        return []
+    chat = chat or of(project)
+    at = next((at for at in map(tickets.talked, reversed((item.notes if above is None else above) or [])) if at and chat.holds(at)), "")
+    said = chat.answers(at) if at else []
+    who = {member: (does, account) for member, does, account in chat.people()} if said else {}
+    here = {bare(n.text) for n in item.notes or []}
+    found = [(*who.get(member, ((), "")), words, when) for member, words, when in said]
+    return [(roles, account, words, when) for roles, account, words, when in found if bare(said_there(roles, account, words, when, chat.NAME)) not in here]
+
+
+def said_there(roles, account, words, when, called):
+    """How what somebody said in the chat stands on an item, whole, so that a short word like "yes" is told from any other: with who, where and the minute."""
+    who = " and ".join(ROLES[r] for r in roles)
+    return (f"**{who}:** " if who else f"{account or 'Somebody on the team'}: ") + f"in {called}, {when[:10]} {when[11:16]} UTC: {words}"
+
+
+def bare(text):
+    """Only the letters and the numbers of a text: an app writes what stands out its own way."""
+    return " ".join(re.findall(r"[^\W_]+", text.casefold()))
+
+
+def brought(t, item, said, called):
+    """Put what was said in the chat on the item, each thing in the name of whoever said it there. [(who, why)] of what can't stand on one, which is left out."""
+    left = []
+    for roles, account, words, when in said:
+        try:
+            tickets.no_secrets(words)
+            t.honest(words)
+        except Refused as e:
+            left.append((" and ".join(ROLES[r] for r in roles) or account or "somebody", str(e)))
+            continue
+        t.tool.note(item.id, said_there(roles, account, words, when, called))
+    return left
+
+
+# ---------- what relay says by itself ----------
+
+WEEKLY = ("client_expectation_manager", "chief_product_officer", "principal_engineer")  # whom it's for: those who look after the product from further away
+
+
+def weekly(project, t, item, out=print, strict=False):
+    """Say that a week's report (item) is there, with the few lines on how it stands: where the settings name a channel for the reports of several products
+    (reports.channel), there, else in the project's own. It mentions those it's for who have said in the project's channel what they do. strict: refuse when it
+    can't be said, where nobody reads what this prints. Where it was said in the project's own channel, or ""."""
+    if not project.chat:
+        return ""
+    where = (project.cfg.get("reports") or {}).get("channel")
+    try:
+        own = of(project)
+        to = [who for who, does, _ in own.people() if set(does) & set(WEEKLY) and who != own.me]
+        chat = tickets.load("chat", project.chat["kind"]).connect({**project.chat, "channel": where}) if where else own
+        words, quote = ["This week in ", (str(project.cfg.get("project") or "the project"), item.url), ":"], brief(tickets.sections(item.body).get("In short", ""))
+        tickets.no_secrets(quote)
+        at = chat.say(to, words, quote)
+    except Exception as e:  # the report is there: a message about it is an extra
+        said = ("in the channel for reports, reports.channel in the settings: " if where else "") + why(e)
+        if strict:
+            raise Refused(said)
+        out(f"That's done, but nobody was told in the team's chat: {said}")
+        return ""
+    out(f"told {'those it is for' if to else 'everybody'} in {chat.NAME}")
+    if not own.holds(at):
+        return ""
+    keep(t, own, item.id, at, out)
+    return at
+
+
+def daily(project, lines, out=print, under=""):
+    """Say what's still open, in one message with a line for each (clock.py). lines: [(the roles it's for, what it says, in pieces)]. Everybody who has one of
+    them is mentioned; a role that nobody has said there that they have is named. under: the address of a message of the same day, in whose thread it goes."""
+    if not project.chat:
+        out("the project has no chat, so nobody was told")
+        return
+    chat, said = of(project), []
+    people = chat.people()
+    for roles, words in lines:
+        to = list(dict.fromkeys(who for who, does, _ in people if set(does) & set(roles)))
+        missing = [] if to else [(" and ".join(ROLES[r] for r in roles if r in ROLES), ""), ": "]
+        tickets.no_secrets(*(w if isinstance(w, str) else w[0] for w in words))
+        said.append((to, [*missing, *words]))
+    chat.listed(["This is still open:"] if len(said) > 1 else [], said, under)
+    out(f"told the team in {chat.NAME}")
+
+
 # ---------- who's who, and signing in ----------
 
 def does_here(project, there=()):
@@ -442,7 +555,7 @@ def make_app(project, kind=None):
     if kind not in kinds:
         raise Refused(f"say which chat: {', '.join(kinds)}")
     module = tickets.load("chat", kind)
-    page, then = module.make()
+    page, then = module.make(reads(project))
     opened = module.signin.browse(page)
     return ("A page is open in their browser now, with everything filled in" if opened else "They open this page, where everything is filled in already") + \
         f": {then}.\nThe page{', should it not have opened' if opened else ''}: {page}"

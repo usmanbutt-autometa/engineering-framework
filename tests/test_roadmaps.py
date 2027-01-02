@@ -387,6 +387,8 @@ class WhereItStands(Case):
         self.act(CPO).answer(second.id, False, "Say why.")
         self.act(PO).revise(second.id, ready_roadmap("Undo: people ask for it."), "why")
         self.act(PO).move(second.id, "in_review")
+        said = self.says()  # relay's own word that it was handed over is nothing that somebody left for the next one
+        self.assertEqual((said.count("handed over"), "They ask for a date." in said), (0, True))
         clock["day"] = 14
         self.approve(second)
         self.record("Retro written down late", "retro", "2026-12-30", Decided="- Long ago, and only now written down.")

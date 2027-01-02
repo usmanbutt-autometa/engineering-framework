@@ -50,7 +50,7 @@ Read the files you'd change, their callers and their tests, then write the codin
 - what changes, file by file, in the order you'd do it, and what you reuse
 - the test for each line of "Done when", and what has to be tried by hand
 - anything that differs from the ticket or the TAD, with why. A different approach from the TAD's goes back to `/relay:tad` first
-- what's risky, or hard to undo
+- what's risky, or hard to undo, and whose yes it needs, when some of it is protected (implement-steps.md, "Step 3: whose code it is")
 - what you're leaving out
 
 Show it and ask, by the ticket's number: go ahead, or change something. A question left in it is asked now, not later. On their yes:

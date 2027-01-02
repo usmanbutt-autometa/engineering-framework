@@ -33,7 +33,7 @@ claude-context/
 
 **A file exists when it has something to say.** A small repo needs `INDEX.md`, `architecture.md`, `environments/local.md` and `changelog.md`; the rest come when there's a second environment, a service or a choice to record. No empty headings, no "to be written".
 
-`architecture.md` and `linking-map.md` take the tables of relay's `templates/context-repo/ARCHITECTURE.md` and `ENVIRONMENTS.md` that this repo has rows for: components, how apps are reached, process types, backing services, where state lives; environments, rolling back, service copies, config changes, logs, one-off tasks. The same headings, since other skills look for them.
+`architecture.md` and `linking-map.md` take the tables of relay's `templates/context-repo/ARCHITECTURE.md` and `ENVIRONMENTS.md` that this repo has rows for: components, how apps are reached, process types, backing services, where state lives; environments, rolling back, service copies, config changes, logs, alerts, one-off tasks. The same headings, since other skills look for them.
 
 **Write for somebody who has the code open.** Short, plain, and exact: a path, a command, a name. Say why when the why isn't in the code. Every statement was checked in the code or by running it, on the day it was written; what isn't known is asked, or left out.
 

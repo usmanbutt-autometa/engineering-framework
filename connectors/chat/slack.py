@@ -1,8 +1,9 @@
 """The team's chat in Slack: in the project's channel relay says whose turn it is (hooks-handlers/telling.py, which decides what's said).
 
 Each message is written by the person whose step it was, by a sign-in of their own: on a page of Slack's they press Allow, once. The page is that of
-an app of the team's, which one person makes with everything filled in (MAKE). Its Client ID is no secret, and it has no other key: whoever signs in
-proves that it was them who asked (PKCE). It may write as whoever allowed it, and pin; it reads no messages.
+an app of the team's, which one person makes with everything filled in (make). Its Client ID is no secret, and it has no other key: whoever signs in
+proves that it was them who asked (PKCE). It may write as whoever allowed it, and pin. It reads no messages, unless the team has chosen so (chat.reads): then
+it reads the answers in the threads that it began itself, and nothing else.
 
 Who does what is in the channel itself: each person has a pinned message of their own there, "I'm the Engineering owner here". So everybody can see it,
 and everybody's relay knows whom to mention.
@@ -27,12 +28,25 @@ ABOUT = "relay writes in a channel of yours when something waits for somebody"
 API, ALLOW = "https://slack.com/api", "https://slack.com/oauth/v2/authorize"
 KEY_VAR = "RELAY_SLACK_KEY"  # where a session nobody sits at has its key, when it isn't signed in
 MAY = ("chat:write", "pins:read", "pins:write")  # write as them, and what's pinned: in the channels they're in
+READ = ("channels:history", "groups:history")  # and what Slack wants for reading a thread, where the team has chosen that (chat.reads)
 PORTS = (27431, 27432, 27433)  # where on their computer Slack sends them back to: the app names these, so another one takes another app
 MANIFEST = {
     "display_information": {"name": "relay", "description": "Says in the project's channel whose turn it is", "background_color": "#1d3557"},
     "oauth_config": {"redirect_urls": [f"http://localhost:{port}{signin.BACK}" for port in PORTS], "scopes": {"user": list(MAY)}, "pkce_enabled": True},
     "settings": {"org_deploy_enabled": False, "socket_mode_enabled": False, "token_rotation_enabled": False}}
-MAKE = "https://api.slack.com/apps?" + urllib.parse.urlencode({"new_app": 1, "manifest_json": json.dumps(MANIFEST, separators=(",", ":"))})
+
+
+def page_for(manifest):
+    """The page on which somebody makes an app with everything filled in."""
+    return "https://api.slack.com/apps?" + urllib.parse.urlencode({"new_app": 1, "manifest_json": json.dumps(manifest, separators=(",", ":"))})
+
+
+# The team's second app, for what relay says by itself: it has a bot, which writes in nobody's name. The first one can't have one, since each person signs in with
+# it on their own computer, and Slack gives no bot's key that way.
+BOT = {
+    "display_information": {"name": "relay, by itself", "description": "The week's report, and what's still open", "background_color": "#1d3557"},
+    "features": {"bot_user": {"display_name": "relay", "always_online": False}}, "oauth_config": {"scopes": {"bot": ["chat:write", "pins:read"]}},
+    "settings": {"org_deploy_enabled": False, "socket_mode_enabled": False, "token_rotation_enabled": False}}
 NEEDS = {"app": "the Client ID of the team's own app in Slack, which one person makes once (`tickets.py chat-app` opens the page and says how). It's no secret",
          "channel": "the channel, by its link: in Slack, right-click its name, Copy, Copy link"}
 SIGN_IN = ("whoever sits here hasn't signed in to Slack with relay yet. Tell them that a page of Slack's is coming, on which they press Allow, and "
@@ -57,16 +71,24 @@ def connect(settings):
     app, channel = re.fullmatch(r"\d+\.\d+", app.strip()), CHANNEL_RE.fullmatch(channel.strip())
     if not app or not channel:
         raise Refused("chat.app or chat.channel is missing from the project's config, or isn't one: " + "; ".join(f"{k}, {what}" for k, what in NEEDS.items()))
-    return Slack(app.group(), channel.group(2), (channel.group(1) or "").lower())
+    return Slack(app.group(), channel.group(2), (channel.group(1) or "").lower(), settings.get("reads") is True)
 
 
-def make():
-    """The page on which somebody makes the team's app, and what they do there."""
-    return MAKE, ("they pick the workspace their team uses (when they're in several, look twice), then Next, and Create and Install, and Allow if Slack asks. It "
+def make(reads=False):
+    """The page on which somebody makes the team's app, and what they do there. reads: whether the team lets relay read its own threads there."""
+    oauth = dict(MANIFEST["oauth_config"], scopes={"user": [*MAY, *READ]}) if reads else MANIFEST["oauth_config"]
+    return page_for({**MANIFEST, "oauth_config": oauth}), ("they pick the workspace their team uses (when they're in several, look twice), then Next, and Create and Install, and Allow if Slack asks. It "
                   "says that the app is ready: the steps and tokens it shows there are for something else, so they go on to the App Settings. There, under Basic "
                   "Information, App Credentials, they copy the Client ID, two numbers with a dot between them, and give it to you. It's no secret; the ones below "
                   "it are, and nobody needs those. Then the link of the channel: in Slack, right-click its name, Copy, Copy link. Everybody who's to be told has "
                   "to be in that channel")
+
+
+def for_the_timer():
+    """(what whoever sets up relay's timer does to give it a key of its own, the page where that begins): tickets.py's `timer`."""
+    return ("What relay says by itself, it writes as a small app of your team's, in nobody's name. One does for all your projects.\n\n1. Open Slack: on that page pick "
+            "your team's workspace, then Next, and Create and Install. Is it there already? Then open it under Your Apps.\n2. In its settings: OAuth & Permissions, Bot "
+            "User OAuth Token. Copy it, and paste it here. It begins with xoxb.\n3. In Slack, in the project's channel, write: /invite @relay"), page_for(BOT)
 
 
 def signed_in(settings):
@@ -88,6 +110,8 @@ def signed_in(settings):
         if chat.home and chat.home != urllib.parse.urlsplit(me.get("url") or "").hostname:
             return None
         writes = f"relay can't write in the channel yet: {e}"  # which signing in once more wouldn't change
+    if chat.reads and not chat.may_read():
+        return None
     return chat, (f"signed in to Slack already, as {me['user']}, in the workspace \u201c{me['team']}\u201d, and {writes}. To sign in as somebody else: "
                   "`tickets.py sign-in chat --again`")
 
@@ -95,10 +119,11 @@ def signed_in(settings):
 def sign_in(settings):
     """Have whoever sits here allow the team's app to write as them, on Slack's own page, and keep the key it gives. (the chat, what to tell them)"""
     chat, state, proof = connect(settings), secrets.token_urlsafe(24), secrets.token_urlsafe(64)
+    may = [*MAY, *READ] if chat.reads else MAY
     asked = base64.urlsafe_b64encode(hashlib.sha256(proof.encode()).digest()).rstrip(b"=").decode()
 
     def page(back):
-        return f"{ALLOW}?" + urllib.parse.urlencode({"client_id": chat.app, "user_scope": ",".join(MAY), "redirect_uri": back, "state": state,
+        return f"{ALLOW}?" + urllib.parse.urlencode({"client_id": chat.app, "user_scope": ",".join(may), "redirect_uri": back, "state": state,
                                                      "code_challenge": asked, "code_challenge_method": "S256"})
     try:
         given, back = signin.allow(page, PORTS, state)
@@ -110,7 +135,7 @@ def sign_in(settings):
         raise Refused(f"Slack gave no key ({given['error'].replace('_', ' ')}), so nothing has changed" if given.get("error") else
                       "nobody pressed Allow, so nothing has changed: run it again when they're there")
     found = chat.token(grant_type="authorization_code", code=given["code"], code_verifier=proof, redirect_uri=back)
-    lacks = set(MAY) - set(re.split(r"[,\s]+", found.get("scope") or ",".join(MAY)))
+    lacks = set(may) - set(re.split(r"[,\s]+", found.get("scope") or ",".join(may)))
     if lacks:
         raise Refused(f"the app they allowed may not do what relay needs ({', '.join(sorted(lacks))}): somebody makes a new one, as `tickets.py chat-app` "
                       "says, and its Client ID goes into chat.app")
@@ -138,8 +163,9 @@ def escape(text):
 class Slack(webapi.App):
     NAME, KEY_VAR, SIGN_IN, BUSY = NAME, KEY_VAR, SIGN_IN, BUSY
 
-    def __init__(self, app, channel, home=""):
+    def __init__(self, app, channel, home="", reads=False):
         super().__init__(API, f"slack.com/{app}")
+        self.reads = reads  # whether the team lets relay read the answers in its own threads
         self.app, self.channel, self.home = app, channel, home  # home: the address of the workspace the channel is in, when its link said so
         self.seconds = 8  # nobody is to wait long for a message; what's asked in one run has twice that
         self.pins = None  # what's pinned in the channel, once this run has looked
@@ -157,6 +183,17 @@ class Slack(webapi.App):
             who = self.ask("auth.test")["user_id"]
             self._key = f"{who}:{key}"
         return who
+
+    def bot(self):
+        """The name of the bot whose key this is, once it can write in the channel."""
+        if not self.key.rpartition(":")[2].startswith("xoxb-"):
+            raise Refused("that's no bot's key: the one it takes is the Bot User OAuth Token, which begins with xoxb")
+        name = self.ask("auth.test")["user"]
+        try:
+            self.pinned()
+        except Refused:
+            raise Refused(f"the key works, and {name} isn't in the project's channel yet: somebody writes `/invite @{name}` in there, and then it's run again")
+        return f"@{name}"
 
     def token(self, **more):
         """A key from Slack, for what somebody has just allowed or for what it gave to get the next one with."""
@@ -207,7 +244,7 @@ class Slack(webapi.App):
         try:
             if form is not None:
                 d = self.post(what, form)
-            elif what.endswith(".list"):
+            elif what.endswith((".list", ".replies")):
                 d = self.call("GET", f"{what}?{urllib.parse.urlencode(data)}")
             else:
                 d = self.call("POST", what, data, reads=what == "auth.test")
@@ -319,8 +356,7 @@ class Slack(webapi.App):
         address) is a link and (text, "") stands out; quote: what was said about it. Below, in small print: run, what they type in Claude Code to go on
         with it, and a word on that (also), or else number, what it's called on the tickets. under: the address of a message about the same thing, in whose
         thread it goes, unless that's in another channel, or too old to be seen. The address of the first message there: this one's, where Slack knows no such thread."""
-        line = "".join(escape(w) if isinstance(w, str) else f"*<{w[1]}|{escape(w[0]).replace('|', '/')}>*" if w[1] else f"*{escape(w[0])}*" for w in words)
-        text = " ".join([*(f"<@{who}>" for who in to), line])
+        text = " ".join([*(f"<@{who}>" for who in to), self.worded(words)])
         said = escape(quote)[:max(LONGEST - len(text), 0)].strip()
         text += "".join(f"\n> {x}" for x in said.split("\n")) if said else ""
         run = escape(" ".join(run.replace("`", "").split()))
@@ -342,6 +378,57 @@ class Slack(webapi.App):
         # Which thread it's in, Slack says: of an answer's address it takes the first message's, and where that was deleted, this one is in the channel.
         first = (made.get("message") or {}).get("thread_ts") or made["ts"]
         return f"https://{home}/archives/{self.channel}/p{first.replace('.', '')}"
+
+    def may_read(self):
+        """Whether whoever's key this is has let relay read, by asking for a thread: Slack says no with a word for that."""
+        first = next((ts for *_, ts in self.pinned()), None)
+        try:
+            return first is None or bool(self.ask("conversations.replies", channel=self.channel, ts=first, limit=1))
+        except Refused as e:
+            return "missing scope" not in str(e)
+
+    def answers(self, address):
+        """What people have answered in the thread of a message in the channel, the oldest first: [(the member, their words, when)]. Not what relay wrote there
+        for somebody, which the item has already: it makes its messages of sections, and nobody can in Slack itself."""
+        m = MESSAGE_RE.fullmatch(address) if self.reads and self.holds(address) else None
+        if not m:
+            return []
+        first, found, more = f"{m.group(3)}.{m.group(4)}", [], {}
+        for _ in range(5):  # a thread with more than that is no answer to anything
+            d = self.ask("conversations.replies", channel=self.channel, ts=first, limit=200, **more)
+            found += [x for x in d.get("messages") or () if x.get("ts") != first and x.get("user") and not x.get("bot_id") and not x.get("subtype")
+                      and (x.get("blocks") or [{}])[0].get("type") != "section" and (x.get("text") or "").strip()]
+            more = {"cursor": (d.get("response_metadata") or {}).get("next_cursor")}
+            if not d.get("has_more") or not more["cursor"]:
+                break
+        return [(x["user"], self.bare(x["text"]), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(x["ts"])))) for x in found]
+
+    def bare(self, text):
+        """What somebody typed, as plain words: whom they mention by what they're called on the tickets, and a link by its address."""
+        names = {who: account for who, _, account in self.people()}
+        text = re.sub(r"<@(\w+)(?:\|[^<>]*)?>", lambda m: "@" + (names.get(m.group(1)) or "somebody"), text)
+        text = re.sub(r"<(?:[#!][^<>|]*\|)?([^<>|]+)(?:\|[^<>]*)?>", r"\1", text)
+        return re.sub(r"&(amp|lt|gt);", lambda m: {"amp": "&", "lt": "<", "gt": ">"}[m.group(1)], text).strip()
+
+    def listed(self, head, lines, under=""):
+        """Write one message in the channel with a line for each of several things: head, what stands above them, and lines, [(the members it's for, who are
+        mentioned, its words in pieces as `say` takes them)]. What there's no room for is left out, and said to be. under: the address of a message in whose
+        thread it goes."""
+        def one(to, words):
+            return " ".join([*(f"<@{who}>" for who in to), self.worded(words)])
+        text, left = self.worded(head), list(lines)
+        while left and len(text) + len(one(*left[0])) < LONGEST:
+            text += ("\n\u2022 " if head else "") + one(*left.pop(0))
+        text += f"\n\u2022 and {len(left)} more" if left else ""
+        blocks = [{"type": "section", "text": {"type": "mrkdwn", "verbatim": True, "text": text}}]
+        there = MESSAGE_RE.fullmatch(under) if under and self.holds(under) else None
+        self.ask("chat.postMessage", channel=self.channel, text=text, blocks=blocks, unfurl_links=False, unfurl_media=False,
+                 **({"thread_ts": f"{there.group(3)}.{there.group(4)}"} if there else {}))
+
+    @staticmethod
+    def worded(words):
+        """Words in pieces as one text, of which (text, address) is a link and (text, "") stands out."""
+        return "".join(escape(w) if isinstance(w, str) else f"*<{w[1]}|{escape(w[0]).replace('|', '/')}>*" if w[1] else f"*{escape(w[0])}*" for w in words)
 
     def holds(self, address):
         """Whether this is the address of a message in the project's own channel. The workspace is known where the channel's link says it."""

@@ -1,0 +1,49 @@
+# What relay does for this project by itself, with nobody's computer on: the week's report, what there is to talk about before a meeting, and a
+# reminder of what left no record or has waited long. What's due on which day is in .claude/relay.json ("reports", "meetings").
+# It reads the repo and never changes it. Its keys are in the repo's secrets: `tickets.py timer` puts them there.
+name: relay
+
+on:
+  schedule:
+    - cron: "7 10 * * *" # seven past ten: on the hour, GitHub is busiest. relay skips the days on which the team doesn't work
+      timezone: "<the team's time zone, as Asia/Karachi>"
+  workflow_dispatch: # by hand, under Actions on GitHub
+    inputs:
+      report:
+        description: Make the report now, whatever day it is
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: read
+  vulnerability-alerts: read
+  issues: write # only where the tickets are this repo's issues; otherwise this line goes
+
+concurrency:
+  group: relay
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # an app that takes few calls a minute needs some of them for a long list
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: usmanbutt-autometa/engineering-framework
+          path: .relay-itself
+          persist-credentials: false
+      - run: python3 -I .relay-itself/hooks-handlers/clock.py
+        env:
+          TZ: "<the same time zone>"
+          GH_TOKEN: ${{ github.token }}
+          RELAY_REPORT: ${{ inputs.report }}
+          RELAY_PLANE_KEY: ${{ secrets.RELAY_PLANE_KEY }}
+          RELAY_NOTION_KEY: ${{ secrets.RELAY_NOTION_KEY }}
+          RELAY_SLACK_KEY: ${{ secrets.RELAY_SLACK_KEY }}

@@ -1,0 +1,26 @@
+# Newer versions of what the code uses, as pull requests: the small steps once a week in one, a big one by itself, and a known security hole as soon as
+# there's a fix. One entry for each kind of package file, and each folder that has one.
+version: 2
+updates:
+  - package-ecosystem: <npm (pnpm and yarn too), bun, uv, pip (poetry too), docker, docker-compose, terraform, gomod, cargo, gradle or composer>
+    directory: <the folder with its package file, as /app>
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: <the team's time zone, as Asia/Karachi>
+    groups:
+      small-steps:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: <the same time zone>
+    groups:
+      small-steps:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore

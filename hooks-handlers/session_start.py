@@ -460,7 +460,16 @@ def role_lines(project):
         + (f"{approves} that waits for their approval: /relay:approve. " if approves else "")
         + "Something that's broken or should look different: /relay:report.",
         "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
-    ] if acting.product_only(project) else [])
+    ] if acting.product_only(project) else []) + alone_lines(project)
+
+
+def alone_lines(project):
+    """What a session is told in which nobody can ever answer (acting.alone): otherwise it ends on a question, and what it worked out reaches nobody."""
+    return ["Nobody can answer in this session: it was started by itself, and ends with your first full reply. So ask nothing here, and never end on a question. "
+            "Do what needs nobody's yes. What does need one, leave on the item it's about, as a note to whoever's yes it is, with what you'd do: "
+            f"`python3 \"{TICKETS}\" note <id> --to <role> --text -`, or a plan for what's to be built with `propose <id> --file -`. Then end, and say what you did, and "
+            "what you left where. Where a skill has a part "
+            "\u201cIn a session nobody sits at\u201d, go by that from the start."] if project.connected and acting.roles(project) and acting.alone() else []
 
 
 NOTES_CHARS = 2500  # of a shared context repo's .relay/NOW.md, given at session start
@@ -969,7 +978,7 @@ def session_line(project, session, source=None):
     name, others = roster_view(project, session)
     head = f"This session's ID is {session[:8]}; lane.py reads it from Claude Code itself. "
     # A session that builds nothing holds no lane, so its name matters less.
-    unnamed = UNNAMED if acting.builds(project) and others and source != "resume" and user_named(session) is False else ""
+    unnamed = UNNAMED if acting.attended() and acting.builds(project) and others and source != "resume" and user_named(session) is False else ""
     if name and not given_name(session):  # Claude Code's own name for it, which a resume replaces with the user's
         name = None
     if name:
@@ -1118,7 +1127,7 @@ def context(project, session=None, cwd=None, source=None, note=None, room=True):
     git = project.kind != "folder"
     lines = [
         where,
-        *([role_question()] if not compact and acting.asks(project) else []),
+        *([role_question()] if not compact and acting.asks(project) else alone_lines(project)),
         *([t for t in [own_notes(project)] if t] if not compact or project.shared else []),
         *([note] if note else []),
         *([after_compaction()] if compact else []),

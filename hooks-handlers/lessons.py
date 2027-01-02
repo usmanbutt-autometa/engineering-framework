@@ -64,7 +64,7 @@ def came_back(tool, day):
     items = tool.changed(str(datetime.date.fromisoformat(day) - datetime.timedelta(days=1)))  # their day may be the one before ours
     for item in items:
         for note in (n for n in item.notes or [] if n.trusted and tickets.day_here(n.at) >= day):
-            to = back if tickets.RETURNED_RE.search(note.text) else bugs if item.kind == "bug" and item.stage in FIXED and tickets.PLAN in note.text[:120] \
+            to = back if tickets.RETURNED_RE.search(note.text) else bugs if item.kind == "bug" and item.stage in FIXED and tickets.is_plan(note) \
                 else None
             if to is not None:
                 to.append((note.at, f"  - {item}, {tickets.day_here(note.at)}: {short(note.text)}"))

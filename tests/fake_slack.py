@@ -11,11 +11,11 @@ import urllib.parse
 import urllib.request
 
 APP, CHANNEL, HOME = "1111111111.2222222222", "C0PROJECT", "acme.slack.com"
-PEOPLE = {"sam": "U0SAM0001", "nina": "U0NINA001", "ali": "U0ALI0001", "omar": "U0OMAR001"}
+PEOPLE = {"sam": "U0SAM0001", "nina": "U0NINA001", "ali": "U0ALI0001", "omar": "U0OMAR001", "relay": "U0RELAY01"}  # the last is a bot
 MAY = {"chat.postMessage": "chat:write", "chat.delete": "chat:write", "pins.list": "pins:read", "pins.add": "pins:write", "pins.remove": "pins:write",
-       "auth.test": None}
+       "auth.test": None, "conversations.replies": "channels:history"}
 TAKES = {"chat.postMessage": {"channel", "text", "blocks", "unfurl_links", "unfurl_media", "thread_ts", "reply_broadcast"}, "chat.delete": {"channel", "ts"}, "pins.list": {"channel"},
-         "pins.add": {"channel", "timestamp"}, "pins.remove": {"channel", "timestamp"}, "auth.test": set()}
+         "pins.add": {"channel", "timestamp"}, "pins.remove": {"channel", "timestamp"}, "auth.test": set(), "conversations.replies": {"channel", "ts", "limit", "cursor"}}
 
 
 CHAT = {"kind": "slack", "app": APP, "channel": f"https://{HOME}/archives/{CHANNEL}"}  # what a project's settings say of it
@@ -39,6 +39,7 @@ class FakeSlack:
     def __init__(self):
         self.keys = {f"xoxp-{who}": who for who in PEOPLE}  # whose each one is
         self.scopes = "chat:write,pins:read,pins:write"  # what the team's app may
+        self.asks = "chat:write,pins:read,pins:write"  # and what relay asks for as somebody signs in
         self.members = set(PEOPLE)  # who's in the channel
         self.messages = []  # {"user", "text", "ts", "pinned", "thread", "shown"}, the oldest first: which one it answers, and whether the channel shows it too
         self.locked = ""  # what it says to an answer, where a thread takes none
@@ -118,13 +119,21 @@ class FakeSlack:
             assert not shown or "\n".join(x["text"] for x in shown) == given["text"], "a notification says something else than the channel"
             self.at += 0.001
             m = {"user": PEOPLE[who], "text": given["text"], "ts": f"{self.at:.6f}", "pinned": False, "thread": self.thread(given.get("thread_ts")),
-                 "shown": bool(given.get("reply_broadcast"))}
+                 "shown": bool(given.get("reply_broadcast")), "blocks": given.get("blocks")}
             self.messages.append(m)
             if self.broken:
                 raise No("internal_error")
             if self.hooks:
                 self.hooks.pop(0)()
             return {"ts": m["ts"], "channel": CHANNEL, "message": {"type": "message", "text": m["text"], "ts": m["ts"], **({"thread_ts": m["thread"]} if m["thread"] else {})}}
+        if method == "conversations.replies":  # the first message, and then a page of the answers
+            of = [m for m in self.messages if m["ts"] == given["ts"] or m.get("thread") == given["ts"]]
+            if not of:
+                raise No("thread_not_found")
+            at = int(given.get("cursor") or 0)
+            shown = of[:1] * (not at) + of[1:][at:at + 2]
+            return {"messages": [{"type": "message", **{k: m[k] for k in ("user", "text", "ts") if k in m}, **{k: m[k] for k in ("blocks", "subtype", "bot_id") if m.get(k)}} for m in shown],
+                    "has_more": len(of) > 1 + at + 2, "response_metadata": {"next_cursor": str(at + 2)} if len(of) > 1 + at + 2 else {}}
         if method == "pins.list":
             return {"items": [{"type": "message", "channel": CHANNEL, "created": 1, "created_by": m["user"], "message": {
                 "type": "message", "user": m["user"], "text": m["text"], "ts": m["ts"]}} for m in reversed(self.messages) if m["pinned"]]
@@ -154,7 +163,7 @@ class FakeSlack:
         at = urllib.parse.urlsplit(page)
         assert (at.scheme, at.netloc, at.path) == ("https", "slack.com", "/oauth/v2/authorize"), page
         given = dict(urllib.parse.parse_qsl(at.query))
-        assert given["client_id"] == APP and given["user_scope"] == "chat:write,pins:read,pins:write" and "scope" not in given, given
+        assert given["client_id"] == APP and given["user_scope"] == self.asks and "scope" not in given, given
         assert given["code_challenge_method"] == "S256" and re.fullmatch(r"[\w-]{43}", given["code_challenge"]) and len(given["state"]) > 20, given
         assert re.fullmatch(r"http://localhost:2743[123]/relay", given["redirect_uri"]), given
         code = f"code-{len(self.codes)}"
@@ -197,6 +206,12 @@ class FakeSlack:
     def pin(self, who, text, days=0):
         """Somebody's own message, pinned, some days ago."""
         self.messages.append({"user": PEOPLE[who], "text": text, "ts": f"{time.time() - days * 86400 + len(self.messages) / 1000:.6f}", "pinned": True})
+
+    def types(self, who, text, first=None, **more):
+        """Somebody writes in Slack itself, as an answer to a message (its "ts") or in the channel."""
+        self.at += 0.001
+        self.messages.append({"user": PEOPLE[who], "text": text, "ts": f"{self.at:.6f}", "pinned": False, "thread": first, "shown": False, "blocks": [{"type": "rich_text"}],
+                              "seen": True, **more})
 
     def said(self):
         """What was said since seen() that isn't somebody's word of themselves: [(who wrote it, the text)]."""

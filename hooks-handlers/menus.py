@@ -26,7 +26,8 @@ APPS = {"tickets": ("tracker", "Tickets", "Where should your team's tickets live
                     ("Another app", "relay can't use it yet. Pick this to say which one you have")),
         "chat": ("chat", "Chat", "Where does your team talk?",
                  ("Nowhere yet", "relay sends no messages", "no chat in them"))}
-# The rest of what a project is set up with: (heading, question, ((label, what it is, what it means for relay.json), …)).
+TIMER = "relay's timer (config.md, \"What runs by itself\")"
+# The rest of what a project is set up with: (heading, question, ((label, what it is, what it means for relay.json), …)[, whether several may be picked]).
 TEAM = (
     ("Merging", "Who lets finished code in?", (
         ("The engineering owner", "After a separate Claude has reviewed it, and they've looked at it themselves", "nothing in them"),
@@ -46,6 +47,16 @@ TEAM = (
         ("Only for testing", "There's an address where the team tries it", "ask for its address, for the notes"),
         ("Yes, people use it", "It's live, so it changes only through a release both owners approve",
          "ask for its address, for the notes, and what identifies it, for production.identifiers"))),
+    ("Reports", "Should relay report on the week by itself, and say in a morning what's still open?", (
+        ("Yes, on Fridays", "What people got, what's coming and what's stuck. Never about a person", f'reports.day "friday", and {TIMER}'),
+        ("Yes, on Mondays", "The same, for the week that's gone", f'reports.day "monday", and {TIMER}'),
+        ("Not yet", "Anybody can ask for a report at any time", "nothing in them"))),
+    ("Meetings", "Which of these does your team hold? relay then says when one has left no record.", (
+        ("Stand-ups", "A few lines each day, also from the chat", f'meetings["stand-up"], {{"every": "day", "from": "…"}}, from today on. For this and the others: what relay says of them by itself takes {TIMER}'),
+        ("A demo and a pre-planning", "Near the end of each sprint, before the next one is planned",
+         'meetings.demo and meetings["pre-planning"], each {"before": "2 days", "from": "…"}: how many working days before the next sprint, as they like, from today on'),
+        ("A technical meeting", "The engineers by themselves, every two weeks or so", 'meetings.technical, {"every": "2 weeks", "from": "…"}: ask for the day of the first one'),
+        ("A roadmap meeting", "What comes now, next and later, about once a month", 'meetings.roadmap, {"every": "month", "from": "…"}: ask for the day of the first one')), True),
 )
 
 
@@ -79,8 +90,8 @@ def setup(found):
         for kind, name, _, needs in apps:
             means.append(f'{name}: {key}.kind "{kind}"' + "".join(f"; {key}.{k}, {what}" for k, what in needs.items()))
         means += [f"{other[0]}: {what}" for what in other[2:] if apps]
-    for heading, question, options in TEAM:
-        asks.append(ask(question, heading, [(label, about) for label, about, _ in options]))
+    for heading, question, options, *several in TEAM:
+        asks.append(ask(question, heading, [(label, about) for label, about, _ in options], several=bool(several)))
         means += [f"{label}: {mean}" for label, _, mean in options]
     return [{"questions": asks[i:i + LIMIT]} for i in range(0, len(asks), LIMIT)], means
 

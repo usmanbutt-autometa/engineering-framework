@@ -1,0 +1,46 @@
+# Another Claude looks into what's broken before anybody does: each working day into the most urgent bug that nobody has looked at, and into an alert
+# from the live system as soon as it opens an issue here with the label "alert", which relay files as a bug. It reads the code, and relay puts the
+# likely cause where the engineering owner sees it. It fixes nothing, changes nothing, and gets none of your keys.
+# It needs relay's timer (relay.yml) with its keys, and a key for Claude in the repo's secrets, ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN.
+name: relay bugs
+
+on:
+  schedule:
+    - cron: "37 7 * * *" # relay skips the days on which the team doesn't work
+      timezone: "<the team's time zone, as Asia/Karachi>"
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: relay-bugs-${{ github.event.issue.number || 'daily' }} # one for each alert: of several that wait in one group, GitHub keeps only the last
+
+jobs:
+  relay-bugs:
+    if: ${{ github.event_name != 'issues' || github.event.label.name == 'alert' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: usmanbutt-autometa/engineering-framework
+          path: .relay-itself
+          persist-credentials: false
+      - run: curl -fsSL https://claude.ai/install.sh | bash
+      - run: python3 -I .relay-itself/hooks-handlers/by_claude.py $WHAT
+        env:
+          WHAT: ${{ github.event_name == 'issues' && format('alert {0}', github.event.issue.number) || 'bug' }}
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          RELAY_PLANE_KEY: ${{ secrets.RELAY_PLANE_KEY }}
+          RELAY_NOTION_KEY: ${{ secrets.RELAY_NOTION_KEY }}
+          RELAY_SLACK_KEY: ${{ secrets.RELAY_SLACK_KEY }}
