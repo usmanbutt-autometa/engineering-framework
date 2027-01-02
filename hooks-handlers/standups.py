@@ -54,7 +54,7 @@ def add(t, text, day=None):
             t.tool.update(own.id, stage="open")
     else:
         about = f"The stand-ups of {of}. {STANDUPS} {GOES_ON}"
-        body = signed(with_day(f"**Date:** {day}\n\n## What it was about\n\n{about}", day, text), t.roles)
+        body = signed(with_day(f"**Date:** {day}\n**Meeting:** stand-up\n\n## What it was about\n\n{about}", day, text), t.roles)
         own = t.tool.create("meeting", title, body, "open")
         own.body = body
     for old in there:

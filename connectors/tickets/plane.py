@@ -1,7 +1,7 @@
 """relay's ticket actions on Plane, through its REST API (v1): Plane Cloud, or a team's own server.
 
 A team has two projects there. The one that tracker.project names has the work, tickets, bugs, UI changes, chores and spikes, on one board (WORK).
-What people read is in a second one beside it, which setup() makes: RDs, TADs, releases, sprints and meetings (DOCS). Each of all these is a work item:
+What people read is in a second one beside it, which setup() makes: RDs, TADs, releases, sprints, meetings and the roadmap (DOCS). Each of all these is a work item:
 its kind is a label, its stage one of its project's states (STAGES), and notes are comments. What belongs together is shown Plane's own way: an RD has
 a module in the first project, with its tickets, a sprint has a cycle there, with its days, its goal and what's in it, and a ticket is "blocked by"
 what comes first. So whoever changes those in Plane changes what relay reads (links, text). connect() needs tracker.workspace and tracker.project in
@@ -49,10 +49,12 @@ CLOUD, CLOUD_API = "https://app.plane.so", "https://api.plane.so"
 KEY_VAR = "RELAY_PLANE_KEY"
 
 WORK, DOCS, DOC = "work", "docs", "DOC"  # the two projects; the second's short name is the first's with this after it
-KINDS = {WORK: ("ticket", "bug", "ui", "chore", "spike"), DOCS: ("rd", "tad", "release", "sprint", "meeting")}
+KINDS = {WORK: ("ticket", "bug", "ui", "chore", "spike"), DOCS: ("rd", "tad", "release", "sprint", "meeting",
+                                                                         "roadmap")}
 IN = {kind: which for which, kinds in KINDS.items() for kind in kinds}
 _COLOURS = {"rd": "#5319e7", "tad": "#1d76db", "ticket": "#0e8a16", "bug": "#d73a4a", "ui": "#fbca04", "chore": "#8fb8de", "spike": "#c5def5",
-            "release": "#0052cc", "sprint": "#d876e3", "meeting": "#e0b400"}
+            "release": "#0052cc", "sprint": "#d876e3", "meeting": "#e0b400",
+            "roadmap": "#006b75"}
 LABELS = {which: {board.KINDS[kind]: _COLOURS[kind] for kind in kinds} for which, kinds in KINDS.items()}
 STAGES = {**board.STAGES, "spike": {**board.STAGES["spike"], "answered": "Released"}, "meeting": {**board.STAGES["meeting"], "expected": "Draft"}}
 # Every state of each, with the group that says what it means to Plane, and its colour.
@@ -68,11 +70,13 @@ VIEWS = {WORK: {"cycle_view": True, "module_view": True}, DOCS: {"cycle_view": F
 # The view by which somebody finds things in each, where Plane lets a program make one: its name, what it says of itself, what it's grouped and sorted
 # by, and whether a group with nothing in it shows. And which fields it shows: relay uses none of the dates.
 LOOKS = {WORK: ("By requirement", "What there is to do for each RD, and what's under none", "module", "priority", False),
-         DOCS: ("By kind", "The RDs, the TADs, the releases, the sprints and the meetings", "labels", "-created_at", True)}
+         DOCS: ("By kind", "The RDs, the TADs, the releases, the sprints, the meetings and the roadmap", "labels", "-created_at", True)}
 SHOWS = {**dict.fromkeys(("key", "state", "priority", "assignee", "labels", "estimate", "sub_issue_count", "modules", "cycle"), True),
          **dict.fromkeys(("start_date", "due_date", "link", "attachment_count", "created_on", "updated_on"), False)}
 MODULE = {"draft": "backlog", "ready": "planned", "in_development": "in-progress", "on_hold": "paused", "released": "completed", "rejected": "cancelled"}
-OURS = "relay"  # whose a module, a cycle or the second project is, in its external_source; its external_id is the RD's, the sprint's or the first one's ID
+# Whose a module, a cycle, the second project or the sizes are, in external_source. What they're for is in external_id: the RD's, the sprint's or the project's
+# own ID, since Plane takes one name of a kind only once in a whole workspace, where a team may have several products.
+OURS = "relay"
 ONE = {"modules": "module", "cycles": "cycle"}
 SIZES = ("small", "medium", "large")  # a ticket's, which are Plane's own estimates where it lets a program make those (estimates)
 FEW = 3  # how many modules that nothing says have changed are read again all the same once some ticket has, when nobody has read them for a while (FRESH):
@@ -205,7 +209,7 @@ class Shown(Item):
     def _read(self):
         """Both of its texts at once: whoever approves the one has read the other, though somebody may change it in Plane the next moment."""
         self._body = self._tool.text(self._page)
-        self._exact = self._tool.text(self._page, exactly=True) if self.kind in ("rd", "tad", "release") else self._body
+        self._exact = self._tool.text(self._page, exactly=True) if self.kind in ("rd", "tad", "release", "roadmap") else self._body
 
     @property
     def body(self):
@@ -1173,7 +1177,7 @@ class Plane(webapi.App, parts.Parts):
             return made
         for _ in range(9):
             page, e, cycle = self.page_of(sprint), self.kept["items"][sprint], self.kept["cycles"].get(sprint)
-            text = numbered(self.text(sprint) if moved else body, self.called)
+            text = numbered("sprint", self.text(sprint) if moved else body, self.called)
             has, ids, rest = self.apart("sprint", text, self.elsewhere(sprint, stage), self.linked_to(sprint))
             old = {DATES: f"{cycle['first']} to {cycle['last']}" if cycle and cycle["last"] else "", GOAL: cycle["goal"] if cycle else ""}
             both = {what: has[what] or old[what] for what in has}  # what goes from there into the text goes last
@@ -1524,7 +1528,7 @@ class Plane(webapi.App, parts.Parts):
         try:
             made = self.call("POST", f"workspaces/{urllib.parse.quote(self.workspace)}/projects/", {
                 "name": name, "identifier": self.shorts[DOCS], "timezone": work["zone"], "network": work["network"],
-                "description": f"What people read of {work['name']}: requirements, designs, releases, sprints and meetings. The work is in {self.short}.",
+                "description": f"What people read of {work['name']}: requirements, designs, releases, sprints, meetings and the roadmap. The work is in {self.short}.",
                 "external_source": OURS, "external_id": work["id"], **VIEWS[DOCS]})
         except (NotAllowed, NotThere) as e:
             raise Refused(f"relay needs a second project in {self.workspace}, for what people read, and Plane doesn't let the user make one "
@@ -1566,7 +1570,7 @@ class Plane(webapi.App, parts.Parts):
         """Make the three sizes Plane's own estimates in the project for the work, as far as they aren't yet, and have it go by them."""
         at = f"{p['at']}/estimates/"
         try:
-            x["id"] = x["id"] or self.call("POST", at, {"name": "Size", "type": "categories", "external_source": OURS, "external_id": "size"})["id"]
+            x["id"] = x["id"] or self.call("POST", at, {"name": "Size", "type": "categories", "external_source": OURS, "external_id": p["id"]})["id"]
         except Taken as t:  # somebody has made it just then
             raise Refused(f"\u201c{p['name']}\u201d has estimates of its own in Plane since a moment ago: run this again ({t})")
         new = [{"key": n, "value": size.capitalize()} for n, size in enumerate(SIZES) if not self.estimate(size)]

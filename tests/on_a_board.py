@@ -15,7 +15,8 @@ ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "hooks-handlers"), HERE]
 import fake_slack  # noqa: E402
 from test_guard import add_config, make_repo  # noqa: E402
-from test_tickets import COMMIT, SCRIPT, ready_bug, ready_chore, ready_meeting, ready_rd, ready_release, ready_sprint, ready_tad, ready_ticket  # noqa: E402
+from test_tickets import (COMMIT, SCRIPT, ready_bug, ready_chore, ready_meeting, ready_rd, ready_release, ready_roadmap, ready_sprint,  # noqa: E402
+                          ready_tad, ready_ticket)
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
 import turns  # noqa: E402
@@ -23,7 +24,7 @@ from tickets import Tickets  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "connectors"))
 import board  # noqa: E402
 
-PO, EO, PE = ("sam", "product_owner"), ("nina", "engineering_owner"), ("sam", "principal_engineer")
+PO, EO, PE, CPO = ("sam", "product_owner"), ("nina", "engineering_owner"), ("sam", "principal_engineer"), ("nina", "chief_product_officer")
 KEPT = os.path.join(".git", "relay-tickets.json")
 
 
@@ -253,7 +254,53 @@ class Process:
         self.done(*PO, "got", id, "--what", "logo")
         self.stand({(id, "meeting"): "closed"})
         self.assertEqual(self.ticks(id), [True])
-        self.assertRegex(self.done("sam", "", "show", id), r"- \[x\] Product owner: ask for the logo, by 2027-01-08 \(done \d{4}-\d\d-\d\d\)")
+        shown = self.done("sam", "", "show", id)
+        self.assertRegex(shown, r"- \[x\] Product owner: ask for the logo, by 2027-01-08 \(done \d{4}-\d\d-\d\d\)")
+        self.assertEqual((tickets.meeting(shown), str(tickets.day(shown))), ("client", "2026-12-01"))  # both lines at its top
+
+    def test_a_roadmap(self):
+        """Each version is an item of its own, and its text is relay's to read again, whatever the app makes of it."""
+        rd = self.make(*PO, "rd", "Forgot password", ready_rd(), "--stage", "ready")
+        text = ready_roadmap(f"{rd.replace('SHOP-RD-', 'RD-')}: **Forgot password.** They can't get back in.", "Dark mode: asked for twice.")
+        first = self.make(*PO, "roadmap", "Roadmap, January 2027", text, "--stage", "in_review")
+        self.stand({(first, "roadmap"): "in_review"})
+        self.assertEqual(self.app.kind(first), "Roadmap")
+        shown = self.done("sam", "", "show", first)
+        self.assertNotIn("still needs", shown)
+        self.assertEqual([(x.when, x.id, x.name, x.client) for x in tickets.roadmaps().things(shown)], [
+            ("now", rd, "Forgot password", "may be told"), ("now", None, "Dark mode", "may be told"), ("next", None, "Save as a file", "not yet"),
+            ("later", None, "An app for phones", "promised, June 2027")])
+        self.assertIn("approve it, or send it back", self.done(*CPO, "waiting"))
+        self.refused("only the Chief product officer may answer", *PO, "approve", first, "--version", self.version(first))
+        self.done(*CPO, "approve", first, "--version", self.version(first))
+        self.stand({(first, "roadmap"): "approved"})
+        self.assertIn("approval: approved (Chief product officer)", self.done("sam", "", "show", first))
+        self.done(*PO, "revise", rd, "--why", "x", "--title", "Log in again", "--file", "-", text=ready_rd())  # its own line stays as it was approved
+        said = self.done("sam", "", "roadmap")
+        self.assertIn(f"What counts: roadmap {first} “Roadmap, January 2027”, approved 2027-01-03", said)
+        self.assertIn(f"RD {rd} “Forgot password”: what's needed is written down, and not begun. Client: may be told", said)
+        self.refused("is the one that counts, as it was approved", *PO, "revise", first, "--why", "x", "--file", "-", text=ready_roadmap())
+        self.refused("there's no ", *PO, "create", "roadmap", "--title", "Roadmap, February 2027", "--stage", "in_review", "--file", "-", text=ready_roadmap("99: Undo."))
+        second = self.make(*PO, "roadmap", "Roadmap, February 2027", "## To talk about\n\n- Undo.")
+        self.stand({(first, "roadmap"): "approved", (second, "roadmap"): "draft"})
+        self.done(*PO, "revise", second, "--why", "What we talked about.", "--file", "-", text=ready_roadmap("Undo: for 30 days."))
+        self.done(*PO, "move", second, "in_review")
+        self.assertIn(f"roadmap {first} “Roadmap, January 2027” is closed: this one takes its place", self.done(*CPO, "approve", second, "--version", self.version(second)))
+        self.stand({(first, "roadmap"): "closed", (second, "roadmap"): "approved"})
+        self.assertIn(f"{first}  roadmap  [closed]", self.done("sam", "", "list", "--kind", "roadmap", "--all"))
+        for stage in ("in_review", "closed"):  # somebody drags its card
+            self.app.by_hand(second, state=self.STAGES["roadmap"][stage])
+            self.later()
+            said = self.done("sam", "", "roadmap")
+            self.assertIn(f"What counts: roadmap {second}", said)
+            self.assertIn(f"`move {second} approved` puts it back", said)
+            self.refused("is closed: roadmap ", *CPO, "move", first, "approved")
+            self.done(*PO, "move", second, "approved")
+            self.stand({(first, "roadmap"): "closed", (second, "roadmap"): "approved"})
+        self.assertNotIn(first, self.done("sam", "", "list"))
+        self.edit(second, "30 days", "90 days")  # by hand, in the app
+        self.assertIn("somebody has changed its text in the app since", self.done("sam", "", "roadmap"))
+        self.assertIn("approve it again, or have it put back", self.done(*CPO, "waiting"))
 
     def test_the_stand_ups_of_a_sprint(self):
         """Its text is relay's to read again each time, whatever the app makes of it."""

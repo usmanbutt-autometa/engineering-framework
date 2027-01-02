@@ -11,8 +11,11 @@ import json
 import acting
 
 LIMIT = 4  # questions in one call, and options in one question
-ROLE = "What's your role in this project? Pick more than one if you have several."
+ROLE = "What's your role in this project? First the product side. Pick more than one if you have several."
+BUILDS = "And in engineering? Pick more than one if you have several."
 DOES = {"product_owner": "You say what's needed, plan the sprints, and try finished work before it goes out",
+        "chief_product_officer": "You decide what comes first, and approve the roadmap",
+        "client_expectation_manager": "You look after what the client is told, and what they were promised",
         "engineering_owner": "You design it, build it with Claude, and release it",
         "principal_engineer": "You approve how things will be built"}
 NO_ROLE = "None of these"
@@ -52,9 +55,11 @@ def ask(question, heading, options, several=False):
 
 
 def role(change=False):
-    """The menu for whom the user acts for; with change, when it's known already, also for how long."""
-    asks = [ask(ROLE, "Your role", [(acting.ROLES[r], DOES[r]) for r in acting.ROLES]
-                + [(NO_ROLE, "You can still look around, ask, and report what's broken")], several=True)]
+    """The menu for whom the user acts for, in two questions, since one has no room for all; with change, when it's known already, also for
+    how long."""
+    asks = [ask(question, heading, [(acting.ROLES[r], DOES[r]) for r in some] + [(NO_ROLE, none)], several=True) for question, heading, some, none in (
+        (ROLE, "Your role", acting.PRODUCT, "Your role is in engineering, or you have none"),
+        (BUILDS, "Engineering", acting.ENGINEERING, "You can still look around, ask, and report what's broken"))]
     if change:
         asks.append(ask(HOW_LONG, "How long", (("From now on", "Each time you open this project"),
                                                (ONLY_HERE, "Everywhere else your role stays as it was"))))

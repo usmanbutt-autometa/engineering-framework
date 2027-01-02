@@ -429,20 +429,36 @@ def role_line(project):
     return line
 
 
+# What the two do that a session may not know by their names.
+PART = {"chief_product_officer": "As the chief product officer they decide what comes first, in this product and between several: a new roadmap counts once they "
+                                 "have said yes to it. What's in a requirement, a sprint or the roadmap's text is the product owner's to write.",
+        "client_expectation_manager": "As the client expectation manager they look after what the client expects: what they were told, what they were promised and "
+                                      "for when, and what they may hear. The roadmap says that of each thing. What a call with the client brought is theirs to "
+                                      "write down, as a meeting."}
+
+
 def role_lines(project):
     """What a session is told of its role: as it opens, and right after the user picked it (tickets.py role). Whoever acts only
-    for the product owner writes no code, and may not read any."""
+    for the product side writes no code, and may not read any."""
+    mine = acting.roles(project)
+    owner, officer = "product_owner" in mine, "chief_product_officer" in mine
+    approves = " or ".join(["A release"] * owner + [f"{'a' if owner else 'A'} roadmap"] * officer)
     return [role_line(project)] + ([
         "They may not read code. Say what people see and do in the product, never file names, commands or git, and say "
         "nothing about how the project or relay is set up unless it stops them. Read the product's code and docs when "
         "that answers a question, but change none of it here: a change starts as an RD, a bug or a UI change, which the "
         "engineering owner builds.",
+        *(PART[r] for r in mine if r in PART),
         "Use these by yourself; they needn't type a command. What waits for them, what's next, or where things stand: "
-        "/relay:status. Something people need, or an idea: /relay:rd. Planning a sprint, what its meeting decided, how it's "
-        "going, or something the team waited for that has come: /relay:sprint. Notes of any other meeting or call, what "
-        "somebody said, or what was decided before: /relay:meeting. What's ready to test, or how a test went: "
-        "/relay:test. A release that waits for their approval: /relay:approve. Something that's broken or should look "
-        "different: /relay:report.",
+        "/relay:status. What comes now, next and later, and why: /relay:roadmap. " + (
+            "Something people need, or an idea: /relay:rd. Planning a sprint, what its meeting decided, how it's "
+            "going, or something the team waited for that has come: /relay:sprint. " if owner else
+            "Something people need, or an idea: the product owner writes it down, so leave it with them as a note on the roadmap, or, while there's "
+            "none yet, in a record of who said it and when (/relay:meeting). ")
+        + "Notes of any other meeting or call, what somebody said, or what was decided before: /relay:meeting. "
+        + ("What's ready to test, or how a test went: /relay:test. " if owner else "")
+        + (f"{approves} that waits for their approval: /relay:approve. " if approves else "")
+        + "Something that's broken or should look different: /relay:report.",
         "Keep replies short and in full, everyday sentences: the answer first, then what they need to decide.",
     ] if acting.product_only(project) else [])
 

@@ -1,4 +1,5 @@
 **Date:** <the day it was, as 2027-01-04>
+**Meeting:** <which one: planning, pre-planning, grooming, client, demo, retro, technical, roadmap, stand-up, or other>
 
 ## What it was about
 

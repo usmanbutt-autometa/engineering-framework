@@ -19,7 +19,7 @@ import fake_notion  # noqa: E402
 from fake_notion import TOP, Answer, FakeNotion  # noqa: E402
 from on_a_board import EO, KEPT, PE, PO  # noqa: E402
 from test_guard import GuardCase, add_config, make_repo  # noqa: E402
-from test_tickets import COMMIT, ready_bug, ready_meeting, ready_rd, ready_release, ready_sprint, ready_tad, ready_ticket  # noqa: E402
+from test_tickets import COMMIT, ready_bug, ready_meeting, ready_rd, ready_release, ready_roadmap, ready_sprint, ready_tad, ready_ticket  # noqa: E402
 import plans  # noqa: E402
 import relay_config  # noqa: E402
 import tickets  # noqa: E402
@@ -152,7 +152,7 @@ class Process(on_a_board.Process, NotionCase):
         self.tool()
         rows = [p for p in self.notion.db["pages"].values() if p["in"] == self.notion.source("Notes")["id"]]
         self.assertEqual([(p["has"]["title"], "".join(t["text"]["content"] for t in p["has"]["Text"]), [p["has"].get(on) for on in self.module.ON.values()]) for p in rows],
-                         [(name, "works here with relay", [None] * 6) for name in ("Sam Reed", "Nina Shah")])
+                         [(name, "works here with relay", [None] * len(self.module.ON)) for name in ("Sam Reed", "Nina Shah")])
         for who in ("nina", "omar"):
             self.notion.say(1, who, f"{who} says so")
         self.assertEqual([(n.author, n.trusted) for n in self.tool().notes("1")], [("Nina Shah", True), ("Omar Client", False)])
@@ -788,7 +788,7 @@ class Fields(NotionCase):
         self.notion.row(1)["has"].update(Goal=5, Date={"start": "2027-01-04"})
         self.notion.row("MTG-1")["has"]["Size"] = 7
         self.assertNotIn("2027-01-04\n\n##", self.done("sam", "", "show", "1"))
-        self.assertIn("**Date:** 2026-12-01\n\n##", self.done("sam", "", "show", "MTG-1"))
+        self.assertIn("**Date:** 2026-12-01\n**Meeting:** client\n\n##", self.done("sam", "", "show", "MTG-1"))
         self.assertIn("SHOP-1", self.done(*EO, "waiting"))
 
     def test_a_card_that_is_none_of_relays(self):
@@ -1012,13 +1012,13 @@ class Calls(NotionCase):
         self.assertEqual((len(found), sum(i.open for i in found), found[0].title), (130, 10, "Bug 129"))
         self.notion.count()
         self.tool().find()
-        self.assertEqual(self.notion.count(), 7)  # one for each database, and a second page of what changed in the last minutes
+        self.assertEqual(self.notion.count(), 8)  # one for each database, and a second page of what changed in the last minutes
         self.notion.tick(1000)
         self.notion.by_hand(130, title="Last")
         self.tool().find()
         self.notion.count()
         self.tool().find()
-        self.assertEqual(self.notion.count(), 6)  # and no longer the hundred that changed long ago
+        self.assertEqual(self.notion.count(), 7)  # and no longer the hundred that changed long ago
         for n in range(130):
             self.notion.say(1, "nina", str(n))
         self.assertEqual([n.text for n in self.tool().notes("1")], [str(n) for n in range(130)])
@@ -1262,7 +1262,7 @@ class Calls(NotionCase):
 
 
 class Settings(NotionCase):
-    ALL = ["Tickets", "Requirements", "Designs", "Sprints", "Releases", "Meetings", "Notes"]
+    ALL = ["Tickets", "Requirements", "Designs", "Sprints", "Releases", "Meetings", "Roadmaps", "Notes"]
     VIEWS = ["Board", "Mine", "Backlog", "By requirement", "Bugs", "All"]
 
     def test_setting_it_up(self):
@@ -1275,12 +1275,12 @@ class Settings(NotionCase):
         self.assertEqual(set(self.notion.source("Tickets")["properties"]), own | {
             "Type", "Priority", "Size", "Covers", "Sprint", "Requirement", "Release", "Blocked by", "Blocks", "This sprint"})
         for part, more in (("Requirements", {"Priority", "Tickets", "Design", "Finished"}), ("Designs", {"Requirement"}), ("Sprints", {"Dates", "Goal", "Tickets", "Finished"}),
-                           ("Releases", {"Commit", "Released on", "Tickets", "Finished"}), ("Meetings", {"Date"})):
+                           ("Releases", {"Commit", "Released on", "Tickets", "Finished"}), ("Meetings", {"Date"}), ("Roadmaps", set())):
             self.assertEqual(set(self.notion.source(part)["properties"]), own | more, part)
             self.assertEqual([o["name"] for o in self.notion.source(part)["properties"]["Status"]["status"]["options"]], [name for name, *_ in module.PARTS[part][3]])
         self.assertEqual(set(self.notion.source("Notes")["properties"]), {"Created by", "Written by", "No.", "Note", "Text", "relay", *module.ON.values()})
         self.assertEqual({p["title"]: p["properties"].get("ID", p["properties"].get("No."))["unique_id"]["prefix"] for p in parts.values()},
-                         dict(zip(self.ALL, ("SHOP", "SHOP-RD", "SHOP-TAD", "SHOP-SPR", "SHOP-REL", "SHOP-MTG", "SHOP-N"))))
+                         dict(zip(self.ALL, ("SHOP", "SHOP-RD", "SHOP-TAD", "SHOP-SPR", "SHOP-REL", "SHOP-MTG", "SHOP-ROAD", "SHOP-N"))))
         seen = {part: [v["name"] for v in views if v["in"] == parts[self.notion.source(part)["id"]]["db"]] for part in self.ALL}
         self.assertEqual(seen, {"Tickets": self.VIEWS, **{part: ["All"] for part in self.ALL[1:]}})
         how = {v["name"]: v for v in views if v["in"] == parts[self.notion.source("Tickets")["id"]]["db"]}
@@ -1292,7 +1292,7 @@ class Settings(NotionCase):
         self.assertEqual([v["filter"] for v in views if db[v["in"]]["title"] == "This sprint"], [{"property": "This sprint", "formula": {"checkbox": {"equals": True}}}])
         n = len(views)
         self.assertIn("“Shop app” in Notion is ready: everything was there", self.done("nina", "", "setup"))
-        self.assertEqual((len(db), len(parts), len(views), len(self.notion.inside)), (8, 7, n, 9))
+        self.assertEqual((len(db), len(parts), len(views), len(self.notion.inside)), (9, 8, n, 10))
 
     def test_setting_it_up_says_what_it_did(self):
         self.notion.__init__()
@@ -1397,6 +1397,36 @@ class Settings(NotionCase):
         has["Status"] = stage
         self.done("sam", "", "list")
 
+    def older(self):
+        """The project as an older relay has set it up, before there was a roadmap."""
+        db, gone = self.notion.db, self.notion.source("Roadmaps")
+        self.notion.inside = [b for b in self.notion.inside if b["id"] != gone["db"]]
+        del db["databases"][gone["db"]], db["sources"][gone["id"]], self.notion.source("Notes")["properties"]["Roadmap"]
+        os.remove(os.path.join(self.repo, KEPT))
+
+    def test_a_project_from_before_there_was_a_roadmap(self):
+        """It goes on as it was, and only who needs the new database is told to make it."""
+        self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
+        self.older()
+        for who, *command in ((*EO, "waiting"), (*EO, "start", "1", "--file", "-"), (*PO, "note", "1", "--text", "On every page."), ("sam", "", "show", "1", "--notes"),
+                              ("sam", "", "sprint"), ("sam", "", "list", "--all"), ("sam", "", "roadmap")):
+            self.done(who, *command, text="The route.")
+        make = ("create", "roadmap", "--title", "Roadmap, January 2027", "--file", "-")
+        self.refused("there's no “Roadmaps” in Notion yet, since relay had none when the project was set up: somebody who may edit the page runs `tickets.py setup` once",
+                     *PO, *make, text=ready_roadmap())
+        self.assertIn("what was missing is made", self.done("nina", "", "setup"))
+        self.assertEqual([p["title"] for p in self.notion.db["sources"].values()], [*self.ALL[:-2], "Notes", "Roadmaps"])
+        self.done(*PO, *make, text=ready_roadmap())
+        self.done(*PO, "note", "ROAD-1", "--text", "For the meeting.")
+        self.assertIn("For the meeting.", self.done("sam", "", "show", "ROAD-1", "--notes"))
+        self.notion.db["databases"][self.notion.source("Roadmaps")["db"]]["trash"] = True  # one that was there is missed, as any other
+        self.notion.inside = [b for b in self.notion.inside if b["id"] != self.notion.source("Roadmaps")["db"]]
+        kept = self.kept()
+        kept["frame"]["read"] = 0  # some time later
+        with open(os.path.join(self.repo, KEPT), "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+        self.refused("the database “Roadmaps” isn't on that page in Notion any more", "sam", "", "list")
+
     def test_a_priority_of_the_teams_own(self):
         self.make(*PO, "bug", "Broken", ready_bug(), "--stage", "todo")
         self.notion.options("Priority").append({"id": "own", "name": "Critical", "color": "red"})
@@ -1410,7 +1440,7 @@ class Settings(NotionCase):
         self.notion.inside = [b for b in self.notion.inside if b["id"] != at]
         for command in (["list"], ["setup"]):
             code, said = self.on_a_new_computer("nina", "", *command)
-            self.assertEqual((code, len(self.notion.db["databases"])), (1, 8), said)
+            self.assertEqual((code, len(self.notion.db["databases"])), (1, 9), said)
             self.assertIn(f"the project's database “Notes” isn't on that page in Notion any more, but at https://app.notion.com/p/{at.replace('-', '')}: whoever moved it", said)
 
     def test_one_that_is_made_anew(self):
@@ -1449,7 +1479,7 @@ class Settings(NotionCase):
                     self.refused(f"“{part}” in Notion has no “{name}” any more: somebody renamed or deleted it. Name it that again", *PO, *command)
                 has[name] = {**has.pop(name + " x"), "name": name}
                 self.assertIn("SHOP-1", self.done(*PO, "waiting"))
-        self.assertEqual((len(self.notion.db["databases"]), len(self.notion.db["sources"])), (8, 7))
+        self.assertEqual((len(self.notion.db["databases"]), len(self.notion.db["sources"])), (9, 8))
         for part, name, does in (("Notes", "Text", lambda tool: tool.note("1", "x")), ("Tickets", "Status", lambda tool: tool.update("1", stage="cancelled")),
                                  ("Tickets", "For", lambda tool: tool.assign("1", None))):  # just as it's about to write
             tool, has = self.tool(), self.notion.source(part)["properties"]
@@ -1520,7 +1550,7 @@ class Settings(NotionCase):
             self.assertEqual(code, 1, said)
             self.assertIn(f"aren't on that page in Notion: there's one whose numbers start with SHOP at https://app.notion.com/p/{id}. If it's this project's, moved there, "
                           "put the address of the page it's on in tracker.page", said)
-        self.assertEqual(len(self.notion.db["databases"]), 8)
+        self.assertEqual(len(self.notion.db["databases"]), 9)
         self.assertIn("SHOP-1", self.done("sam", "", "list"))  # here they're known by their IDs
 
     def test_one_of_them_is_gone(self):

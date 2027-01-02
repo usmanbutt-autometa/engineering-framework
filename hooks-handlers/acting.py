@@ -23,8 +23,10 @@ import relay_config
 ENV = "RELAY_ROLE"  # one or more of ROLES, with commas
 FILE = "relay-roles.json"
 SESSIONS = 50  # how many sessions' own roles are kept, the latest ones, besides those that are still open
-ROLES = {"product_owner": "Product owner", "engineering_owner": "Engineering owner", "principal_engineer": "Principal engineer"}
+ROLES = {"product_owner": "Product owner", "engineering_owner": "Engineering owner", "principal_engineer": "Principal engineer",
+         "chief_product_officer": "Chief product officer", "client_expectation_manager": "Client expectation manager"}
 ENGINEERING = ("engineering_owner", "principal_engineer")  # the roles with the authority to merge
+PRODUCT = ("product_owner", "chief_product_officer", "client_expectation_manager")  # and those that read the code, and change none of it
 KEPT = ("relay keeps this itself: it says whom the user acts for, so only their own pick changes it, with `tickets.py role` "
         "(relay:role). Nothing else writes it.")
 
@@ -69,8 +71,9 @@ def asks(project):
 
 
 def product_only(project):
-    """Whether this session acts for the product owner and nobody else: they read the code, and never change it."""
-    return roles(project) == ["product_owner"]
+    """Whether this session acts for the product side alone, such as the product owner: they read the code, and never change it."""
+    mine = roles(project)
+    return bool(mine) and set(mine) <= set(PRODUCT)
 
 
 def builds(project):

@@ -72,10 +72,14 @@ class TheMenus(unittest.TestCase):
     def test_the_role_menu(self):
         call = menus.role()
         self.fits(call)
-        self.assertEqual([o["label"] for o in call["questions"][0]["options"]], [*acting.ROLES.values(), menus.NO_ROLE])
-        self.assertTrue(call["questions"][0]["multiSelect"])  # one person may have several
+        sides = [[o["label"] for o in q["options"]] for q in call["questions"]]  # one question has no room for all of them
+        self.assertEqual(sorted(x for side in sides for x in side), sorted([*acting.ROLES.values(), *[menus.NO_ROLE] * 2]))
+        self.assertEqual([side[-1] for side in sides], [menus.NO_ROLE] * 2)
+        self.assertEqual([q["multiSelect"] for q in call["questions"]], [True, True])  # one person may have several
+        self.assertEqual(set(menus.DOES), set(acting.ROLES))
+        self.assertEqual(set(acting.PRODUCT) | set(acting.ENGINEERING), set(acting.ROLES))
         self.fits(menus.role(change=True))
-        self.assertEqual([q["header"] for q in menus.role(change=True)["questions"]], ["Your role", "How long"])
+        self.assertEqual([q["header"] for q in menus.role(change=True)["questions"]], ["Your role", "Engineering", "How long"])
 
     def test_a_projects(self):
         code = subprocess.run([sys.executable, "-I", SCRIPT, "menu"], cwd=tempfile.mkdtemp(), capture_output=True, encoding="utf-8")
@@ -531,16 +535,22 @@ class OnlyTheUserSaysIt(Role):
         """What the guard does with `role <roles>` after these were said."""
         return self.bash(f"{TICKETS} role {roles}", transcript_path=self.told(*lines), cwd=self.repo, **more)
 
-    def pick(self, answer, notes=None, question=menus.ROLE, how_long=None):
-        return self.menu((question, answer), *([(menus.HOW_LONG, how_long)] if how_long else []), notes=notes)
+    def pick(self, answer, notes=None, question=menus.ROLE, how_long=None, builds=None):
+        return self.menu((question, answer), *([(menus.BUILDS, builds)] if builds else []), *([(menus.HOW_LONG, how_long)] if how_long else []), notes=notes)
 
     def test_right_after_they_picked_it(self):
         for answer, roles in (("Product owner", "product_owner"), ("Product owner, Engineering owner", "engineering_owner,product_owner"),
                               (["Product owner", "Engineering owner"], "product_owner,engineering_owner"),  # as the Agent SDK may answer
                               ("product owner and also engineering owner", "product_owner,engineering_owner"),  # typed, not picked
                               ("I'm the product owner", "product_owner"), ("Product owner, None of these", "product_owner"),
-                              ("Engineering owner, designer", "engineering_owner"), ("None of these", "none")):  # one ticked, one typed
+                              ("Product owner, and engineering owner", "engineering_owner,product_owner"), ("Product owner, just for now", "product_owner --here")):  # one ticked, one typed
             self.assertEqual(self.say(roles, "user: hi", *self.pick(answer))[0], "ok", answer)
+        for product, builds, roles in (("None of these", "Engineering owner", "engineering_owner"), ("Product owner", "None of these", "product_owner"),
+                                       ("None of these", "None of these", "none"), ("Chief product officer, Client expectation manager", "Principal engineer",
+                                                                                    "chief_product_officer,client_expectation_manager,principal_engineer"),
+                                       ("None of these", "I'm the principal engineer", "principal_engineer"), ("none", "None of these", "none"),
+                                       ("Product owner", "engineering owner", "product_owner,engineering_owner"), ("none", "none", "none")):
+            self.assertEqual(self.say(roles, "user: hi", *self.pick(product, builds=builds))[0], "ok", (product, builds))
         self.assertEqual(self.say("product_owner", *self.pick("Product owner"), "claude: Keep it for good?", "user: yes, for good")[0], "ok")
         self.assertEqual(self.say("product_owner", *self.pick("Product owner", question=menus.ROLE.replace("'", "\u2019")))[0], "ok")
 
@@ -599,13 +609,22 @@ class OnlyTheUserSaysIt(Role):
                 ("engineering_owner,principal_engineer", "user: I'm the engineering owner, principal engineer: Ali. Set up the login ticket"),
                 ("engineering_owner,principal_engineer", "user: I'm the engineering owner, and the principal engineer and I went through TAD 2 today",
                  "claude: Shall I record the approval of TAD 2?", "user: yes"),
+                ("product_owner", *self.pick("Product owner", builds="the engineering owner is Sam")), ("none", *self.pick("None of these", builds="Engineering owner")),
+                ("product_owner", *self.pick("Product owner", builds="Principal engineer")), ("none", *self.pick("designer", builds="tester")),
                 ("none", *self.pick("designer")), ("none", *self.pick("all of them")), ("none", *self.pick("not sure yet")),
                 ("product_owner", *self.pick("Product owner, and engineering owner until Sam is back")),  # ticked, and typed beside it
+                ("none", *self.pick("None of these")), ("none", *self.pick("", builds="None of these")),  # what the other side is, nobody has said
+                ("none", *self.pick("None of these, both")), ("product_owner", *self.pick("Product owner, both")), ("none", *self.pick("both", builds="None of these")),
+                ("chief_product_officer,engineering_owner", *self.pick("Chief product officer, that's Sara", builds="Engineering owner")),
+                ("engineering_owner", *self.pick("Chief product officer, that's Sara", builds="Engineering owner")),
+                ("engineering_owner", *self.pick("designer", builds="Engineering owner")), ("engineering_owner", *self.pick("Engineering owner, designer")),
                 ("product_owner", {"type": "user", "isSidechain": True, "message": {"content": "I'm the product owner"}})):
             said, why, told = self.say(roles, *lines)
             self.assertEqual(said, "ask", (roles, lines))
             self.assertIn("relay asks because", why)
             self.assertIn("Only the user says whom they act for", told)
+        both = "claude: What's your role in this project?\n1. Product owner\n2. None of these\n\nAnd in engineering?\n3. Engineering owner\n4. None of these"
+        self.assertEqual([self.say(r, both, f"user: {n}")[0] for r, n in (("none", 2), ("none", 4), ("engineering_owner", 3), ("product_owner", 1))], ["ask", "ask", "ok", "ok"])
         self.assertIn("Are you the Product owner and Engineering owner in this project, for this session?", self.say("product_owner,engineering_owner --here")[1])
         self.assertIn("Are you none of the roles here?", self.say("none", "user: hi")[1])
         self.assertIn("because you said Product owner", self.say("engineering_owner", *self.pick("Product owner"))[1])
@@ -691,6 +710,33 @@ class WhatThePickedRoleDoes(Role):
         self.assertEqual([self.edit("src/app.js")[0], self.bash("echo x > src/app.js")[0]], ["ok"] * 2)
         self.role("product_owner,engineering_owner")
         self.assertEqual(self.edit("src/app.js")[0], "ok")
+
+    def test_the_whole_product_side_reads_it(self):
+        self.seen("in_progress")
+        for mine, need in (("chief_product_officer", "a new need goes to the product owner"), ("client_expectation_manager", "a new need goes to the product owner"),
+                           ("product_owner,chief_product_officer", "/relay:rd a new need")):
+            self.role(mine)
+            for said, why, _ in (self.edit("src/app.js"), self.bash("echo x > src/app.js"), self.bash("git commit -m 'feat: x'")):
+                self.assertEqual(said, "deny", mine)
+                self.assertIn(need, why)
+                self.assertIn(f"this session acts for the {acting.said(acting.parse(mine)).lower()}, who reads the code", why)
+        self.role("engineering_owner,chief_product_officer")  # one person with both builds as well
+        self.assertEqual(self.edit("src/app.js")[0], "ok")
+
+    def test_what_each_of_them_is_told(self):
+        """Only the steps they have, and what the two newer roles do."""
+        for mine, has, hasnt in (("product_owner", ("/relay:sprint", "/relay:rd", "/relay:test", "A release that waits"), ("a roadmap that waits", "As the c")),
+                                 ("chief_product_officer", ("decide what comes first", "/relay:roadmap", "A roadmap that waits for their approval: /relay:approve"),
+                                  ("/relay:sprint", "/relay:rd", "/relay:test", "A release", "what they may hear")),
+                                 ("client_expectation_manager", ("what they may hear", "/relay:roadmap", "/relay:meeting"), ("/relay:sprint", "/relay:rd", "/relay:approve")),
+                                 ("product_owner,chief_product_officer", ("/relay:sprint", "A release or a roadmap that waits"), ("what they may hear",))):
+            self.role(mine)
+            said = self.open(mine)
+            self.assertIn("They may not read code", said)
+            for words in has:
+                self.assertIn(words, said, mine)
+            for words in hasnt:
+                self.assertNotIn(words, said, mine)
 
     def test_a_merge_takes_an_engineering_role(self):
         self.answer({"baseRefName": "main", "headRefName": "x", "files": [{"path": "README.md"}], "comments": [], "reviews": [], "body": "", "headRefOid": "a"})

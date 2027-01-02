@@ -19,7 +19,8 @@ import relay_config  # noqa: E402
 import tickets  # noqa: E402
 from tickets import BUILDABLE, KINDS, MARK_RE, PLAN, ROLES, STAGES, WORK, WRITERS, Refused  # noqa: E402
 
-PO, EO, PE = "product_owner", "engineering_owner", "principal_engineer"
+PO, EO, PE, CPO = "product_owner", "engineering_owner", "principal_engineer", "chief_product_officer"
+ALONGSIDE = (CPO, "client_expectation_manager")  # who many a team doesn't have: nothing is said of them while nothing waits for them
 NAMES = {name: role for role, name in ROLES.items()}
 KEEPS = {"meeting": "product_owner", **WRITERS}  # whose an item is, when nothing else says
 BUILDING = ("backlog", "todo", "in_progress", "in_review")  # not merged yet: what depends on it waits
@@ -122,6 +123,7 @@ class Board:
             self.rd(rd)
         self.releases()
         self.sprints()
+        self.roadmaps()
         self.meetings()
         for item in self.items:
             if STAGES.get(item.kind) == WORK:
@@ -277,6 +279,35 @@ class Board:
             self.add(PO, 17, now, f"close it: it ended {end}, and {planned.title} is ready to begin", run, end, apart=True)
         elif now and not coming and end <= self.today:
             self.add(PO, 17, now, f"plan the next one: this one ends {end}", run, end, apart=True)
+
+    def roadmaps(self):
+        """The next roadmap: the product owner's until it's handed over, and then the chief product officer's. The one that counts waits for nobody, unless
+        somebody has changed or moved it in the app since."""
+        import roadmaps  # which reads the items through this one
+        counts, run = roadmaps.current(self.items), "/relay:roadmap"
+        for item in (i for i in self.items if i.kind == "roadmap"):
+            state, _ = tickets.judge(item, item.notes or [])
+            stage, lacks, approve = item.stage or "draft", tickets.missing("roadmap", item.body), f"/relay:approve {item.id}"
+            if state in ("approved", "changed"):
+                changed = "somebody has changed its text in the app since it was approved"
+                if item is not counts:
+                    self.add(PO, 19, item, f"close it: {counts.title} took its place, and that was cut short. `move {counts.id} approved` does the rest", run)
+                elif state == "changed" and lacks:
+                    self.add(PO, 19, item, f"put it back as it was, in the app or with `revise`: {changed}, and {lacks[0]}", run)
+                elif state == "changed":
+                    self.add(CPO, 10, item, f"approve it again, or have it put back: {changed}", approve)
+                elif stage != "approved" and not item.where:  # else it's asked where that is
+                    self.add(PO, 19, item, f"put its card back: it's approved, and somebody moved it to {stage}. `move {item.id} approved` does that", run)
+            elif item.where:
+                continue
+            elif counts and roadmaps.order(item) < roadmaps.order(counts):
+                self.add(PO, 19, item, f"call it off: {counts.title} was approved after it. `move {item.id} cancelled` does that", run)
+            elif state == "sent back":
+                self.add(PO, 19, item, f"change it: the {ROLES[CPO]} sent it back", run)
+            elif stage == "draft" or lacks:
+                self.add(PO, 19, item, f"finish it, once the team has talked about it: {lacks[0]}" if lacks else "hand it over: nothing is missing", run)
+            else:
+                self.add(CPO, 10, item, "approve it, or send it back", approve)
 
     def meetings(self):
         """What a meeting left: its record, from the day it's held until that's written, for whoever planned it, and what somebody took
@@ -448,6 +479,8 @@ def report(board, roles, today):
         out += [f"  - {item}: not until {when}" for item, when in board.blocked]
     for role in (r for r in ROLES if r not in roles):
         theirs = [t for t in board.turns if t.role == role]
+        if not theirs and role in ALONGSIDE:
+            continue
         out.append(f"With the {ROLES[role]}: {len(theirs) or 'nothing'}")
         out += [f"  - {one(t, today)}" for t in theirs[:NAMED]]
         out += [f"  - and {len(theirs) - NAMED} more"] if len(theirs) > NAMED else []

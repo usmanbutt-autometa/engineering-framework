@@ -398,7 +398,7 @@ TRACKER_NAMES = {"notion": "Notion", "plane": "Plane", "github": "GitHub Issues"
 # The ones tickets.py has a connector for, and the setting in `tracker` that their items' numbers start with (SHOP-14), if any.
 ITEM_IDS = {"github": None, "plane": "project", "notion": "project"}
 # What stands between that and the number, where an app counts some kinds by themselves: a requirement is SHOP-RD-3 there.
-ITEM_MARKS = {"notion": ("RD", "TAD", "SPR", "REL", "MTG")}
+ITEM_MARKS = {"notion": ("RD", "TAD", "SPR", "REL", "MTG", "ROAD")}
 ITEM_DOCS = {"plane": "DOC"}  # and what stands after the project's short name in the numbers of what people read, where that's a project of its own
 _MARKS, _DOCS = "|".join(m for marks in ITEM_MARKS.values() for m in marks), "|".join(ITEM_DOCS.values())
 ITEM_RE = re.compile(rf"([^\W_]+?)({_DOCS})?-(?:({_MARKS})-)?(\d+)", re.I)

@@ -33,7 +33,7 @@ Before an edit (PreToolUse), in a relay project, the file is judged where it rea
   - while the relay.json that would decide doesn't parse, another session's held lane is still refused, and a
     tracked file in a main checkout asks: fix the config first.
   - A file in a lane whose ticket's plan the user hasn't approved is refused, and one in a lane that's no ticket's asks,
-    once for that lane (plans.py). In a session that acts only for the product owner, any file of the code is refused.
+    once for that lane (plans.py). In a session that acts only for the product side, any file of the code is refused.
   - An edit that gives Claude Code's settings (.claude/settings.json, settings.local.json) another RELAY_ROLE is refused:
     a session's role is the user's to set, or a session could approve as anyone (tickets.md, "Who's acting").
   A question's reason is shown only to the user, so what Claude should do (tell the linked lanes' sessions first,
@@ -496,7 +496,7 @@ def question(path, session, cwd, ignored=False, follow=True, removal=False):
             return "ask", reason + will_tell(links), tell_first(links)
         name = shown(real, cwd)
     if project.kind != "context" and found["rel"] != "." and plans.product_reads(project) and not git_ignored(found):
-        return "deny", plans.product_refusal(f"change {name}")
+        return "deny", plans.product_refusal(project, f"change {name}")
     marker = others_lane(found, session)
     if marker:
         return "deny", lane_refusal(name, marker)  # git ignoring the file changes nothing: it's their folder

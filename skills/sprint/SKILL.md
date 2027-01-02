@@ -24,9 +24,10 @@ Run `sprint`. It says how the running sprint is doing, whether one is being plan
 ## 2. Before the meeting: the list
 Give them what they need to choose, in this order, each thing in a line that says what people get from it, with its number:
 1. **Left over:** what the running sprint hasn't finished. What's being built or tested goes on by itself, so it's in the next one too: it's finished there. For the rest, they choose again.
-2. **Ready to choose from:** what matters most first, by the priority it has, and else by what you know of it: something broken that stops people, a promise to a client, what other work waits for. Say why the first few are first. With its size, when it has one.
-3. **Not ready yet:** each with what it waits for and from whom, and what they could do about it before the meeting. A question the client hasn't answered, or a key that hasn't come, is theirs to chase; a design or tickets that aren't there are the engineering owner's.
-4. **How much fits:** how much the last sprints finished, as they were. None yet: say so, and that the engineering owner's word counts in the meeting.
+2. **What the roadmap has for now** (`sprint` has it first): each with how far it is. Something with nothing written up for it needs an RD before it can be planned: that's theirs, `/relay:rd`.
+3. **Ready to choose from:** what belongs to that first, after anything urgent, and then what matters most, by the priority it has, and else by what you know of it: something broken that stops people, a promise to a client, what other work waits for. Say why the first few are first. With its size, when it has one.
+4. **Not ready yet:** each with what it waits for and from whom, and what they could do about it before the meeting. A question the client hasn't answered, or a key that hasn't come, is theirs to chase; a design or tickets that aren't there are the engineering owner's.
+5. **How much fits:** how much the last sprints finished, as they were. None yet: say so, and that the engineering owner's word counts in the meeting.
 
 Leave out what isn't there: a short list needs no headings.
 

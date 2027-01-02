@@ -354,7 +354,10 @@ class FakePlane:
             role == ADMIN or self.no_right()
             if there:
                 raise Answer(409, {"error": "An estimate already exists for this project", "id": there["id"]})
-            assert data == {"name": "Size", "type": "categories", "external_source": "relay", "external_id": "size"}, data
+            assert set(data) == {"name", "type", "external_source", "external_id"} and (data["name"], data["type"]) == ("Size", "categories"), data
+            same = next((x for x in db["estimates"].values() if (x.get("external_source"), x.get("external_id")) == (data["external_source"], data["external_id"])), None)
+            if same:  # of any project in the workspace
+                raise Answer(409, {"error": "Estimate with the same external id and external source already exists", "id": same["id"]})
             db["estimates"][project["id"]] = there = {"id": f"e-{project['id']}", "points": {}, **data}
         if not there or one not in (None, there["id"]):
             raise Answer(404, {"error": "Estimate not found"})

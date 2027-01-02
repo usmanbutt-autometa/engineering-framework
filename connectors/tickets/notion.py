@@ -1,7 +1,7 @@
 """relay's ticket actions on Notion, through its REST API.
 
 setup() makes a database for each sort of thing on the page the team keeps its tickets on (tracker.page), and links them: tickets, requirements,
-designs, sprints, releases and meetings (PARTS). An item is a page in one of them. Its stage, number, person and what it belongs to are
+designs, sprints, releases, meetings and roadmaps (PARTS). An item is a page in one of them. Its stage, number, person and what it belongs to are
 properties, and so is what relay's texts say in a line of their own, such as a size, or in a list, such as what's in a sprint: apart() takes that
 out of a text, and joined() puts it back. The rest of the text is the page's own (notiontext.py). What relay says on an item is a row in one more
 database, Notes: an app isn't given a comment that somebody has resolved, and no approval may go with a click. What people write in Notion's own
@@ -46,6 +46,7 @@ KEY_VAR = "RELAY_NOTION_KEY"  # where a session nobody sits at has its key
 KEPT = plans.SEEN_FILE
 
 ITEMS, RDS, TADS, SPRINTS, RELEASES, MEETINGS, NOTES = "Tickets", "Requirements", "Designs", "Sprints", "Releases", "Meetings", "Notes"
+ROADMAPS = "Roadmaps"
 TODO, DOING, OVER = "To-do", "In progress", "Complete"  # what a column means to Notion; the last is what's finished
 # {a database: (its picture, the kinds in it, what stands between the project's short name and the number in its items' numbers, its columns)}.
 PARTS = {
@@ -63,13 +64,17 @@ PARTS = {
         ("Draft", TODO, "default"), ("In Review", DOING, "purple"), ("Approved", DOING, "blue"), ("Released", OVER, "green"),
         ("Rolled Back", OVER, "orange"), ("Cancelled", OVER, "red"))),
     MEETINGS: ("\U0001f4ac", ("meeting",), "MTG", (("Expected", TODO, "default"), ("To Do Left", DOING, "yellow"), ("Done", OVER, "green"))),
+    ROADMAPS: ("\U0001f5fa\ufe0f", ("roadmap",), "ROAD", (
+        ("Draft", TODO, "default"), ("In Review", DOING, "purple"), ("Approved", DOING, "green"), ("Closed", OVER, "gray"), ("Cancelled", OVER, "red"))),
 }
+# Those that came with a newer relay. A project set up before has none of them, and goes on without until somebody runs setup() or needs one.
+LATER = (ROADMAPS,)
 IN = {kind: name for name, (_, kinds, _, _) in PARTS.items() for kind in kinds}
 MARKS = {**{name: mark for name, (_, _, mark, _) in PARTS.items()}, NOTES: "N"}
 STAGES = {**board.STAGES,  # the column of each stage, where it has another name than on one board for all
           "spike": {**board.STAGES["spike"], "answered": "Released"}, "rd": {**board.STAGES["rd"], "in_development": "In Development"},
           "sprint": {"planning": "Planning", "planned": "Planned", "active": "Active", "closed": "Closed", "cancelled": "Cancelled"},
-          "meeting": {"expected": "Expected", "open": "To Do Left", "closed": "Done"}}
+          "meeting": {"expected": "Expected", "open": "To Do Left", "closed": "Done"}, "roadmap": {**board.STAGES["roadmap"], "closed": "Closed"}}
 OFF = {plain(x) for x in ("Cancelled", "Canceled", "Rolled Back")}  # the columns of what's finished that say enough of any kind
 
 # The properties, by what they hold. All but the notes have the first ones, and all have the next two: whose word it is, and what made it, which
@@ -80,7 +85,8 @@ KIND, PRIORITY, COVERS, COMMIT, OUT, DAY = "Type", "Priority", "Covers", "Commit
 UNDER, SPRINT, RELEASE, FIRST, HAS, NEXT, DESIGN = "Requirement", "Sprint", "Release", "Blocked by", "Tickets", "Blocks", "Design"
 SAID, TEXT, OWN, ROW = "Note", "Text", "relay", "No."
 LINK = {ITEMS: FIRST, SPRINTS: HAS, RELEASES: HAS}  # {a database: the property with the tickets that its items' texts name}
-ON = {ITEMS: "Ticket", RDS: "Requirement", TADS: "Design", SPRINTS: "Sprint", RELEASES: "Release", MEETINGS: "Meeting"}  # which a note is on
+ON = {ITEMS: "Ticket", RDS: "Requirement", TADS: "Design", SPRINTS: "Sprint", RELEASES: "Release", MEETINGS: "Meeting",
+      ROADMAPS: "Roadmap"}  # which a note is on
 NOW, SHARE = "This sprint", "Finished"  # what Notion works out: whether a ticket is in the running sprint, and how many of some tickets are out
 COLOURS = {"ticket": "green", "bug": "red", "ui": "yellow", "chore": "gray", "spike": "purple"}
 SIZES, PRIORITIES = (("small", "gray"), ("medium", "blue"), ("large", "purple")), (("urgent", "red"), ("high", "orange"), ("medium", "yellow"), ("low", "gray"))
@@ -109,7 +115,7 @@ VIEWS = {ITEMS: (("Board", "board", _CARD, None, STAGE), ("Mine", "board", _CARD
                  ("Bugs", "table", _LINE, {"property": KIND, "select": {"equals": board.KINDS["bug"]}}, None), ("All", "table", _LINE, None, None)),
          **{part: (("All", "table", shown, None, None),) for part, shown in (
              (RDS, (ID, STAGE, PRIORITY, DESIGN, HAS, SHARE, BY)), (TADS, (ID, STAGE, UNDER, BY)), (SPRINTS, (STAGE, DATES, GOAL, HAS, SHARE)),
-             (RELEASES, (STAGE, OUT, HAS, SHARE)), (MEETINGS, (DAY, STAGE, BY)), (NOTES, (TEXT, *ON.values(), BY)))}}
+             (RELEASES, (STAGE, OUT, HAS, SHARE)), (MEETINGS, (DAY, STAGE, BY)), (ROADMAPS, (STAGE, BY)), (NOTES, (TEXT, *ON.values(), BY)))}}
 ITS_OWN = "Default view"  # what Notion calls the view that it makes by itself
 HELLO = "relay keeps this page up to date. Drag a card, change a field or leave a comment, and relay sees it."
 
@@ -493,7 +499,8 @@ class Notion(webapi.App, parts.Parts):
     def place(self, anew=False):
         """The frame of a project that's set up. One that lacks only a column is, until somebody needs that column (one)."""
         def gone():
-            return [(part, name) for part, name, what in f["lacks"] if not what]
+            yet = [part for part in LATER if part not in f["parts"] and part not in self.kept["from"]]  # set up before there was one
+            return [(part, name) for part, name, what in f["lacks"] if not what and part not in yet and (part != NOTES or name not in [ON[x] for x in yet])]
         f = self.frame(anew)
         if gone():
             f = self.frame(anew=True)
@@ -507,6 +514,10 @@ class Notion(webapi.App, parts.Parts):
                 f"the database \u201c{part}\u201d isn't on that page in Notion any more: somebody moved or deleted it. Put it back, ")
                           + "or run `tickets.py setup`, which makes a new one")
         return f
+
+    def those_there(self, parts):
+        """Those of these databases that the project has: all, but for one that came with a newer relay than it was set up with."""
+        return [part for part in parts if part not in LATER or part in self.place()["parts"]]
 
     # ---------- what the databases have ----------
 
@@ -788,10 +799,10 @@ class Notion(webapi.App, parts.Parts):
             return " to ".join(what[k][:10] for k in ("start", "end") if what.get(k)) if what else ""
         return (what["name"].lower() if what else "") if value["type"] == "select" else note_text(what)
 
-    @staticmethod
-    def fields(part):
+    def fields(self, part):
         """The properties of a database that relay reads, but for the title."""
-        links = [HAS] if part in (SPRINTS, RELEASES) else [UNDER, FIRST] if part == ITEMS else [UNDER] if part == TADS else ON.values() if part == NOTES else []
+        links = [HAS] if part in (SPRINTS, RELEASES) else [UNDER, FIRST] if part == ITEMS else [UNDER] if part == TADS else \
+            [ON[x] for x in self.those_there(ON)] if part == NOTES else []
         return [*([ROW] if part == NOTES else [ID, STAGE, FOR, NOTES]), *PLAIN.get(part, {}), *links, BY, MADE]
 
     def listed(self, part, fields, asks):
@@ -867,11 +878,11 @@ class Notion(webapi.App, parts.Parts):
             return items
         began, whole = time.time(), time.time() - self.kept["read"] > WHOLE
         unfinished = {"property": STAGE, "status": {"group_does_not_equal": OVER}}
-        now = set().union(*self.together(lambda part: {self._put(raw) for raw in self.since(part, self.query, unfinished)}, list(PARTS)))
+        now = set().union(*self.together(lambda part: {self._put(raw) for raw in self.since(part, self.query, unfinished)}, self.those_there(PARTS)))
         for raw in self.together(self.page, sorted(self.doubt)):
             now.update([self._put(raw, True)] if raw else [])
         there = set().union(*self.together(lambda part: {raw["id"] for raw in self.listed(part, "filter_properties=title", {"archive_status": "all"})},
-                                           list(PARTS))) if whole else set()
+                                           self.those_there(PARTS))) if whole else set()
         with self.lock:
             self.doubt.clear()
             for id in [id for id, e in items.items() if id not in now | there and (whole or not self.is_over(e)) and not self.lately(e)]:
@@ -1124,6 +1135,11 @@ class Notion(webapi.App, parts.Parts):
 
     def create(self, kind, title, body, stage, parent=None):
         f, above, part, (has, ids, rest) = self.place(), self.look(parent) if parent else None, IN[kind], self.apart(kind, self.fits(body))
+        if part not in f["parts"]:
+            f = self.place(anew=True)  # somebody may have just made it
+        if part not in f["parts"]:
+            raise Refused(f"there's no \u201c{part}\u201d in Notion yet, since relay had none when the project was set up: somebody who may edit the page runs "
+                          "`tickets.py setup` once")
         text = notiontext.to_notion(rest)
         later = text.startswith("# ")  # Notion takes that for the page's title as it's made, whatever title it's given, and drops it
         raw = self.put("POST", "pages", lambda: {
@@ -1304,7 +1320,7 @@ class Notion(webapi.App, parts.Parts):
     def _row(self, raw):
         """Keep a note of relay's as Notion gives it. Its text is what the property holds; one that somebody made by hand may have only a title."""
         has, id = raw["properties"], raw["id"]
-        on, own = [r["id"] for name in ON.values() for r in has[name]["relation"]], note_text((has.get(OWN) or {}).get("rich_text"))
+        on, own = [r["id"] for name in ON.values() if name in has for r in has[name]["relation"]], note_text((has.get(OWN) or {}).get("rich_text"))
         by, hand = self.whose(raw)
         if own.startswith("approved") and (hand or raw["last_edited_by"]["id"] != raw["created_by"]["id"]):
             own = ""  # `approve` didn't write it, or somebody has changed it since: it's not what they approved

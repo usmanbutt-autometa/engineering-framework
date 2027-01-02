@@ -29,6 +29,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>
 | `list [--kind <k>] [--stage <s>] [--parent <id>] [--all]` | One line each; `--all` adds the finished ones. |
 | `waiting [<rd>] [--role <role>]` | What waits for this session's roles, or for another; what can't start yet; what the others have; and where each open RD stands. |
 | `sprint` | How the running sprint is doing, whether one is being planned, how much the last ones finished, and what the next one could take: what goes on, what can be planned, and what can't yet, with what it waits for. |
+| `roadmap` | What the product gets now, next and later, with where each thing stands and what the client may hear of it; the next roadmap, and with whom it is; and what there is to talk about for it ("A roadmap"). |
 | `got <id> --what <words>` | Ticks off something the item waited for from outside the team, or something somebody promised in a meeting. |
 | `search <words>` | Where all these words are said, with the lines that say them: titles and texts, finished items too, and the comments of open ones. "What did we decide about…?" |
 | `lessons [--since <day>]` | What went wrong since somebody last looked: what tests sent back, what reviews found, why bugs were there, and the team's lessons as they are (notes.md, "Lessons"). |
@@ -69,6 +70,7 @@ The team's chat has a sign-in of its own, `sign-in chat`, by the same rules: ten
 | `release` | what goes to production together, titled with its version | nothing | `draft` → `in_review` → `approved` → `released`, or `cancelled`; from `released`, `rolled_back` |
 | `sprint` | what the team chose to get done between two days | nothing | `planning` → `active` → `closed`, or `cancelled`; `planned` in between while the one before it still runs |
 | `meeting` | what was decided in a meeting, and what somebody took on | nothing | `expected` while it's still to come or to be written down, then `open` until everything promised in it is done, then `closed` |
+| `roadmap` | what the product gets now, next and later | nothing | `draft` → `in_review` → `approved` → `closed` once the next one is approved, or `cancelled` before that |
 
 A bug, UI change, chore or spike needs no TAD. An RD, a bug, a UI change or a chore may start at its first or second stage, and nothing starts further on.
 
@@ -94,26 +96,28 @@ A small thing gets a small plan: a line is enough.
 
 ## Who's acting
 
-A session acts for whom its user acts for in the project: `product_owner`, `engineering_owner`, `principal_engineer`, several when one person holds them, or none. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
+A session acts for whom its user acts for in the project: `product_owner`, `engineering_owner`, `principal_engineer`, `chief_product_officer`, `client_expectation_manager`, several when one person holds them, or none. Every item and comment says the role that wrote it. Without a role a session can read, comment, and file a bug or UI change.
 
 They pick it in a menu the first time they open the project, and relay remembers it on their machine (`relay-roles.json`, in the project's git folder). It changes when they say so (`relay:role`), for good or for one session, and each session keeps the role it opened with. A session nobody sits at can't be asked: whoever starts it sets `RELAY_ROLE`, one or more with commas, which goes before what was picked.
 
 | Role | What only it does |
 |---|---|
-| Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected`; says what goes first (`priority`); passes work that was tested (`ready_for_release`); plans a sprint, changes it and closes it |
+| Product owner | writes and changes an RD, and moves it to `draft`, `ready`, `on_hold` or `rejected`; says what goes first (`priority`); passes work that was tested (`ready_for_release`); plans a sprint, changes it and closes it; writes the roadmap |
 | Engineering owner | writes and changes a TAD, tickets, a chore and a spike, and moves a TAD to `draft` or `in_review`; starts work, and moves it to `in_review` and `staging`; passes a chore, and says how urgent one is; writes a release, and moves it to `released` or `rolled_back` |
 | Principal engineer | approves a TAD, or sends it back, and what a pull request changes in how the product is deployed |
+| Chief product officer | approves a roadmap, or sends it back |
+| Client expectation manager | nothing that needs their yes: they know what the client was told and promised, hear what the client may be told once a roadmap counts, and write down what a call with the client brought |
 | Product owner and engineering owner, both | approve a release, or send it back |
 
 Anyone can leave a note on anything, and any role can write down a meeting. Whose name goes on an item, either owner says.
 
-🔒 A session that acts only for the product owner reads the code and changes none of it: no edit, commit, push, pull request, merge, lane or deployment. 🔒 A merge takes an engineering role, since that's where a change gets its authority.
+🔒 A session that acts only for the product side (the product owner, the chief product officer, the client expectation manager) reads the code and changes none of it: no edit, commit, push, pull request, merge, lane or deployment. 🔒 A merge takes an engineering role, since that's where a change gets its authority.
 
 🔒 Whose role it is, the user says. `role <roles>` goes through right after they picked or said just that, and otherwise relay asks them. A command that sets `RELAY_ROLE` or takes it away, or that runs an action as another session, is refused. If a step needs a role they don't have, stop, and tell them whose it is.
 
 ## When something is complete
 
-An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_review` and again when it's approved, a ticket, bug, UI change or chore when it's made, a spike when it's answered, and a sprint when it begins. Until then that's refused, and so is a later change that would leave it incomplete. A draft may lack anything, and `show` lists what.
+An item is handed on only when it's complete: an RD at `ready`, a TAD and a roadmap at `in_review` and again when it's approved, a ticket, bug, UI change or chore when it's made, a spike when it's answered, and a sprint when it begins. Until then that's refused, and so is a later change that would leave it incomplete. A draft may lack anything, and `show` lists what.
 
 - **All of them:** every heading of the kind's template (`templates/<kind>.md`), each with something under it, and none of the template's own hints. A team changes what's asked by changing the template.
 - **An RD:** a check for each numbered requirement, `- Given …, when …, then …`, and an answer to each open question, `- [x] …`, except the ones that start "Engineering owner:", which the TAD answers. A requirement that's dropped keeps its number: `### R3. (Removed YYYY-MM-DD: why)`.
@@ -122,7 +126,8 @@ An item is handed on only when it's complete: an RD at `ready`, a TAD at `in_rev
 - **A ticket or a chore:** its size, `**Size:** small`, `medium` or `large`.
 - **A spike** needs only its question to be made.
 - **A sprint:** when it runs, `**Dates:** 2027-01-04 to 2027-01-15`, its goal, and in "What's in it" a line for each thing, `- 14: …`. The number alone will do, also where the app's numbers start with a name (`SHOP-14`); in a release too. An app may number some kinds by themselves: then an RD's says so (`SHOP-RD-3`, `SHOPDOC-3`), and 3 alone is a ticket.
-- **A meeting:** the day it was, `**Date:** 2027-01-04`, and who for each thing to do, `- [ ] Product owner: …`. One that's still `expected` may lack anything.
+- **A roadmap:** at the end of each line under "Now", "Next" and "Later" what the client may hear of it, `Client: may be told`, `not yet`, `only for us`, or `promised, January 2027`; one thing at least; a number only for what has an item; and no "To talk about" any more.
+- **A meeting:** the day it was, `**Date:** 2027-01-04`, which one it was, `**Meeting:** demo` (meetings.md; an older record without that line goes by its title), and who for each thing to do, `- [ ] Product owner: …`. One that's still `expected` may lack anything.
 - **A release:** the full ID of the commit that ships, and in "What's in it" a line for each thing, `- 14: …`, all of them passed (`ready_for_release`).
 
 ## A release
@@ -148,6 +153,19 @@ The team chooses in its own meeting. relay makes the list it chooses from, keeps
 
 One is planned at a time, and one runs at a time. How long, and from which day, is the team's: the next one is suggested as the last one ran.
 
+## A roadmap
+
+What the product gets now, next and later, and why. The team talks about it in a meeting of its own, about every second planning. relay collects what there is to talk about until then, keeps what came of it, and says where each thing on it stands.
+
+- **Only the product owner writes it, and it counts once the chief product officer has said yes.** Until then the one before counts. Anybody can ask about it, and leave a note on it for the next meeting.
+- **Each version is an item of its own.** So an approved one stays as it was: `revise` and `move` are refused, and whatever should be different goes in the next one. Approving that closes the one before, and the old ones say what was planned, and why it changed. One is written at a time.
+- **A line for each thing,** `- 14: Faster search. People leave when it takes long. Client: may be told.` Before it has an item it has no number. An RD (or a bug, a UI change or a chore) that's written up later under the same name is known by that.
+- **What the client may hear** stands at the end of each. A promise that nobody has begun is said each time somebody looks.
+- **What there is to talk about** (`roadmap`) is what was written down since the text that counts was: what came up and was decided in retros, in calls with the client and in demos, what somebody left for it as a note, RDs that are on no roadmap, and the engineers' own work that nobody has planned. And what the numbers show, or that nobody has looked. In a draft it may stand under "To talk about"; what became of each is then under "What changed, and why".
+- **Planning a sprint starts with what's under "now":** `sprint` has it first, and marks what belongs to it.
+- **Changed by hand in the app,** an approved one waits for the chief product officer to look again, and everything that goes by it says so. `revise` takes the text it was approved with, and no other.
+- **A card that's dragged decides nothing here either.** An approved one counts on wherever its card is, and `move <roadmap> approved` puts that back.
+
 ## A meeting
 
 What was decided stays with the tickets, whatever the meeting was about (meetings.md says which leaves its record where). 🔒 Never the transcript, and nothing private.
@@ -161,7 +179,7 @@ What was decided stays with the tickets, whatever the meeting was about (meeting
 
 ## Approval
 
-A TAD is approved by the principal engineer, and tickets can't be made under its RD before that. The approval is kept as a comment with the role, the date and a fingerprint of the exact texts, the TAD's and its RD's. (Where an app can't hide that, it's the line of code under the comment: it belongs there. Where an app keeps a comment from other programs once it's resolved, the approval stands in a list of its own.) So:
+A roadmap's approval is the chief product officer's ("A roadmap"), a release's both owners' ("A release"). A TAD is approved by the principal engineer, and tickets can't be made under its RD before that. The approval is kept as a comment with the role, the date and a fingerprint of the exact texts, the TAD's and its RD's. (Where an app can't hide that, it's the line of code under the comment: it belongs there. Where an app keeps a comment from other programs once it's resolved, the approval stands in a list of its own.) So:
 
 - It's for the version that was read: `approve` takes the one `show` gave, and is refused when either text has changed since.
 - When either text changes afterwards, through `revise` or by hand in the app, the approval no longer counts. `show` says which changed, no new tickets can be made, and the TAD needs approving again. Tickets that exist stay.
@@ -189,9 +207,11 @@ Nobody keeps a list. `waiting` works it out from the items each time (`hooks-han
 
 | Role | What waits for it |
 |---|---|
-| Product owner | a release to approve · a question to them that they haven't answered · something to get from outside the team · work at `staging` to test · a sprint whose meeting hasn't been written down, or that's over · another meeting's notes · what they, or somebody without a role, took on in one · an RD that's still a draft |
+| Product owner | a release to approve · a question to them that they haven't answered · something to get from outside the team · work at `staging` to test · a sprint whose meeting hasn't been written down, or that's over · another meeting's notes · a roadmap to finish, to hand over, or that was sent back · what they, or somebody without a role, took on in one · an RD that's still a draft |
 | Engineering owner | a release to approve, to change, or to send out · a question or comment to them · work a test sent back · work to get merged · what they took on in a meeting, and a closed sprint's look back · work to go on with · a TAD that was sent back, or whose RD has changed · a bug · a ticket at `todo` · a question to research · a TAD to finish, tickets to make · a UI change at `todo` · a chore · what has passed and is in no release · a new TAD to write, in a team with sprints · the backlog · a new TAD, in a team without them |
 | Principal engineer | a TAD to approve · what a pull request changes in how the product is deployed · a question to them |
+| Chief product officer | a roadmap to approve, or one that somebody changed in the app · a question to them · what they took on in a meeting |
+| Client expectation manager | a question to them · what they took on in a meeting |
 
 - **A TAD whose RD has changed goes to the engineering owner first,** then to the approver. A new requirement it doesn't cover shows; when it still holds as it is, a note on the TAD that says so passes it on.
 - **A question** is a note `--to` a role. It waits until that role writes something on the same item, or on its RD naming the item. One that only says what was `revised` asks nothing, and one that says something has come (`got`) answers nothing.
@@ -211,13 +231,16 @@ Where a project has a chat (`chat`, config.md, "The team's chat"), relay writes 
 | work passed, or sent back by a test; a new bug or UI change; something it waited for has come; a sprint has begun | the engineering owner |
 | a release handed on, or changed after that | the owner who still has to approve it |
 | a release approved by both, or sent back | the engineering owner |
+| a roadmap handed over, or changed after that | the chief product officer |
+| a roadmap approved | the product owner and the client expectation manager |
+| a roadmap sent back | the product owner |
 | a note `--to` a role, or a `move` or `revise` with `--to` | that role |
 | something to do from a meeting, once its notes are there, or from a sprint's planning, once it has begun | each role that took something on |
 | somebody's name put on an item | them |
 | work at `in_review`, where the settings name one person for merges | that person, also when they have no role here; nobody when it's their own |
 | a release that's out, or was taken back | everybody |
 
-- **One thread for each thing.** The first message about an RD, a ticket, a bug, a sprint, a release or a meeting is a new one in the channel. What's said about it after that is an answer in that message's thread, as people do it, and a TAD is talked about in its RD's. What's for everybody, or mentions nobody, is shown in the channel as well. A new thread begins after two months, or where the first message was deleted or its thread is locked. When the ticket app doesn't say within seconds where the thread is, that one message stands in the channel by itself.
+- **One thread for each thing.** The first message about an RD, a ticket, a bug, a sprint, a release, a roadmap or a meeting is a new one in the channel. What's said about it after that is an answer in that message's thread, as people do it, and a TAD is talked about in its RD's. What's for everybody, or mentions nobody, is shown in the channel as well. A new thread begins after two months, or where the first message was deleted or its thread is locked. When the ticket app doesn't say within seconds where the thread is, that one message stands in the channel by itself.
 - **An item says where it's talked about:** once the first message is out, relay leaves a note on the item with the link to it, and another when a new thread begins. By the team's newest one everybody's relay finds the thread, and so does whoever reads the item: when the user wants to know what was said, `show <id> --notes` has the link, for a TAD on its RD. Only a message in the project's own channel counts. That note asks nothing, answers nothing and is no test, so `waiting` and `search` leave it out.
 - **What's now the user's own turn** isn't said, and nothing is said twice.
 - **The action prints whom it told.** Say so in a few words, so that the user doesn't tell them again. Write nothing in the chat yourself: what a session has to say to somebody is a note `--to` them, and the chat follows.

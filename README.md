@@ -2,7 +2,7 @@
 
 This is a copy of relay, a Claude Code plugin, being extended to cover a whole engineering department's process: the product side as well as engineering. The plugin is still called `relay`, and its commands still start with `/relay:`. It's under development, so don't install it in a project that already uses relay.
 
-The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), each person's `role` in it, its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `sprint`, `implement`, `fix`, `test`, `report`, `release`, `status`, `meeting` and `learnings` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues, Plane or Notion. `weekly-report` still works the way relay does, with Notion.
+The process is being moved, step by step, onto actions that work with any app (`reference/tickets.md`). Setting up a project (`init`), each person's `role` in it, its shared notes (`context`), research (`spike`), `rd`, `tad`, `approve`, `tickets`, `sprint`, `roadmap`, `implement`, `fix`, `test`, `report`, `release`, `status`, `meeting` and `learnings` are moved, with the skills they use (`brief`, `verify`, `review`, `evidence`), and need a project whose app has a connector: GitHub Issues, Plane or Notion. `weekly-report` still works the way relay does, with Notion.
 
 ## relay
 
@@ -103,9 +103,10 @@ A product of several code repos gets a context repo as well: see "Several code r
 | `/relay:spike` | Research before a design, with the engineering owner | One question, a plan of checks you approve, each checked for real rather than read about, and the answer, with what was found, where the whole team can read it |
 | `/relay:rd` | Requirements, with the product owner | Asks what's missing, writes the RD, and hands it over once it's complete; answers engineering's questions on it, and changes it. In any app with a connector (`reference/tickets.md`) |
 | `/relay:tad` | Technical design, with the engineering owner | Writes the TAD from the RD and the real code, asks Product only what's theirs, and sends it for approval; revises it when it's sent back or the RD changes |
-| `/relay:approve` | Approval, with the principal engineer | Reads what's waiting against its RD and the code, says what matters, and records the answer. Also for a pull request that changes how the product is deployed |
+| `/relay:approve` | Approval, with the principal engineer, both owners for a release, and the chief product officer for a roadmap | Reads what's waiting against its RD and the code, says what matters, and records the answer. Also for a pull request that changes how the product is deployed |
 | `/relay:tickets` | Decomposition, with the engineering owner | Makes the tickets from an approved TAD, each buildable on its own, and checks that every requirement has one |
 | `/relay:sprint` | Sprint planning, with the product owner | Before the team's meeting: what's left over, what can be planned, and what can't yet and why. After it: the meeting's transcript or a short summary in, the sprint out, saved with the tickets. Then how it's going, what changes in it, and what was finished |
+| `/relay:roadmap` | Now, next and later, with the product owner | Before the team's meeting: what the numbers show, what came up in retros, demos and calls with the client, and the engineers' own work that keeps waiting. After it: the transcript or a few sentences in, the next roadmap out, which counts once the chief product officer approves it. Anybody can ask what's on it, why, and what the client may hear |
 | `/relay:implement` | Build | Ticket → a coding plan you approve → its own lane (a worktree on a branch off the base branch) → code + tests → checks → review → PR → merge on your go, with the ticket moved along |
 | `/relay:fix` | Bugs | Reproduce → root cause and the fix you approve → failing regression test → fix → PR |
 | `/relay:test` | Testing, with the product owner | What's waiting, the product running or its address, the steps in plain words, then passed or sent back with what was seen |
@@ -360,7 +361,7 @@ They run only where relay is switched on. The git guard acts only in relay proje
   - code before its plan is approved: an edit, a deletion or a commit in a ticket's lane until `tickets.py start`. Work that has no ticket asks you once, at its first code. And the approval is yours: `tickets.py start`, `approve` and a product owner's pass go through right after your own clear yes to that item, and a plan only when it's one you were shown. Otherwise you're asked
   - merging a PR that changes how the product is deployed (a host's settings, a `Dockerfile`, Terraform, a workflow that deploys) before the principal engineer has said yes to it
   - a ticket's PR that doesn't say who asked for it, who approved it and who built it, in the lines `tickets.py record` reads from the ticket
-  - any change to the code in a product owner's session: edits, commits, pushes, PRs, merges, deploys
+  - any change to the code in a session of the product side (product owner, chief product officer, client expectation manager): edits, commits, pushes, PRs, merges, deploys
   - release tags (pushed by name or by refspec) that aren't annotated or aren't on a commit of `main`, `git tag -f`, and force-pushing, pruning or deleting a release tag on the remote; pushing them all at once (`--tags`, `--follow-tags`); and a production tag before both owners have approved its release. `gh release create`, `gh release delete --cleanup-tag` and tag writes through `gh api` count the same. Under `tags`, every tag is a release tag (`vX.Y.Z` or `vX.Y.Z-rc.N`, or `<app>/…` for an app listed in `apps`), and a production tag on a commit with no rc asks you first. Under `branches`, only `vX.Y.Z` is (no rc tags), and other tag names are left alone
   - releases from your machine: deploys (`vercel --prod`, `supabase db push --remote`, `pcc deploy`, `docker push` and `docker buildx build --push`, `fly deploy`, …), infrastructure changes (`terraform`, `pulumi`, `kubectl`, `helm`, …), rollbacks and promotions, and host config changes (`vercel env add`, `supabase secrets set`, `pcc secrets set`, `fly secrets set`, `gh secret set`, `fly scale count`, `vm` and `memory`, Vercel log drains, alerts and monitors, …), also when run from the context repo's root; SQL that can write, run by hand on a hosted database (`supabase db query --remote`, and `psql`, `pgcli` or `pg_restore` to a hosted host, whether the host is in the command, in a variable or env file it loads, in an exported `PGHOST`, or behind `docker run`/`exec` or `kubectl exec`; SQL that switches read-only off counts as a write even with `--read-only`); a Vercel preview that would upload an env or key file git doesn't track; a secret stored with `gh variable set`, or a host secret command with the value written into it. What can't go through the pipeline you do yourself, with `!` or in the host's dashboard
   - a commit that writes a production identifier (`production.identifiers`) into code; and it asks before a command that would reach Production: one that names it, runs app code with env files that point at it, or works on a Supabase project linked to it
@@ -432,7 +433,7 @@ connectors/signin.py         a person's own key for an app: the window that asks
 connectors/parts.py          what relay's texts say in a line or a list, as fields and links, and back into the text
 connectors/richtext.py       relay's texts as the HTML some apps keep, and back
 connectors/notiontext.py     and as the Markdown Notion takes and gives
-templates/rd.md, tad.md, ticket.md, bug.md, ui.md, chore.md, spike.md, release.md, sprint.md, meeting.md  what each says; their headings are what one needs before it's handed on
+templates/rd.md, tad.md, ticket.md, bug.md, ui.md, chore.md, spike.md, release.md, sprint.md, roadmap.md, meeting.md  what each says; their headings are what one needs before it's handed on
 templates/repo/              what setting up adds to a code repo: settings, notes, PR template
 templates/context-repo/      starting files for a new context repo
 hooks/hooks.json             hook wiring
@@ -450,7 +451,8 @@ hooks-handlers/              python3 hook scripts (stdlib only): guard.py (Bash;
                              acting.py, whose role a session has, and menus.py, the menus for that and for setting up;
                              tickets.py, the ticket actions, whatever app keeps the tickets, standups.py, the record of a sprint's stand-ups, turns.py, whose turn each
                              thing is (`waiting`, and what a session is told in the background when it opens), and
-                             sprints.py, what can be planned and how far a sprint got (`sprint`), lessons.py, what
+                             sprints.py, what can be planned and how far a sprint got (`sprint`), roadmaps.py, what comes
+                             now, next and later and what there is to talk about for it (`roadmap`), lessons.py, what
                              went wrong lately, as it's written down (`lessons`), and telling.py, what's said in the
                              team's chat and to whom, once an action has made it somebody else's turn
 tests/test_guard.py          guard tests
@@ -473,8 +475,9 @@ tests/test_signin.py         a person's key: asked for in a window, kept by the 
 tests/test_chat.py           what's said in the team's chat, and to whom; signing in to Slack, against a stand-in (fake_slack.py)
 tests/test_turns.py          whose turn it is, at every step from an idea to a release
 tests/test_sprints.py        what can be planned, what a sprint held and how far it got, and what still has to come
+tests/test_roadmaps.py       what a roadmap says, whose yes it takes, which one counts, and what there is to talk about
 tests/test_meetings.py       a meeting's record, what somebody promised in it, the search, and what a sprint leaves to look back on
-tests/test_plans.py          no code before its plan, none from the product owner, and what a pull request shows
+tests/test_plans.py          no code before its plan, none from the product side, and what a pull request shows
 tests/test_developer.py      a developer-role project: Plane read-only, its conventions, guardrails, a shared context repo
 tests/test_room.py           the project room: its log, delivery, mentions, holds and its hooks
 tests/test_room_guard.py     the guard's part in the room: noted events, holds, posting as someone else

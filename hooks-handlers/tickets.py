@@ -15,7 +15,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   setup                              get the tool ready (once per project; safe to run again)
   create <kind> --title <t> --file <f> [--parent <id>] [--stage <s>]
       kinds: rd, tad (one under its RD), ticket (under an RD whose TAD is approved), bug, ui and spike (a question to
-      research; each of these may have no parent), release (titled with its version)
+      research; each of these may have no parent), release (titled with its version), and the rest of KINDS
       Refused when the same thing is already open under that parent
   show <id> [--notes]                one item: its stage, its parent and what's under it, its approval, its text
   list [--kind <k>] [--stage <s>] [--parent <id>] [--all]
@@ -32,6 +32,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" <action>:
   standup --text <t> [--day <day>]   what was said in a stand-up: a few lines in the running sprint's record of them, which is made with the first (standups.py)
   search <words>                     where these words are all said: titles and texts, finished items too, and open ones' comments
   lessons [--since <day>]            what tests sent back and reviews found since then, for the team's lessons (lessons.py)
+  roadmap                            what comes now, next and later, where each thing stands, and what to talk about for the next one (roadmaps.py)
   record <id> [<id> ...]
       who asked for something that's being built, who approved it and who built it, read from the items: a section for its
       pull request, which the guard looks for there
@@ -83,16 +84,19 @@ STAGES = {
     "release": ("draft", "in_review", "approved", "released", "rolled_back", "cancelled"),
     "sprint": ("planning", "planned", "active", "closed", "cancelled"),
     "meeting": ("expected", "open", "closed"),  # still to come or to be written down; something promised in it is left; nothing is
+    "roadmap": ("draft", "in_review", "approved", "closed", "cancelled"),  # closed: another one took its place
 }
 PRIORITIES = ("urgent", "high", "medium", "low")  # what goes first; what nobody has given one comes with "medium"
 RANKED = ("rd", "ticket", "bug", "ui", "chore", "spike")  # the kinds that have one
 DONE = ("released", "answered", "cancelled", "rejected", "rolled_back", "closed")  # an item in one of these is closed
 KINDS = {"rd": "RD", "tad": "TAD", "ticket": "ticket", "bug": "bug", "ui": "UI change", "chore": "chore", "spike": "spike",
-         "release": "release", "sprint": "sprint", "meeting": "meeting"}
+         "release": "release", "sprint": "sprint", "meeting": "meeting",
+         "roadmap": "roadmap"}
 # Whose approval each kind needs that needs one: every role here, each for itself.
-APPROVERS = {"tad": ("principal_engineer",), "release": ("product_owner", "engineering_owner")}
+APPROVERS = {"tad": ("principal_engineer",), "release": ("product_owner", "engineering_owner"), "roadmap": ("chief_product_officer",)}
 WRITERS = {"rd": "product_owner", "tad": "engineering_owner", "ticket": "engineering_owner", "spike": "engineering_owner",
-           "release": "engineering_owner", "chore": "engineering_owner", "sprint": "product_owner"}  # who alone writes a kind
+           "release": "engineering_owner", "chore": "engineering_owner", "sprint": "product_owner",
+           "roadmap": "product_owner"}  # who alone writes a kind
 # Which roles move a kind to a stage; one that isn't here, anyone does.
 _WORK_ROLES = {"in_progress": ("engineering_owner",), "in_review": ("engineering_owner",),
                "staging": ("engineering_owner",), "ready_for_release": ("product_owner",)}
@@ -103,9 +107,10 @@ STAGE_ROLES = {"rd": dict.fromkeys(("draft", "ready", "on_hold", "rejected"), ("
                "ticket": _WORK_ROLES, "bug": _WORK_ROLES, "ui": _WORK_ROLES,
                # Nobody sees a chore in the product, so whoever built it says that it holds.
                "chore": dict(_WORK_ROLES, ready_for_release=("engineering_owner",)),
-               "sprint": dict.fromkeys(("planned", "active", "closed", "cancelled"), ("product_owner",))}
+               "sprint": dict.fromkeys(("planned", "active", "closed", "cancelled"), ("product_owner",)),
+               "roadmap": dict.fromkeys(("draft", "in_review", "cancelled"), ("product_owner",))}
 FIRST = {"rd": ("draft", "ready"), "tad": ("draft", "in_review"), "spike": ("todo",), "release": ("draft", "in_review"),
-         "sprint": ("planning",), "meeting": ("expected", "open")}  # where a new one may start; work: backlog or todo
+         "sprint": ("planning",), "meeting": ("expected", "open"), "roadmap": ("draft", "in_review")}  # where a new one may start; work: backlog or todo
 LOOSE = {"spike": ("todo", "in_progress"), "sprint": ("planning",), "meeting": ("expected",)}  # where a text may lack things; any other: draft
 # Where a ticket, bug or UI change goes from each stage. Only `start` takes one from backlog or todo to in_progress, so
 # one that a test sends back goes to todo: its lane is gone, and what's to change needs a plan of its own.
@@ -117,12 +122,19 @@ RESEARCH = {"todo": ("cancelled",), "in_progress": ("answered", "todo", "cancell
             "cancelled": ("todo",)}  # and a spike
 PLANNED = {"planning": ("active", "cancelled"), "planned": ("active", "cancelled"), "active": ("closed",), "closed": (),
            "cancelled": ()}  # and a sprint, which goes to planned by itself when it's saved before the running one is over
+DRAWN = {"draft": ("in_review", "cancelled"), "in_review": ("draft", "cancelled")}  # and a roadmap: once it's approved, only the next one moves it
 VERSION_RE = re.compile(r"(?:[a-z0-9][a-z0-9._-]*/)?v\d+\.\d+\.\d+")  # a release's title, and its tag
 COMMIT_RE = re.compile(r"^\*\*Commit:\*\*\s*([0-9a-f]{40})\s*$", re.M)
 LISTED_RE = re.compile(r"^\s*[-*]\s+\*{0,2}#?([\w-]*\d[\w-]*)\*{0,2}\s*:", re.M)  # a line of "What's in it", in a release or a sprint
-IN_IT_RE = re.compile(r"^## What['\u2019]s in it[ \t]*\n(?:(?!## ).*(?:\n|\Z))*", re.M)  # and all of them
+ON_IT_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]?\]\s*)?[*_]{0,2}#?([\w-]*\d[\w-]*)[*_]{0,2}\s*:", re.M)  # and one of a roadmap, whatever sign it has
+CALLED_RE = re.compile(r"[\[*_`]*(?:#(\d+)|((?:[A-Za-z]\w*-)+\d+))(?![\w-])")  # something that opens with an item's number, and no colon after it
+# And all of them, by the kind they're in: in a roadmap, what's under these headings.
+IN_IT_RE, WHEN = re.compile(r"^## What['\u2019]s in it[ \t]*\n(?:(?!## ).*(?:\n|\Z))*", re.M), ("Now", "Next", "Later")
+LISTS = {"release": IN_IT_RE, "sprint": IN_IT_RE, "roadmap": re.compile(rf"^## (?:{'|'.join(WHEN)}|Taken off)[ \t]*\n(?:(?!## ).*(?:\n|\Z))*", re.M)}
 DATES_RE = re.compile(r"^\*\*Dates:\*\*\s*(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})\s*$", re.M)  # a sprint's first line
 DAY_RE = re.compile(r"^\*\*Date:\*\*\s*(\d{4}-\d{2}-\d{2})\s*$", re.M)  # a meeting's first line
+MEETING_RE = re.compile(r"^\*\*Meeting:\*\*[ \t]*(\S.*?)[ \t.]*$", re.M)  # and its second: which one it was, of these
+MEETINGS = ("planning", "pre-planning", "grooming", "client", "demo", "retro", "technical", "roadmap", "stand-up", "other")
 SIZE_RE = re.compile(r"^\*\*Size:\*\*[ \t]*(small|medium|large)\b", re.M | re.I)
 # An open box, with the lines that belong to it: under "Depends on", what hasn't come from outside the team yet; in a meeting's text,
 # or what a sprint's planning decided, what somebody took on.
@@ -182,6 +194,7 @@ class Item:
     (open_items); person is the account of whoever takes it, when somebody does. where is the column somebody put it in by hand, when
     that's none of its kind's stages. priority is one of PRIORITIES, or "" while nobody has said."""
     was = then = None  # of one that was moved, for whoever is told: its stage before, and the sprint that began as this one closed
+    back = False  # and of a roadmap: whether it only stands again as it was approved, which is news to nobody
 
     def __init__(self, id, kind, title, body="", stage=None, url="", parent=None, open=True, at="", notes=None, author="",
                  person="", where="", priority=""):
@@ -294,6 +307,8 @@ def missing(kind, body, rd_body=None):
         out.append("it doesn't say when it runs (**Dates:** 2027-01-04 to 2027-01-15)")
     elif kind == "meeting" and not day(body):
         out.append("it doesn't say when it was (**Date:** 2027-01-04)")
+    elif kind == "roadmap":
+        out += roadmaps().lacks(body)
     if kind in ("sprint", "meeting"):
         out += [f"nobody's name is on something to do (- [ ] Product owner: \u2026): {need}" for need in promised(kind, body) if not whose(need)[1]]
         out += [f"something to do is no box (- [ ] Product owner: \u2026): {x.strip()}" for x in said.get("To do", "").split("\n") if NO_BOX_RE.match(x)]
@@ -315,12 +330,14 @@ def listed(body):
     return list(dict.fromkeys(LISTED_RE.findall(sections(body).get("What's in it", ""))))
 
 
-def numbered(body, called):
-    """A release's or a sprint's text with what's in it called as the app calls it, however somebody wrote the numbers: "- 14: …" is
+def numbered(kind, body, called):
+    """A release's, a sprint's or a roadmap's text with what's in it called as the app calls it, however somebody wrote the numbers: "- 14: …" is
     "- SHOP-14: …" where they start with the project's name. called: what gives the one for the other (Project.item_id)."""
     def one(m):
-        return m.group() if called(m.group(1)) in (None, m.group(1)) else re.sub(rf"#?{re.escape(m.group(1))}", called(m.group(1)), m.group(), count=1)
-    return IN_IT_RE.sub(lambda m: LISTED_RE.sub(one, m.group()), (body or "").replace("\r\n", "\n"))
+        at, end = (x - m.start() for x in m.span(1))
+        return m.group() if called(m.group(1)) in (None, m.group(1)) else m.group()[:at].rstrip("#") + called(m.group(1)) + m.group()[end:]
+    line = ON_IT_RE if kind == "roadmap" else LISTED_RE
+    return LISTS[kind].sub(lambda m: line.sub(one, m.group()), (body or "").replace("\r\n", "\n"))
 
 
 def dates(body):
@@ -354,6 +371,22 @@ def day(body):
         return datetime.date.fromisoformat(m.group(1)) if m else None
     except ValueError:
         return None
+
+
+def meeting(body):
+    """Which meeting a record is of, one of MEETINGS, as its text says it: "other" when it says nothing relay knows."""
+    m = MEETING_RE.search(plain(body))
+    said = re.sub(r"[\s_-]+", "-", m.group(1).lower()) if m else ""
+    return {**{x: x for x in MEETINGS}, "standup": "stand-up", "preplanning": "pre-planning"}.get(said, "other")
+
+
+def which(record):
+    """The same of a meeting's record as an item: an older one has only its title to say it, such as "Retro of Sprint 4"."""
+    if MEETING_RE.search(plain(record.body)):
+        return meeting(record.body)
+    words = re.sub(r"[\s_-]+", "-", record.title.lower())
+    known = ("stand-up", "pre-planning", "retro", "demo", "roadmap", "grooming", "technical", "planning", "client")  # "Demo for the client" is a demo
+    return next((x for x in known if re.search(rf"(?<![a-z]){x}", words)), "other")
 
 
 def lines(text):
@@ -648,7 +681,7 @@ class Tickets:
         return self.tool.as_kept(item.id, body) if hasattr(self.tool, "as_kept") else body
 
     def numbered(self, kind, body):
-        return numbered(body, self.project.item_id) if self.project is not None and kind in ("release", "sprint") else body
+        return numbered(kind, body, self.project.item_id) if self.project is not None and kind in LISTS else body
 
     def above(self, item):
         return self.tool.get(item.parent) if item.parent else None
@@ -681,7 +714,8 @@ class Tickets:
         """Refuse what only some roles (may; none when anyone may) do."""
         if may and not set(may) & set(self.roles):
             mine = " and ".join(ROLES[r] for r in self.roles) or "none"
-            raise Refused(f"only the {' or '.join(ROLES[r] for r in may)} {doing}. This session's role: {mine}. If the user is that "
+            who = "somebody with a role here" if set(may) == set(ROLES) else f"the {' or '.join(ROLES[r] for r in may)}"
+            raise Refused(f"only {who} {doing}. This session's role: {mine}. If the user is that "
                           "too, they say so (relay:role); to say something about it, leave them a note")
 
     def need_writer(self, kind, doing):
@@ -712,7 +746,7 @@ class Tickets:
         if stage not in FIRST.get(kind, ("backlog", "todo")):
             raise Refused(f"a new {KINDS[kind]} starts at {' or '.join(FIRST.get(kind, ('backlog', 'todo')))}")
         above = self.tool.get(parent) if parent else None
-        if kind in ("rd", "sprint", "meeting") and above:
+        if kind in ("rd", "sprint", "meeting", "roadmap") and above:
             raise Refused(f"{'an' if kind == 'rd' else 'a'} {KINDS[kind]} has nothing above it")
         if kind in ("bug", "ui", "chore", "spike") and above and above.kind != "rd":
             raise Refused(f"a {KINDS[kind]} goes under an RD, or under nothing, and {above} isn't one")
@@ -743,7 +777,11 @@ class Tickets:
             old = next((i for i in there if i.stage in ("planning", "planned") or i.title.casefold() == title.casefold()), None)
             if old:
                 raise Refused(f"{old} is there already, at {old.stage}: {old.url}")
+        if kind == "roadmap":
+            self.need_only(beside, stage, body)
         if kind == "meeting":
+            if stage == "open" or self.held(body):
+                self.need_which(body)
             old = next((i for i in beside if i.title.casefold() == title.casefold()), None)
             if old:
                 raise Refused(f"{old} is there already, at {old.stage}: `revise` that one ({old.url})")
@@ -754,13 +792,48 @@ class Tickets:
             self.need_points(above, body)
         same = next((i for i in beside if i.open and i.kind == kind and i.title.casefold() == title.casefold()), None)
         if same:
-            raise Refused(f"{same} is already open: {same.url}")
+            raise Refused(f"{same} is already open: {same.url}" + (f". Give this one another title, such as \u201c{title}, the second\u201d" if kind == "roadmap" else ""))
         item = self.tool.create(kind, title, signed(body, self.roles), stage, above and above.id)
         if kind == "meeting":
             item.stage = self.fitting(body, stage)
             if item.stage != stage:
                 self.tool.update(item.id, stage=item.stage)
         return item
+
+    def need_only(self, there, stage, body):
+        """Refuse a roadmap while another one is still being written, and one that's handed over and names what isn't there."""
+        old = roadmaps().coming(roadmaps().noted(self.tool, [i for i in there if i.open]))
+        if old:
+            raise Refused(f"{old} is there already, at {old.stage or 'no stage'}: `revise` that one ({old.url})")
+        if stage != "draft":
+            self.need_there(body)
+
+    def need_there(self, body):
+        """Refuse a roadmap with a number that's no item's, or an item's number that has no colon after it. "GPT-5" is a name, where no number of the
+        team's starts like that."""
+        every, found = {i.id for i in self.tool.find()}, roadmaps().things(body)
+        shorts = {"", *(relay_config.item_parts(id)[0] for id in every)}
+
+        def may_be(id):
+            return relay_config.item_parts(id)[0] in shorts or self.project is not None and self.project.item_id(id) is not None
+        wrong = [x.id for x in found if x.id and x.id not in every and may_be(x.id)]
+        if wrong:
+            raise Refused(f"there's no {' and no '.join(wrong)}. What has no item yet has no number either (- Faster search: \u2026)")
+        bare = [m.group(1) or m.group(2).upper() for x in found if not x.id for m in [CALLED_RE.match(x.text)] if m]
+        bare = [x for x in bare if x in every or self.project is not None and self.project.item_id(x) in every]
+        if bare:
+            raise Refused(f"put a colon after the number, so that it's known for one (- {bare[0]}: \u2026)")
+
+    def counts(self, item):
+        """Whether a roadmap has been approved, and so is or was the one that counts, wherever somebody has moved its card."""
+        return self.approval(item)[0] in ("approved", "changed")
+
+    @staticmethod
+    def need_which(body):
+        """Refuse a meeting's record that doesn't say which meeting it was. One from before that was asked for goes by its title (which)."""
+        m = MEETING_RE.search(plain(body))
+        if not m or meeting(body) == "other" and m.group(1).lower() != "other":
+            raise Refused(f"it doesn't say which meeting it was, in a line of its own (**Meeting:** demo): {', '.join(MEETINGS[:-1])}, or {MEETINGS[-1]}")
 
     def held(self, body):
         """Whether a meeting's text is its record, not only what to bring to it."""
@@ -940,13 +1013,17 @@ class Tickets:
         self.stage(item.kind, stage)
         if item.kind == "meeting":
             return self.close_meeting(item, stage, text)
-        same = stage == item.stage
-        if same and not (item.kind == "sprint" and stage in DONE and sprints().only_moved(self.tool, item)):
-            raise Refused(f"{item} is already at {stage}")
+        if (item.kind, stage) == ("roadmap", "approved") and self.counts(item):
+            return self.put_back(item)
         if item.kind in APPROVERS and stage == "approved":
             raise Refused(f"{item} becomes approved with `approve`, by the "
                           + " or ".join(ROLES[r] for r in APPROVERS[item.kind]))
+        same = stage == item.stage
+        if same and not (item.kind == "sprint" and stage in DONE and sprints().only_moved(self.tool, item)):
+            raise Refused(f"{item} is already at {stage}")
         self.need_role(STAGE_ROLES[item.kind].get(stage, ()), f"moves {item} to {stage}")
+        if item.kind == "roadmap":
+            self.move_roadmap(item, stage)
         steps, own = NEXT if STAGES[item.kind] == WORK else {"spike": RESEARCH, "sprint": PLANNED}.get(item.kind), ""
         if STAGES[item.kind] == WORK and stage == "released":
             raise Refused(f"{item} goes out with a release: it's released when the release it's in is" if item.stage != "released" else
@@ -959,7 +1036,7 @@ class Tickets:
             if (item.stage == "staging" or item.stage == "ready_for_release" and stage == "todo") and not text.strip():
                 raise Refused("say what was tried and what was seen, with --text: that's the record of the test")
             own = RETURNED if item.stage in ("staging", "ready_for_release") and stage == "todo" else ""
-        if (item.kind, stage) in (("rd", "ready"), ("tad", "in_review"), ("spike", "answered"), ("sprint", "active")):
+        if (item.kind, stage) in (("rd", "ready"), ("tad", "in_review"), ("spike", "answered"), ("sprint", "active"), ("roadmap", "in_review")):
             self.need_complete(item.kind, item.body, stage, self.above(item))
         if item.kind == "release":
             self.move_release(item, stage, text)
@@ -978,6 +1055,30 @@ class Tickets:
             if tad and tad.open != (stage not in DONE):
                 self.tool.update(tad.id, open=stage not in DONE)
         return item
+
+    def move_roadmap(self, roadmap, stage):
+        """What has to hold before a roadmap moves. The one that counts stays as it was approved until the next one is, and is closed by that."""
+        if self.counts(roadmap):
+            raise Refused(f"{roadmap} " + ("is closed: another one took its place" if roadmaps().newer(self.tool, roadmap) else STAYS))
+        at = "in_review" if roadmap.stage == "approved" else roadmap.stage or "draft"  # moved there by hand, with nobody's yes
+        if stage not in DRAWN.get(at, ()) and not (roadmap.stage in (None, "approved") and stage == at):
+            raise Refused(f"{roadmap} is at {roadmap.stage or 'no stage'}" + (f", and goes from there to {' or '.join(DRAWN[at])}" if at in DRAWN else
+                                                                             ", and stays there: make another one"))
+        if stage == "in_review":
+            self.need_there(roadmap.body)
+
+    def put_back(self, roadmap):
+        """Bring an approved roadmap to where that belongs: somebody has moved its card in the app, or its approval was cut short."""
+        self.need_role(("product_owner", "chief_product_officer"), f"puts {roadmap} back")
+        after = roadmaps().newer(self.tool, roadmap)
+        if after:
+            raise Refused(f"{roadmap} is closed: {after} took its place")
+        self.also = roadmaps().take_over(self, roadmap)
+        if roadmap.stage == "approved" and not self.also:
+            raise Refused(f"{roadmap} is already at approved")
+        self.tool.update(roadmap.id, stage="approved")
+        roadmap.stage, roadmap.back = "approved", not self.also
+        return roadmap
 
     def move_release(self, release, stage, text):
         """What has to hold before a release moves, and what moves with it: everything in it, and each RD that's then
@@ -1029,6 +1130,8 @@ class Tickets:
         if more and any(i.id != item.id and i.title.casefold() == title.casefold() and (i.open or item.kind == "meeting") for i in self.tool.find(item.kind)):
             raise Refused(f"there's a {KINDS[item.kind]} called that already")
         if item.kind == "meeting":
+            if item.stage == "expected" and self.held(body):  # its notes, which make it a record
+                self.need_which(body)
             stage = self.fitting(body, item.stage)
             more.update({} if stage == item.stage and item.open == (stage not in DONE) else {"stage": stage})
         if version(self.as_kept(item, body)) == version(item.body) and not more:
@@ -1036,14 +1139,20 @@ class Tickets:
         if item.kind in ("release", "sprint") and item.stage in DONE:
             raise Refused(f"{item} is {item.stage.replace('_', ' ')}: what {'went out' if item.kind == 'release' else 'was planned'} "
                           "isn't rewritten")
+        whole = item.kind == "roadmap" and self.approved_text(item)  # one that somebody has changed in the app may be put back as it was approved
+        item.back = back = bool(whole) and not more and version(self.as_kept(item, body)) == whole
+        if item.kind == "roadmap" and not back and (item.stage in ("closed", "cancelled") or self.counts(item)):
+            raise Refused(f"{item} " + (STAYS if item.stage not in ("closed", "cancelled") else f"is {item.stage}, and isn't rewritten"))
         above = self.above(item)
         self.need_complete(item.kind, body, item.stage, above)
+        if item.kind == "roadmap" and item.stage != "draft":
+            self.need_there(body)
         if item.kind == "ticket" and above:
             self.need_points(above, body)
         added, gone = sprints().changes(self, item, body) if item.kind == "sprint" else ([], [])
         # An approved text that changes needs approving again, and so does the TAD of an RD that changes.
         tad = self.tad_of(item) if item.kind == "rd" else item
-        again = tad if tad and tad.stage == "approved" else None
+        again = tad if tad and tad.stage == "approved" and not back else None
         if item.kind == "sprint" and item.stage == "active":  # before its text: cut short, the same change can be made again
             self.also = sprints().follow(self, added, gone)
         self.honest(why)  # before anything has changed
@@ -1052,6 +1161,11 @@ class Tickets:
             self.tool.update(again.id, stage="in_review")
         self.comment(item.id, self.says(f"revised {self.today}: {why.strip()}", to))
         return item, again
+
+    def approved_text(self, item):
+        """The version of an item's text that its last approval was for, or None."""
+        found = [m for n in self.tool.notes(item.id) if n.trusted for m in [MARK_RE.search(n.text)] if m and m.group(1) == "approved"]
+        return found[-1].group(3) if found else None
 
     def amend(self, item, change, stage=lambda body: None):
         """Give an item the text that change(its text) makes of it, and the stage that goes with that. relay works both out by itself: so when somebody
@@ -1134,8 +1248,14 @@ class Tickets:
                           f"{mine}. If the user is that too, they say so (relay:role); otherwise leave this to them")
         if not approved and not text.strip():
             raise Refused("say why it's sent back, with --text")
-        if item.kind == "release" and item.stage not in ("in_review", "approved"):
+        counts = item.kind == "roadmap" and self.counts(item)
+        if item.kind in ("release", "roadmap") and item.stage not in ("in_review", "approved") and not counts:
             raise Refused(f"{item} is at {item.stage}, so there's nothing to answer")
+        if counts and not approved:
+            raise Refused(f"{item} {STAYS}")
+        after = roadmaps().newer(self.tool, item) if item.kind == "roadmap" else None
+        if after:
+            raise Refused(f"{item} is closed: {after} took its place")
         own, rd = self.versions(item)
         if approved and seen != f"{own}.{rd}":
             raise Refused(f"{item} or its RD has changed since that version: read it again with `show {item.id}`, and approve "
@@ -1144,6 +1264,8 @@ class Tickets:
             self.need_complete(item.kind, item.body, "approved", self.above(item))
             if item.kind == "release":
                 self.need_passed(item.body)
+            if item.kind == "roadmap":
+                self.need_there(item.body)
         word = "approved" if approved else "sent-back"
         said = f"{'approved' if approved else 'sent back'} {self.today}" + (f": {text.strip()}" if text.strip() else "")
         if left:
@@ -1154,6 +1276,8 @@ class Tickets:
             self.comment(item.id, self.says(said, role=role), f"<!-- relay:{word} by={role} version={own} rd={rd} -->")
         if not approved or self.approval(item)[0] == "approved":
             self.tool.update(item.id, stage="approved" if approved else "draft")
+        if item.kind == "roadmap" and approved:
+            self.also = roadmaps().take_over(self, item)
         return item
 
     def ask_deployment(self, id, text):
@@ -1203,6 +1327,13 @@ def standups():
     return module
 
 
+def roadmaps():
+    """The roadmaps module, which reads the items through this one, as the sprints module does."""
+    sys.modules.setdefault("tickets", sys.modules[__name__])
+    import roadmaps as module
+    return module
+
+
 def sprints():
     """The sprints module, which reads the items through this one, once this one goes by its own name (connector)."""
     import sprints as module
@@ -1216,6 +1347,7 @@ def telling():
     return module
 
 
+STAYS = "is the one that counts, as it was approved: what should be different goes in the next one, which takes its place"
 FOUND = 15  # how many items a search names
 
 
@@ -1435,6 +1567,7 @@ def parser():
     c.add_argument("--text", required=True)
     c.add_argument("--day")
     sub.add_parser("sprint")
+    sub.add_parser("roadmap")
     c = sub.add_parser("search")
     c.add_argument("words", nargs="+")
     c = sub.add_parser("lessons")
@@ -1493,7 +1626,7 @@ def run(args, tickets, out=print):
                                 "rd changed": "none now: its RD changed after it was approved"}.get(state, state)
                 + (f" ({who})" if who else ""))
             out("version: " + ".".join(tickets.versions(item)))
-        if item.kind in ("rd", "tad", "release") and item.stage in ("draft", "in_review") or \
+        if item.kind in ("rd", "tad", "release", "roadmap") and item.stage in ("draft", "in_review") or \
                 (item.kind, item.stage) in (("spike", "in_progress"), ("sprint", "planning"), ("meeting", "expected")):
             for reason in missing(item.kind, item.body, above and above.body):
                 out(f"still needs: {reason}")
@@ -1594,6 +1727,9 @@ def run(args, tickets, out=print):
     elif act == "sprint":
         for said in sprints().report(tool, tickets.today):
             out(said)
+    elif act == "roadmap":
+        for said in roadmaps().report(tool, tickets.today):
+            out(said)
     elif act == "search":
         for said in search(tool, " ".join(args.words).split()):
             out(said)
@@ -1682,7 +1818,7 @@ def main(argv=None):
             print(app.sign_in(project.cfg.get("tracker") or {}))
             telling().after_role(project)  # who they are on the tickets
             return 0
-        if args.action not in ("show", "list", "waiting", "record", "sprint", "people", "search", "lessons") and project.tracker_writes == "none":
+        if args.action not in ("show", "list", "waiting", "record", "sprint", "roadmap", "people", "search", "lessons") and project.tracker_writes == "none":
             raise Refused("this project keeps its tickets read-only (tracker.writes: none)")
         tool = tool_of(project)
         actions = Tickets(tool, session_roles(project), project=project)

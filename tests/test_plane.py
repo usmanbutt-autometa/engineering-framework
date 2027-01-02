@@ -2123,6 +2123,14 @@ class Sizes(OnItsCloud, PlaneCase):
         self.done(*PO, "setup")
         self.assertEqual((self.plane.project["estimate"], self.size(self.make(*PO, "bug", "Once more", self.SMALL + ready_bug()))), (None, (None, "small", True)))
 
+    def test_another_product_in_the_same_workspace(self):
+        """Plane takes the name that a program gives something only once in a workspace, and the sizes of each product are its own."""
+        for mark in ("size", "p-9"):  # as relay named them up to 0.37.0, and as it does now
+            self.plane.db["estimates"] = {"p-9": {"id": "e-9", "external_source": "relay", "external_id": mark, "points": {"e-1": "Small"}}}
+            self.plane.project["estimate"] = None
+            self.assertIn("what was missing is made", self.done(*PO, "setup"))
+            self.assertEqual(self.points(), (True, ["Small", "Medium", "Large"]))
+
     def test_setting_it_up_is_cut_short(self):
         real = FakePlane.route
         for where in ("/estimates/", "/estimate-points/", "/projects/p-1/"):

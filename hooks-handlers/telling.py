@@ -22,7 +22,7 @@ import relay_config
 import tickets
 from tickets import KINDS, ROLES, STAGES, WORK, Refused
 
-PO, EO, PE = "product_owner", "engineering_owner", "principal_engineer"
+PO, EO, PE, CPO, CEM = "product_owner", "engineering_owner", "principal_engineer", "chief_product_officer", "client_expectation_manager"
 OWNERS = tickets.APPROVERS["release"]
 ONLY_THERE = "A yes counts only there, not as an answer here."  # with the command for an approval: on a phone, this is where people answer
 SOON = 10  # seconds for a call to the ticket app that a message waits for; all of them together have twice that
@@ -50,7 +50,7 @@ def link(item):
 
 
 def number(item):
-    return "" if item.kind in ("release", "sprint", "meeting") else f"#{item.id}" if item.id.isdigit() else item.id
+    return "" if item.kind in ("release", "sprint", "meeting", "roadmap") else f"#{item.id}" if item.id.isdigit() else item.id
 
 
 def building(item):
@@ -135,6 +135,10 @@ def arrived(item, was, text):
                      ["I've written down what we need for ", this, ". Can you work out how to build it?"], run=f"/relay:tad {item.id}")]
     if (kind, at) == ("tad", "in_review"):
         return [News((PE,), ["The design for ", this, " is ready. Can you look at it and approve it?"], text, f"/relay:approve {item.id}", also=ONLY_THERE)]
+    if (kind, at) == ("roadmap", "approved") and not item.back:  # its approval was cut short, and has gone through now
+        return [News((PO, CEM), [this, " is approved. It counts from now on."], text or changed(item), "/relay:roadmap")]
+    if (kind, at) == ("roadmap", "in_review"):
+        return [News((CPO,), [this, " is ready. Can you look at it and approve it?"], text or changed(item), f"/relay:approve {item.id}", also=ONLY_THERE)]
     if (kind, at) == ("release", "in_review"):
         return [News(OWNERS, [this, " is ready to go out. Can you approve it?"], text, f"/relay:approve {item.id}", also=ONLY_THERE)]
     if (kind, at) == ("release", "released"):
@@ -157,6 +161,11 @@ def arrived(item, was, text):
     return []
 
 
+def changed(roadmap):
+    """What's different on a roadmap from the one before, as its own text says it."""
+    return tickets.sections(roadmap.body).get("What changed, and why", "")
+
+
 def to_deploy(args, item, _):
     """A pull request that changes how the product is deployed: the principal engineer's yes comes before its merge."""
     return [News((PE,), ["What we've built for ", link(item), " changes how it's deployed. Can you look at it and approve it?"], args.text,
@@ -171,6 +180,8 @@ def approved(args, item, state):
         more = " There's something for its tickets to settle:" if left and not args.text.strip() else ""
         return [News((EO,), ["I've approved the design for ", link(item), "." + more],
                      f"{args.text}\n{left}", f"/relay:tickets {item.parent}")]
+    if item.kind == "roadmap":
+        return [News((PO, CEM), ["I've approved ", link(item), ". It counts from now on."], args.text or changed(item), "/relay:roadmap")]
     if state != "approved":
         return []  # the other owner still has to look, and was told when it was handed on
     return [News((EO,), ["I've approved ", link(item), " as well, so it can go out now."], args.text, f"/relay:release {item.title}")]
@@ -181,6 +192,8 @@ def sent_back(args, item, _):
         return [News((EO,), ["How ", link(item), " is deployed needs a change before it can be merged:"], args.text, number=number(item), person=item.person)]
     if item.kind == "tad":
         return [News((EO,), ["The design for ", link(item), " needs a change before I can approve it:"], args.text, f"/relay:tad {item.parent}")]
+    if item.kind == "roadmap":
+        return [News((PO,), [link(item), " needs a change before I can approve it:"], args.text, "/relay:roadmap")]
     return [News((EO,), [link(item), " can't go out like this yet:"], args.text, f"/relay:release {item.title}")]
 
 
@@ -195,7 +208,7 @@ def revised(args, item, record):
     """A change to what somebody else is to go by, or to approve, or to what they took on. record: the new text of a meeting or a sprint that counts by now."""
     if item.kind == "rd" and item.stage in tickets.BUILDABLE:
         news = [News((EO,), ["I've changed what we need for ", link(item), ":"], args.why, f"/relay:tad {item.id}")]
-    elif item.kind in tickets.APPROVERS and item.stage in ("in_review", "approved"):
+    elif item.kind in tickets.APPROVERS and item.stage in ("in_review", "approved") and not item.back:
         news = [look_again(item, args.why)]
     elif item.kind in ("meeting", "sprint"):
         news = took_on(item, record, () if item.stage == "expected" else tickets.promised(item.kind, item.body))

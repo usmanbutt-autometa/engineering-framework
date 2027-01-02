@@ -59,6 +59,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" create rd --title "<sh
 <the RD>
 RD_ENDS
 ```
+One that's on the roadmap (`roadmap`) and has no number there gets the title it has on it: that's how relay knows it again.
+
 If it's refused, fix what it names with the user; never drop a requirement or an open question to get it through. A draft that's finished later is handed over with `move <id> ready`, on their yes.
 
 When they've said how soon it's needed (a promise to a client, "before anything else", "some day"), that's its priority: `priority <id> <urgent, high, medium or low>`, on the same yes. Its tickets go by it too.

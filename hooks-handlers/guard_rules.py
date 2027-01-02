@@ -5743,7 +5743,7 @@ def check_lane_add(program, args, session):
     repo_dir = os.path.normpath(os.path.join(session.cwd, os.path.expanduser(words[0])))
     project = session.project(repo_dir)
     if plans.product_reads(project):
-        raise Block(plans.product_refusal("make a lane"))
+        raise Block(plans.product_refusal(project, "make a lane"))
     if project is None or project.kind == "context":
         return
     repo = Repo(session, repo_dir, project)
@@ -5967,7 +5967,7 @@ def check_pr_base(base, head, repo, api=False):
     """A new PR targets the base branch, and under branches the release PR (staging into main) is the user's. A product
     owner's session opens none."""
     if plans.product_reads(repo.project):
-        raise Block(plans.product_refusal("open a pull request"))
+        raise Block(plans.product_refusal(repo.project, "open a pull request"))
     head = head.rpartition(":")[2] if head else head  # owner:branch
     if base == repo.release and head == repo.base and repo.release_model != "tags":
         raise Block(
@@ -6727,7 +6727,7 @@ def handle_gh(args, repo):
 
     if plans.product_reads(repo.project) and (gh_release_write(cleaned, repo.session.cwd) or
                                               cleaned[:1] == ["pr"] and cleaned[1:2] and cleaned[1] in PRODUCT_NO_PR):
-        raise Block(plans.product_refusal(f"run gh {' '.join(cleaned[:2])}"))
+        raise Block(plans.product_refusal(repo.project, f"run gh {' '.join(cleaned[:2])}"))
     if cleaned[:2] in (["pr", "checkout"], ["pr", "co"]):  # it switches the checkout it runs in
         pr = next((a for a in strip_options(cleaned[2:], {"-b", "--branch"}) if "$" not in a), "<number>")
         ask_lane(repo, None, how=f"--detach, then gh pr checkout {pr} inside it")
@@ -9942,7 +9942,7 @@ def check_deploy(what, project):
     """What runs on a server changes only through the pipeline (twelve-factor V), so a release from this machine is refused:
     a deploy, a rollback or a promotion, a change to the infrastructure, a hosted database's migrations."""
     if plans.product_reads(project):
-        raise Block(plans.product_refusal("deploy anything"))
+        raise Block(plans.product_refusal(project, "deploy anything"))
     here = " A cluster on this machine is no server: name it in the command (kubectl --context kind-dev, helm --kube-context kind-dev)." \
         if "Kubernetes" in what else ""
     raise Block(f"This would be {what} from this machine. What runs on a server changes only through {release_source(project)}, so that every "
@@ -10049,7 +10049,7 @@ def check_config_change(what, project, secret=None):
     """What a host is set to is set there by a person (twelve-factor V), so a change from here is refused. secret is the name
     of a secret it sets ("" when unnamed), whose value must never pass through the conversation."""
     if plans.product_reads(project):
-        raise Block(plans.product_refusal("change an environment"))
+        raise Block(plans.product_refusal(project, "change an environment"))
     value = "" if secret is None else (f" {secret}'s value is a secret" if secret else " The value is a secret") + \
         ", and it must not pass through this conversation."
     raise Block(f"This is {what}, which makes a new release of that environment (twelve-factors III and V). It's {merged_by(project)}'s to do: give "
@@ -10084,7 +10084,7 @@ def check_context_release(what, change, preview, project):
     if not preview:
         return check_deploy(what, project) if what else check_config_change(change, project)
     if plans.product_reads(project):
-        raise Block(plans.product_refusal("release anything"))
+        raise Block(plans.product_refusal(project, "release anything"))
     repos = project.cfg.get("repos")
     paths = [e["path"] for e in repos if isinstance(e, dict) and isinstance(e.get("path"), str)] \
         if isinstance(repos, list) else []
@@ -10722,7 +10722,7 @@ def split_git(args, d, env=(), session=None):
 # git diff options that print names or counts, never the lines themselves.
 GIT_DIFF_QUIET = {"--stat", "--numstat", "--shortstat", "--dirstat", "--name-only", "--name-status", "--quiet",
                   "--no-patch", "-s", "--raw"}
-# What changes the code or sends it on, which a product owner's session doesn't do (plans.product_refusal).
+# What changes the code or sends it on, which a session of the product side doesn't do (plans.product_refusal).
 PRODUCT_NEVER = {"commit", "push", "merge", "rebase", "cherry-pick", "revert", "am", "apply"}
 GIT_HANDLERS = {
     "commit": check_commit,
@@ -11199,7 +11199,7 @@ def evaluate(command, cwd, depth=0, new_shell=False, outer=None):
                              sub == "worktree" and rest[:1] == ["add"]):
             project = session.project(d)
             if project is not None and project.kind != "context" and plans.product_reads(project):
-                raise Block(plans.product_refusal(f"run git {sub}"))
+                raise Block(plans.product_refusal(project, f"run git {sub}"))
         if d == UNKNOWN or sub not in GIT_HANDLERS and sub != "gh":
             return
         project = session.project(d)

@@ -157,7 +157,17 @@ def ready_meeting(day="2027-01-04", **changes):
     said = {"What it was about": "A call with the client.", "Decided": "- People can undo a delete for 30 days (the client).",
             "To do": "Nothing", "Came up": "Nothing"}
     said.update(changes)
-    return f"**Date:** {day}\n\n" + "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
+    return f"**Date:** {day}\n**Meeting:** client\n\n" + "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
+
+
+def ready_roadmap(*now, **changes):
+    """A roadmap with these things under "Now", each a line as its text has it, less what the client may hear."""
+    said = {"What people do in it now": "Half of them search first. Sam looked with the client on 2027-01-02.",
+            "Now": "\n".join(f"- {x} Client: may be told." for x in now) or "- Faster search: people leave when it takes long. Client: may be told.",
+            "Next": "- Save as a file: asked for twice. Client: not yet", "Later": "- An app for phones. Client: promised, June 2027.",
+            "Taken off": "Nothing", "What changed, and why": "- The first one."}
+    said.update(changes)
+    return "\n\n".join(f"## {k}\n\n{v}" for k, v in said.items() if v is not None)
 
 
 def ready_sprint(*ids, first="2027-01-04", last="2027-01-15", goal="People can log in again.", **changes):
@@ -1027,7 +1037,7 @@ class OnGitHub(RealCommand):
         self.assertNotIn("P3", self.go("", "show", "1")[1])
 
     def test_an_rd_to_its_first_ticket(self):
-        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 35 labels made, 1 were there"))
+        self.assertEqual(self.go("", "setup"), (0, "someone/sample is ready: 36 labels made, 1 were there"))
         self.assertIn("0 labels made", self.go("", "setup")[1])
         code, said = self.go("product_owner", "create", "rd", "--title", "Forgot password", "--stage", "ready", "--file", "-",
                              text=ready_rd())
@@ -1067,7 +1077,7 @@ class OnGitHub(RealCommand):
         """Many repos have some by such names, and GitHub takes them for the same whatever their capitals are."""
         with open(self.db, "w") as f:
             json.dump({"issues": [], "labels": ["bug", "Priority: High", "Priority: Low"], "comments": {}}, f)
-        self.assertIn("33 labels made, 3 were there", self.go("", "setup")[1])
+        self.assertIn("34 labels made, 3 were there", self.go("", "setup")[1])
         self.go("product_owner", "create", "bug", "--title", "Broken", "--file", "-", text=ready_bug())
         for priority, labels in (("high", ["Priority: High"]), ("low", ["Priority: Low"]), ("urgent", ["priority: urgent"]), ("none", [])):
             self.assertEqual(self.go("product_owner", "priority", "1", priority)[0], 0)

@@ -1,6 +1,6 @@
 ---
 name: meeting
-description: Write down what was said in a meeting, a call or a hallway, so that what was decided is with the tickets, where the whole team and every session finds it. Takes a transcript, notes or a few sentences about any meeting (a call with the client, a retro, a demo, a grooming, a technical one), shows what it understood, saves the record, puts each decision where it's needed, and keeps reminding of what somebody promised. Also says what to bring to a meeting that's still to come, and finds what was decided before. Use for "we had a meeting", "here's the transcript", "the client said…", "<name> wants…", "log this decision", "what did we decide about…?", "we have our retro tomorrow", "stand-up's done, nothing new", or when something promised in a meeting is done. Planning a sprint is relay:sprint.
+description: Write down what was said in a meeting, a call or a hallway, so that what was decided is with the tickets, where the whole team and every session finds it. Takes a transcript, notes or a few sentences about any meeting (a call with the client, a retro, a demo, a grooming, a technical one), shows what it understood, saves the record, puts each decision where it's needed, and keeps reminding of what somebody promised. Also says what to bring to a meeting that's still to come, and finds what was decided before. Use for "we had a meeting", "here's the transcript", "the client said…", "<name> wants…", "log this decision", "what did we decide about…?", "we have our retro tomorrow", "stand-up's done, nothing new", or when something promised in a meeting is done. Planning a sprint is relay:sprint, and the roadmap is relay:roadmap.
 argument-hint: "[the transcript, notes or a summary, or a file with it]"
 ---
 
@@ -17,6 +17,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` and `${CLAUDE_PLUGIN_ROOT}/ref
 ## 1. What do they need?
 - **It's still to come:** step 2.
 - **It was a stand-up:** "A stand-up", below.
+- **It's about the roadmap:** go on in `relay:roadmap`, before it and after it.
 - **It has been held,** or somebody said something in passing: step 3.
 - **Something promised in one is done:** `got <meeting> --what "<a few of its words>"`. The record closes by itself with the last one; the one of the stand-ups closes with its sprint.
 - **They ask what was decided:** `search <two or three words>`, then `show` what fits. Answer in a line or two, with the day and the item that says it. Nothing? Try another word for it once or twice, then say that it isn't written down, and never what it probably was.
@@ -26,7 +27,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/tickets.md` and `${CLAUDE_PLUGIN_ROOT}/ref
 ## 2. Before it: what to bring
 A short list they can take along, from what's written down:
 - **Retro:** how the sprint went (`sprint`), and what went wrong on the way (`lessons`), by what keeps coming back. Never by whose work it was.
-- **A call with the client:** what the team waits for from them and the questions that are open (`waiting --role product_owner`), what they were promised (`list --kind meeting`), and what's new since they last saw it.
+- **A call with the client:** what the team waits for from them and the questions that are open (`waiting --role product_owner`), what they were promised (`list --kind meeting`), what on the roadmap they may hear of (`roadmap`), and what's new since they last saw it.
 - **Demo:** what's finished since the last one, each as something people can do now, in the order to show it.
 - **Grooming, or a technical one:** the items to go through, and what's unclear in each.
 
@@ -34,6 +35,7 @@ Then save it, so that any session can go on from it. It's only what to bring, so
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/tickets.py" create meeting --title "<Call with the client, 5 January 2027>" --stage expected --file - <<'MEETING_ENDS'
 **Date:** <2027-01-05, when it's known>
+**Meeting:** <which one: client, demo, retro and so on, by templates/meeting.md>
 
 ## What it was about
 
@@ -49,7 +51,7 @@ Show what you understood, as you'd save it, then your questions, one for each th
 - **A new one:** `create meeting --title "<what it was, and the day>" --file -`
 - **One that relay waits for:** `revise <meeting> --why "its notes" --file -`, with `--title` when it was held on another day than its title says. Keep the boxes that are there.
 
-**What somebody took on is a box that says who:** `- [ ] Engineering owner: ask the host about backups, by 2027-01-08`. A role when it's one of the three, since relay then shows it to them each time they open a session, until it's done. Otherwise the name: the product owner is reminded to ask. A question that's still open is something to do as well: who finds out.
+**What somebody took on is a box that says who:** `- [ ] Engineering owner: ask the host about backups, by 2027-01-08`. A role when it's one of relay's (tickets.md, "Who's acting"), since relay then shows it to them each time they open a session, until it's done. Otherwise the name: the product owner is reminded to ask. A question that's still open is something to do as well: who finds out.
 
 **One thing is asked for in one place.** What an item waits for already (a box under its "Depends on") gets no second box here: say it under "Decided", with the day they gave, and leave that day as a note on the item.
 

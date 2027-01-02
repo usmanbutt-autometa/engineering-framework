@@ -80,7 +80,7 @@ def obstacle(board, item, among, every):
     """Why something can't be planned yet in a sprint with these others in it (among), or None when it can."""
     if item.kind == "tad":
         return f"name its RD, {item.parent}, instead"
-    if item.kind in ("release", "sprint", "meeting"):
+    if item.kind in ("release", "sprint", "meeting", "roadmap"):
         return "that isn't work for a sprint"
     if item.stage in DROPPED:
         return f"it's {item.stage}"
@@ -246,7 +246,7 @@ def look_back(t, sprint, every, how, ran):
             t.amend(own, lambda body: tickets.signed(tickets.with_more(body, more), t.roles), lambda body: None if own.stage == "expected" else "open")
         said = f"{own} has what's left to look at and to do"
     else:
-        own = t.tool.create("meeting", title, tickets.signed(
+        own = t.tool.create("meeting", title, tickets.signed(("**Meeting:** retro\n\n" if ran else "") +
             f"## What it was about\n\n{sprint}{f', {span[0]} to {span[1]}' if span else ''}. {how}.\n\n## To do\n\n"
             + "\n".join(f"- [ ] {need}" for need in todo), t.roles), "expected" if ran else "open")
         said = f"{own} waits for its notes" if ran else f"{own} has what was promised in its planning"
@@ -419,7 +419,14 @@ def report(tool, today):
 
 def choices(board, every, waits, before, ahead):
     """What a sprint could take now, and what it can't yet. before is (the last one's title, what it held or left), and ahead
-    what that one still has days to finish."""
+    what that one still has days to finish. What the roadmap has under "Now" comes first, after what's urgent."""
+    import roadmaps  # it reads the items through this one
+    first_up, wrong = roadmaps.now(board.tool, board.items, every)
+    on_it = {item.id for _, item in first_up if item}
+
+    def on_roadmap(item):
+        return item.id in on_it or item.parent in on_it
+
     def left_over(item):
         return f"in {before[0]} now" if item.id in ahead else f"left over from {before[0]}" if item.id in before[1] else ""
     ready = dict.fromkeys(t.item.id for t in board.turns if t.role == turns.EO and t.item.id not in waits and
@@ -448,8 +455,10 @@ def choices(board, every, waits, before, ahead):
         elif not covered(rd, every, settles(board, rd)):
             can.append((rd, f"no ticket yet for {'; '.join(tickets.uncovered(rd, made(rd, every), settles(board, rd))) or 'any of it'}: the "
                             f"{ROLES['engineering_owner']} makes those first"))
-    can.sort(key=lambda x: tickets.urgency(x[0], board.open))
-    out, going = ["", "What the next one could take"], [(i, "") for i in board.items if i.stage in UNDER_WAY and (is_work(i) or i.kind == "spike")]
+    can = [(i, ", ".join(filter(None, ["on the roadmap for now"] * on_roadmap(i) + [more]))) for i, more in can]
+    can.sort(key=lambda x: (tickets.urgency(x[0], board.open) > 0, not on_roadmap(x[0]), tickets.urgency(x[0], board.open)))
+    out = ["", "What the roadmap has for now:", *[f"  {wrong}"] * bool(wrong), *(roadmaps.one(thing, every) for thing, _ in first_up)] if first_up or wrong else []
+    out, going = [*out, "", "What the next one could take"], [(i, "") for i in board.items if i.stage in UNDER_WAY and (is_work(i) or i.kind == "spike")]
     for head, more, found in (("Goes on by itself, being built or tested", " (name it in the next one too, since it's finished there)", going),
                               ("Can be planned", "", can), ("Can't be planned yet", "", cannot)):
         out += [f"{head}{more}:", *cut(found, before[1])] if found else [f"{head}: nothing"]

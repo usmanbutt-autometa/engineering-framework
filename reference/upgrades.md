@@ -78,3 +78,9 @@ What each relay version changed in a project's files, for `/relay:init`'s step 0
   - **`templates/tad.md`** has a line "Deployment". A TAD approved before this has none, so its pull requests ask
   - **The pull request template:** offer its line "Ticket:" with the number as well as the link. relay finds the ticket by it where the pull request was built on another machine
   - A lane may be named by its key (`lane.py claim 14 --take-over`), and the guard reads a text given as `"$(cat <<'X' …)"` whatever quotes stand in it
+- 0.38.0: the roadmap, and two more roles. Nothing has to change in a project's files
+  - **Run `setup` once more** in each project whose tickets are on a board: it makes the place for the new kind, `roadmap`. Until then everything else goes on as before, and making a roadmap says that it's missing
+  - **The roadmap** is `/relay:roadmap`: what comes now, next and later, where each thing stands and what the client may hear of it. Offer to write down the first one from what the team has, wherever that is now. It counts once the chief product officer has approved it (tickets.md, "A roadmap")
+  - **Two more roles,** chief product officer and client expectation manager. Whoever has one says so once ("I'm the chief product officer here"); everybody else keeps theirs. One person may hold several, such as a product owner who is the chief product officer too. Like the product owner, they read the code and change none of it
+  - **A meeting's record says which meeting it was,** `**Meeting:** demo`, and a new one isn't saved without it. Older ones go by their titles
+  - Somebody with an older relay sees no roadmap, and has none of the two roles there: update everybody's

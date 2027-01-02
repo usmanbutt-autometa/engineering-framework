@@ -29,7 +29,8 @@ import fake_slack  # noqa: E402
 from fake_slack import CHAT, intro  # noqa: E402
 import test_guard  # noqa: E402
 from test_guard import GuardCase, add_config  # noqa: E402
-from test_tickets import TRACKER, RealCommand, ready_bug, ready_chore, ready_meeting, ready_rd, ready_release, ready_sprint, ready_tad, ready_ticket  # noqa: E402
+from test_tickets import (TRACKER, RealCommand, ready_bug, ready_chore, ready_meeting, ready_rd, ready_release, ready_roadmap, ready_sprint,  # noqa: E402
+                          ready_tad, ready_ticket)
 import acting  # noqa: E402
 import relay_config  # noqa: E402
 import secret_scan  # noqa: E402
@@ -356,6 +357,25 @@ class TheProcess(Chat):
         self.make(PO, "meeting", "Weekly", text)
         self.told(("sam", f"@nina This is yours from our meeting *<{ISSUE}3|Weekly>*:\n> ask the host, by 2027-01-08"),
                   ("sam", f"@ali This is yours from our meeting *<{ISSUE}3|Weekly>*:\n> look at the plan"))
+
+    def test_a_roadmap(self):
+        cpo, cem = ("omar", "chief_product_officer"), ("nina", "client_expectation_manager")
+        self.slack.pin("omar", intro("Chief product officer", "omar"))
+        self.slack.pin("nina", intro("Engineering owner and Client expectation manager", "nina"))
+        self.make(PO, "roadmap", "Roadmap, January 2027", ready_roadmap(**{"What changed, and why": "- Search comes first."}), "--stage", "draft")
+        self.told()
+        self.act(PO, "move", "1", "in_review")
+        called = f"*<{ISSUE}1|Roadmap, January 2027>*"
+        self.told(("sam", f"@omar {called} is ready. Can you look at it and approve it?\n> - Search comes first.\nIn Claude Code: `/relay:approve 1`{YES}"))
+        self.act(cpo, "send-back", "1", "--text", "The phones first.")
+        self.told(("omar", f"@sam {called} needs a change before I can approve it:\n> The phones first.\nIn Claude Code: `/relay:roadmap`"))
+        self.act(PO, "revise", "1", "--why", "The phones first.", "--file", "-", text=ready_roadmap("Phones: first."))
+        self.act(PO, "move", "1", "in_review")
+        self.told(("sam", f"@omar I've changed {called}. Can you look at it again?\n> The phones first.\nIn Claude Code: `/relay:approve 1`{YES}"))
+        self.act(cpo, "approve", "1", "--version", self.version("1"), "--text", "Good.")
+        self.told(("omar", f"@sam @nina I've approved {called}. It counts from now on.\n> Good.\nIn Claude Code: `/relay:roadmap`"))
+        self.act(cem, "note", "1", "--to", "product_owner", "--text", "May they hear of the phones?")
+        self.told(("nina", f"@sam I have a question about {called}:\n> May they hear of the phones?"))
 
     def test_what_somebody_took_on_in_a_stand_up(self):
         said = self.act(PO, "standup", "--text", "The host is slow.\n- [ ] Engineering owner: ask them")

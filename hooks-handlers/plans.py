@@ -49,14 +49,15 @@ def is_code(rel):
 
 
 def product_reads(project):
-    """Whether this session acts only for the product owner of a project with roles: they read its code, and no more."""
+    """Whether this session acts only for the product side of a project with roles: they read its code, and no more."""
     return applies(project) and acting.product_only(project)
 
 
-def product_refusal(doing):
-    return (f"this session acts for the product owner, who reads the code and never changes it, so Claude doesn't {doing} "
-            "here. Say what should be different instead: /relay:report files what's broken or should look different, /relay:rd "
-            "a new need, and the engineering owner builds it.")
+def product_refusal(project, doing):
+    mine = acting.roles(project)
+    return (f"this session acts for the {acting.said(mine).lower()}, who reads the code and never changes it, so Claude doesn't {doing} "
+            "here. Say what should be different instead: /relay:report files what's broken or should look different, "
+            + ("/relay:rd a new need" if "product_owner" in mine else "a new need goes to the product owner") + ", and the engineering owner builds it.")
 
 
 def kept(path):
@@ -277,8 +278,8 @@ _DOUBT = re.compile(r"\?|n['’]t\b|\b(?:no|nope|not|never|dont|cant|isnt|withou
 _STOP = re.compile(r"\?|\b(?:wait|hold (?:on|off)|stop|not yet|until|unless|but first|before you|nahin?|pehle|ruko)\b|"
                    r"\b(?:do not|don['’]?t) (?:start|build|begin|do|go|write|code|touch|approve|release|pass)\b", re.I)
 _LISTED = re.compile(r"(?:^|(?<=\s))\d+\s*[.)]\s+")  # "1. yes 2. no": a list's own numbers name nothing
-CALLED = r"(?:tickets?|bugs?|tads?|rds?|ui changes?|chores?|releases?|spikes?|items?|numbers?|no\.)"
-COUNTS = {"rd": "RD", "tad": "TAD", "release": "REL"}  # those of them that an app may number by themselves, and what it calls that then
+CALLED = r"(?:tickets?|bugs?|tads?|rds?|ui changes?|chores?|releases?|spikes?|roadmaps?|items?|numbers?|no\.)"
+COUNTS = {"rd": "RD", "tad": "TAD", "release": "REL", "roadmap": "ROAD"}  # those of them that an app may number by themselves, and what it calls that then
 _ANY_KIND = ("item", "number", "no.")  # and those that say nothing of a kind
 _REFUSED = "The user doesn't want to proceed with this tool use"  # how Claude Code tells Claude of a prompt they declined
 _PLAN_YES = "User has approved your plan"  # and of a plan they approved in plan mode
@@ -537,6 +538,8 @@ def said_role(transcript, now=()):
         before, typed = "\n".join(t for _, t, _ in said[i + 1:until]), _after_command(text)
         if typed is None and _picked(text, before) != text:  # a number, for an option Claude listed
             text = re.split(r"[:(\u2013\u2014]| - ", _picked(text, before))[0].strip()
+            if text == menus.NO_ROLE:  # of which of the two lists?
+                return None
         found = role_said(text if typed is None else typed, asked=typed is not None or bool(_ASKED.search(before)))
         if found and found[0] and _TOO.search(text):
             return [r for r in acting.ROLES if r in found[0] or r in now], found[1]
@@ -554,16 +557,21 @@ def _after_command(text):
 
 
 def _menu_role(picks):
-    """The same, of the answers to a menu: relay's own, whose labels are the roles. What they typed instead is read as a message,
-    and beside a label they ticked it counts for nothing, unless it names a role."""
+    """The same, of the answers to a menu: relay's own, whose labels are the roles, on both sides of it together. What they typed, beside a label or in
+    place of one, is read as a message. None where any of it may mean something else: words that say no role, or "None of these" on one side and no
+    answer on the other."""
     plain = {re.sub(r"\W+", " ", q): a for q, a in picks.items()}
-    answer, long = (plain.get(re.sub(r"\W+", " ", q)) for q in (menus.ROLE, menus.HOW_LONG))
-    if not answer:
+    *sides, long = (plain.get(re.sub(r"\W+", " ", q)) for q in (menus.ROLE, menus.BUILDS, menus.HOW_LONG))
+    found, sides = [], [a for a in sides if a]
+    for answer in sides:
+        parts = [p.replace("(Recommended)", "").strip() for p in answer.split(",")]
+        found += [r for r, label in acting.ROLES.items() if label in parts]
+        typed = ", ".join(p for p in parts if p not in (*acting.ROLES.values(), menus.NO_ROLE))
+        if re.search(r"\w", re.sub(rf"\b(?:{_HERE}|{_GOOD})\b", "", typed, flags=re.I)):
+            said = role_said(typed, asked=True)
+            if said is None:
+                return None
+            found += said[0]
+    if not found and len(sides) < 2:
         return None
-    parts = [p.replace("(Recommended)", "").strip() for p in answer.split(",")]
-    ticked = [p for p in parts if p in (*acting.ROLES.values(), menus.NO_ROLE)]
-    if ticked and not re.search(rf"\b(?:{_ANY})\b", " ".join(p for p in parts if p not in ticked), re.I):
-        found = [r for r, label in acting.ROLES.items() if label in ticked], _how_long(answer)
-    else:
-        found = role_said(answer, asked=True)
-    return found and (found[0], _how_long(long) if long else found[1])
+    return [r for r in acting.ROLES if r in found], _how_long(long or ", ".join(sides))

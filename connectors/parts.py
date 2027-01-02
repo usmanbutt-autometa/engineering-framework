@@ -154,7 +154,7 @@ class Parts:
         their titles, which an approval isn't for. known: whether the app has said what's linked, or nobody has asked it yet. A card of the team's own
         is named in a release, which holds all that goes out, and where a ticket waits for it; a sprint is of relay's alone."""
         text, foot = unsigned(text)
-        text = numbered(text, self.called) if kind in ("sprint", "release") else text  # somebody may have written "- 14: …" there by hand
+        text = numbered(kind, text, self.called) if kind in tickets.LISTS else text  # somebody may have written "- 14: …" there by hand
         there, tops, says, name = sections(text), self.tops(kind, text)[0], {}, self.LISTS.get(kind)
         for _, where, holds, _ in tops:
             says.update({} if where in says or not holds else {where: holds})

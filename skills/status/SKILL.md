@@ -19,7 +19,7 @@ If it can't reach the app, say so, and go no further on guesses.
 ## 2. Tell them
 - **What waits for them, first.** Each in a line: what it's about, in everyday words, what's needed from them, and for how long when it's more than a day. Up to five, and how many more there are. Quote a question that somebody asked them. A command after it only for somebody who works with commands; for the product owner, never.
 - **Then what they're waiting for,** when they are: who has it, in a line or two. Leave out what the others have that doesn't touch them.
-- **Where things stand,** a line for each open RD and one for the running sprint, only when they asked for that or for one RD. For more on the sprint, or to plan one, `/relay:sprint`.
+- **Where things stand,** a line for each open RD and one for the running sprint, only when they asked for that or for one RD. For more on the sprint, or to plan one, `/relay:sprint`. What comes after it is the roadmap: `/relay:roadmap`.
 - **Nothing waits for them?** Say so plainly, with who has the next move.
 
 End with the one you'd start with, and why, and ask if you should. On their yes, or when they pick another, go on with the skill that `waiting` names for it.

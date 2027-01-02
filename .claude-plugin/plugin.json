@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "relay",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "description": "The engineering department's process in Claude Code, for every role in it: from an idea to a release, with the approvals each role gives, in whatever app the team keeps its tickets, once that app has a connector",
   "author": {
     "name": "usmanbutt-autometa"

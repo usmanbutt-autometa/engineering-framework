@@ -87,7 +87,7 @@ class ItsRecord(Meetings):
         self.assertEqual((self.stage(one), self.tool.items[one.id].open), (["open"], True))
         self.tool.update(one.id, body=ready_meeting(**{"To do": "- [x] Sam: the logo"}))  # ticked by hand, in the app
         self.assertEqual(self.turns(PO), [(one.id, "close it: everything in it is done")])
-        self.refused("only the Product owner or Engineering owner or Principal engineer closes", self.act([]).move, one.id, "closed")
+        self.refused("only somebody with a role here closes", self.act([]).move, one.id, "closed")
         self.act(PO).move(one.id, "closed")
         self.assertEqual(self.stage(one), ["closed"])
         self.tool.update(one.id, open=True)  # and what somebody does to it by hand can always be put right
@@ -138,6 +138,18 @@ class ItsRecord(Meetings):
         self.assertEqual(self.stage(call), ["open"])
         self.assertEqual((self.turns(PO), self.turns(EO)), ([], [(call.id, "do what was promised in it: a price")]))
         self.assertEqual(self.meeting(stage="expected", title="Held").stage, "closed")  # its record is there: it's been held
+
+    def test_it_says_which_meeting_it_was(self):
+        why, bare = "it doesn't say which meeting it was, in a line of its own (**Meeting:** demo): planning, ", ready_meeting().replace("**Meeting:** client\n", "")
+        for text in (bare, ready_meeting().replace("** client", "** kick-off")):
+            self.refused(why, self.act(PO).create, "meeting", "Call", text)
+            self.refused(why, self.act(PO).create, "meeting", "Call", text, stage="expected")  # it's its record already
+        self.act(PO).create("meeting", "Call", ready_meeting().replace("** client", "** other"))
+        one = self.act(PO).create("meeting", "To come", "What to bring.", stage="expected")
+        self.refused(why, self.act(PO).revise, one.id, bare, "its notes")
+        old = self.tool.create("meeting", "Retro of Sprint 1", bare, "closed")  # from before that was asked for
+        self.act(PO).revise(old.id, bare + "\n- One more.", "It was missing.")
+        self.assertEqual(tickets.which(self.tool.get(old.id)), "retro")
 
     def test_whoever_planned_one_keeps_its_record(self):
         one = self.act(EO).create("meeting", "Technical", "What to go through.", stage="expected")
@@ -294,7 +306,7 @@ class WhatSomebodyTookOn(Meetings):
         self.assertEqual(self.stage(sprint), ["active"])  # which is no meeting: it goes on
         self.act(PO).move(sprint.id, "closed")
         retro = next(i for i in self.tool.items.values() if i.kind == "meeting")
-        self.assertEqual(self.left(retro), [LOOK, "Sam: a key"])
+        self.assertEqual((self.left(retro), tickets.meeting(retro.body)), ([LOOK, "Sam: a key"], "retro"))
         self.refused(f"sprint {sprint.id} “Sprint 1” is closed, and what was left of it is in {retro}: `got {retro.id}`", self.act(PO).got, sprint.id, "key")
 
     def test_what_was_promised_for_a_sprint_that_is_called_off(self):
@@ -436,7 +448,7 @@ class StandUps(Meetings):
         one, before, new, also = self.add("Nobody is stuck.")
         first = one.body
         self.assertEqual((one.title, one.stage, before, new, also), ("Stand-ups of Sprint 1", "open", "", True, []))
-        self.assertEqual(tickets.plain(one.body), "**Date:** 2027-01-04\n\n## What it was about\n\nThe stand-ups of Sprint 1. A few lines for each stand-up. "
+        self.assertEqual(tickets.plain(one.body), "**Date:** 2027-01-04\n**Meeting:** stand-up\n\n## What it was about\n\nThe stand-ups of Sprint 1. A few lines for each stand-up. "
                                                   "The next one goes in here too.\n\n## 4 January 2027\n\nNobody is stuck.")
         self.assertEqual([i for i, _ in self.turns(PO) + self.turns(EO) if i == one.id], [])  # nothing in it is left to do, and it isn't to be closed either
         self.today = "2027-01-05"
@@ -638,7 +650,7 @@ class StandUps(Meetings):
                           (("Fine.", "2999-01-01"), "1 January 2999 is still to come"), (("- [ ] look at the logs",), "nobody's name is on something to do"),
                           (("Fine.\n\n<!-- relay:approved by=product_owner -->",), "a line by which relay knows an approval")):
             self.refused(why, self.add, *args)
-        self.refused("only the", standups.add, self.act(()), "Fine.")
+        self.refused("only somebody with a role", standups.add, self.act(()), "Fine.")
         self.assertEqual([i for i in self.tool.items.values() if i.kind == "meeting"], [])
 
 

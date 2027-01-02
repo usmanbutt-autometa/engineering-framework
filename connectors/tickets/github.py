@@ -17,9 +17,11 @@ NAME = "GitHub Issues"  # what the menu says as a project is set up (menus.py), 
 ABOUT = "Issues on GitHub, beside the code. Nothing else to buy or set up"
 NEEDS = {"repo": 'the repo that holds them, "owner/name": the code\'s own, unless they say another'}
 KIND_LABELS = {"rd": "rd", "tad": "tad", "ticket": "ticket", "bug": "bug", "ui": "ui change", "chore": "chore",
-               "spike": "spike", "release": "release", "sprint": "sprint", "meeting": "meeting"}
+               "spike": "spike", "release": "release", "sprint": "sprint", "meeting": "meeting",
+               "roadmap": "roadmap"}
 KIND_COLOURS = {"rd": "5319e7", "tad": "1d76db", "ticket": "0e8a16", "bug": "d73a4a", "ui": "fbca04", "chore": "bfd4f2",
-                "spike": "c5def5", "release": "0052cc", "sprint": "d876e3", "meeting": "fef2c0"}
+                "spike": "c5def5", "release": "0052cc", "sprint": "d876e3", "meeting": "fef2c0",
+                "roadmap": "006b75"}
 STAGE, PRIORITY = "stage: ", "priority: "
 PRIORITY_COLOURS = {"urgent": "b60205", "high": "d93f0b", "medium": "fbca04", "low": "c2e0c6"}
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # who GitHub says can write to the repo: only their approvals count

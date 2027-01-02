@@ -19,12 +19,12 @@ Every meeting leaves one record, in one place. What to look for, besides what wa
 | One remark, from anybody | what it changes, and for which item | a note on that item |
 | A call with the client | what they want, what they'll send and by when, what they were promised | its own |
 | Demo | what they said about each thing shown; what broke, what they missed | its own |
-| Retro | what to do differently, what gets in the way, work that keeps being put off | its own; one waits already after each sprint |
+| Retro | what to do differently, what gets in the way, work that keeps being put off | its own; one waits already after each sprint. What came up in it is on the list for the next roadmap |
 | A technical one | which way was chosen, and what else was on the table | its own; the choice itself goes with the code that builds on it (notes.md, "A decision") |
-| Roadmap | what comes next, what's off, and what it hangs on | its own |
+| Roadmap | what comes now, next and later, what's off, and what the client may hear of each | the next roadmap (`/relay:roadmap`, step 3) |
 | Stand-up | who's stuck, and on what; a promise. Not who did what: the tickets say that | a few lines in the sprint's own for them, every time |
 
-A record of its own is an item, a `meeting`, titled with what it was and the day: "Call with the client, 4 January 2027".
+A record of its own is an item, a `meeting`, titled with what it was and the day: "Call with the client, 4 January 2027". Under its date it says which meeting it was, `**Meeting:** client`, in one of these words: `planning`, `pre-planning`, `grooming`, `client`, `demo`, `retro`, `technical`, `roadmap`, `stand-up`, or `other`. By that, and not by its title, relay finds what came up in the retros, the demos and with the client when the next roadmap is talked about.
 
 **A stand-up leaves a few lines every time,** also when nothing was decided, so that whoever missed it sees that it was held and that nobody is stuck. They go in one record that runs along with the sprint (`standup`, tickets.md), so the ticket app isn't filled with one for each day. One held in the chat counts too: the user pastes what was said. Who was there, or why somebody wasn't, isn't in it.
 
